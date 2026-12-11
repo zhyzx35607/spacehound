@@ -5,8 +5,9 @@ use std::time::Duration;
 
 use crate::{
     growth_compare::{self, GrowthReport},
+    filetype_map::{self, CategoryStat},
     scan,
-    snapshots::{self, Snapshot},
+    snapshots::Snapshot,
     DuplicateGroup, ScanReport,
 };
 
@@ -28,7 +29,7 @@ pub fn serve_with_compare(
             "扫描路径必须是目录",
         ));
     }
-    let snapshot = snapshot_path.map(snapshots::load).transpose()?;
+    let snapshot = snapshot_path.map(crate::snapshots::load).transpose()?;
     let listener = TcpListener::bind(bind)?;
     eprintln!("Spacehound 工作台已启动：http://{}", bind);
     for incoming in listener.incoming() {
@@ -145,7 +146,7 @@ fn render_page(
 ) -> String {
     let mut html = String::from(
         r#"<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Spacehound 磁盘空间工作台</title><style>
-*{box-sizing:border-box}body{margin:0;background:#f3f5f7;color:#202a33;font:15px/1.55 system-ui,-apple-system,"Segoe UI",sans-serif}header{background:#172b3a;color:#fff;padding:24px max(24px,calc((100% - 1100px)/2))}header h1{margin:0 0 5px;font-size:25px}header p{margin:0;color:#c8d6df;overflow-wrap:anywhere}main{max-width:1100px;margin:22px auto;padding:0 20px}.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px}.card,section{background:#fff;border:1px solid #dce2e7;border-radius:9px;padding:16px;margin-bottom:16px}.card strong{display:block;font-size:21px}.card span,.muted{color:#687782}.card span{font-size:13px}h2{font-size:19px;margin:0 0 12px}h3{font-size:16px;margin:0}input[type=search]{padding:9px;border:1px solid #bac5ce;border-radius:6px;max-width:100%}button,.button{border:0;border-radius:6px;padding:8px 11px;background:#176b87;color:#fff;font:inherit;font-size:13px;font-weight:650;cursor:pointer}.button{display:inline-block;text-decoration:none;font-size:15px;padding:10px 15px}table{width:100%;border-collapse:collapse;margin-top:12px}th,td{text-align:left;padding:9px;border-bottom:1px solid #e6eaed;vertical-align:top}th{font-size:13px;color:#596a76}td.path{overflow-wrap:anywhere;font-family:ui-monospace,monospace;font-size:13px}details{padding:7px 0 7px 14px}summary{cursor:pointer;overflow-wrap:anywhere}.tree ul{list-style:none;padding-left:15px;margin:4px 0}.tree li{padding:3px 0;overflow-wrap:anywhere}.file{font-family:ui-monospace,monospace;font-size:13px}.controls{display:flex;flex-wrap:wrap;gap:9px;align-items:center;margin:10px 0}.group{border-top:1px solid #e6eaed;padding:12px 0}.group[hidden],tr[hidden]{display:none}.group summary{display:flex;gap:12px;align-items:baseline;flex-wrap:wrap}.group-file{display:flex;gap:8px;align-items:flex-start;padding:7px 0;overflow-wrap:anywhere}.group-file .path{min-width:0;flex:1;overflow-wrap:anywhere}.copy-notice{min-height:1.5em;color:#28613b}.warning{color:#7c4922;font-size:13px}@media(max-width:650px){th:nth-child(2),td:nth-child(2){display:none}main{padding:0 12px}}
+*{box-sizing:border-box}body{margin:0;background:#f3f5f7;color:#202a33;font:15px/1.55 system-ui,-apple-system,"Segoe UI",sans-serif}header{background:#172b3a;color:#fff;padding:24px max(24px,calc((100% - 1100px)/2))}header h1{margin:0 0 5px;font-size:25px}header p{margin:0;color:#c8d6df;overflow-wrap:anywhere}main{max-width:1100px;margin:22px auto;padding:0 20px}.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px}.card,section{background:#fff;border:1px solid #dce2e7;border-radius:9px;padding:16px;margin-bottom:16px}.card strong{display:block;font-size:21px}.card span,.muted{color:#687782}.card span{font-size:13px}h2{font-size:19px;margin:0 0 12px}h3{font-size:16px;margin:0}input[type=search]{padding:9px;border:1px solid #bac5ce;border-radius:6px;max-width:100%}button,.button{border:0;border-radius:6px;padding:8px 11px;background:#176b87;color:#fff;font:inherit;font-size:13px;font-weight:650;cursor:pointer}.button{display:inline-block;text-decoration:none;font-size:15px;padding:10px 15px}table{width:100%;border-collapse:collapse;margin-top:12px}th,td{text-align:left;padding:9px;border-bottom:1px solid #e6eaed;vertical-align:top}th{font-size:13px;color:#596a76}td.path{overflow-wrap:anywhere;font-family:ui-monospace,monospace;font-size:13px}details{padding:7px 0 7px 14px}summary{cursor:pointer;overflow-wrap:anywhere}.tree ul{list-style:none;padding-left:15px;margin:4px 0}.tree li{padding:3px 0;overflow-wrap:anywhere}.file{font-family:ui-monospace,monospace;font-size:13px}.controls{display:flex;flex-wrap:wrap;gap:9px;align-items:center;margin:10px 0}.group{border-top:1px solid #e6eaed;padding:12px 0}.group[hidden],tr[hidden]{display:none}.group summary{display:flex;gap:12px;align-items:baseline;flex-wrap:wrap}.group-file{display:flex;gap:8px;align-items:flex-start;padding:7px 0;overflow-wrap:anywhere}.group-file .path{min-width:0;flex:1;overflow-wrap:anywhere}.type-category{border-top:1px solid #e6eaed;padding:12px 0}.type-category>summary{display:flex;gap:12px;align-items:baseline;flex-wrap:wrap}.type-extension{margin-left:8px;border-left:2px solid #e6eaed}.type-file-table td.path{min-width:220px}.sort-by-size{padding:3px 7px;background:transparent;color:#176b87}.copy-notice{min-height:1.5em;color:#28613b}.warning{color:#7c4922;font-size:13px}@media(max-width:650px){.large-table th:nth-child(2),.large-table td:nth-child(2){display:none}main{padding:0 12px}}
 </style></head><body><header><h1>Spacehound 磁盘空间工作台</h1><p>检查目录占用、浏览内容相同的文件并下载人工清理清单。本工具只读扫描，不会移动或删除文件。</p></header><main>"#,
     );
     if let Some(notice) = notice {
@@ -172,7 +173,7 @@ fn render_page(
         render_growth(&mut html, growth, report);
     }
 
-    html.push_str("<section><h2>大文件排行</h2><div class=\"controls\"><label for=\"large-filter\">按路径筛选</label><input id=\"large-filter\" type=\"search\" placeholder=\"输入文件名或路径\"><label for=\"large-min-size\">最小文件大小</label><input id=\"large-min-size\" type=\"number\" min=\"0\" value=\"0\" style=\"width:130px\"><span class=\"muted\">字节</span></div><table><thead><tr><th>文件</th><th>大小</th><th>完整路径</th></tr></thead><tbody>");
+    html.push_str("<section><h2>大文件排行</h2><div class=\"controls\"><label for=\"large-filter\">按路径筛选</label><input id=\"large-filter\" type=\"search\" placeholder=\"输入文件名或路径\"><label for=\"large-min-size\">最小文件大小</label><input id=\"large-min-size\" type=\"number\" min=\"0\" value=\"0\" style=\"width:130px\"><span class=\"muted\">字节</span></div><table class=\"large-table\"><thead><tr><th>文件</th><th>大小</th><th>完整路径</th></tr></thead><tbody>");
     for file in &report.largest_files {
         let path = file.path.display().to_string();
         html.push_str(&format!(
@@ -198,20 +199,13 @@ fn render_page(
             render_duplicate_group(&mut html, index, group);
         }
     }
-    html.push_str("</section><section><h2>文件类型</h2><table><thead><tr><th>类型</th><th>文件数</th><th>占用</th></tr></thead><tbody>");
-    for (extension, stat) in &report.type_stats {
-        html.push_str(&format!(
-            "<tr><td>{}</td><td>{}</td><td>{}</td></tr>",
-            escape(extension),
-            stat.files,
-            human_bytes(stat.bytes)
-        ));
-    }
-    html.push_str("</tbody></table></section><p class=\"muted\">扫描根目录：<span class=\"file\">");
+    html.push_str("</section>");
+    render_file_types(&mut html, report);
+    html.push_str("<p class=\"muted\">扫描根目录：<span class=\"file\">");
     html.push_str(&escape(&root.display().to_string()));
     html.push_str("</span></p></main><script>");
     html.push_str(
-        r#"function bindFilter(queryId,sizeId,selector){const query=document.getElementById(queryId);const minimum=document.getElementById(sizeId);const apply=()=>{const term=query.value.toLowerCase();const minSize=Number(minimum.value||0);document.querySelectorAll(selector).forEach(item=>{item.hidden=!item.dataset.search.includes(term)||Number(item.dataset.size)<minSize})};query.addEventListener('input',apply);minimum.addEventListener('input',apply)}bindFilter('large-filter','large-min-size','.large-row');bindFilter('dupe-filter','min-size','.group');document.addEventListener('click',async event=>{const button=event.target.closest('[data-copy-path]');if(!button)return;const notice=document.querySelector('.copy-notice');try{await navigator.clipboard.writeText(button.dataset.copyPath);notice.textContent='路径已复制。'}catch{notice.textContent='复制失败，请手动选择并复制路径。'}});"#,
+        r#"function bindFilter(queryId,sizeId,selector){const query=document.getElementById(queryId);const minimum=document.getElementById(sizeId);const apply=()=>{const term=query.value.toLowerCase();const minSize=Number(minimum.value||0);document.querySelectorAll(selector).forEach(item=>{item.hidden=!item.dataset.search.includes(term)||Number(item.dataset.size)<minSize})};query.addEventListener('input',apply);minimum.addEventListener('input',apply)}bindFilter('large-filter','large-min-size','.large-row');bindFilter('dupe-filter','min-size','.group');document.addEventListener('click',async event=>{const location=event.target.closest('.location-link');if(location){const target=document.getElementById(location.dataset.target);if(target){event.preventDefault();for(let detail=target.closest('details');detail;detail=detail.parentElement?.closest('details'))detail.open=true;history.replaceState(null,'','#'+target.id);target.scrollIntoView({behavior:'smooth',block:'center'})}return}const sort=event.target.closest('.sort-by-size');if(sort){const table=sort.closest('table');const body=table?.tBodies[0];if(!body)return;const direction=table.dataset.order==='desc'?'asc':'desc';table.dataset.order=direction;const rows=[...body.rows];rows.sort((a,b)=>direction==='desc'?Number(b.dataset.size)-Number(a.dataset.size):Number(a.dataset.size)-Number(b.dataset.size));body.append(...rows);sort.textContent=direction==='desc'?'按大小排序 ↓':'按大小排序 ↑';return}const button=event.target.closest('[data-copy-path]');if(!button)return;const notice=document.querySelector('.copy-notice');try{await navigator.clipboard.writeText(button.dataset.copyPath);notice.textContent='路径已复制。'}catch{notice.textContent='复制失败，请手动选择并复制路径。'}});"#,
     );
     html.push_str("</script></body></html>");
     html
@@ -268,6 +262,95 @@ fn render_directory(html: &mut String, directory: &Path, root: &Path, report: &S
         ));
     }
     html.push_str("</ul></details>");
+}
+
+fn render_file_types(html: &mut String, report: &ScanReport) {
+    html.push_str("<section><h2>文件类型占用</h2><p class=\"muted\">统计直接来自本次扫描结果。展开类型查看大文件，再展开扩展名查看该类文件；大小可切换升序和降序。</p>");
+    let categories = filetype_map::summarize(&report.files);
+    for category in &categories {
+        render_file_type_category(html, category, report);
+    }
+    html.push_str("</section>");
+}
+
+fn render_file_type_category(html: &mut String, category: &CategoryStat, report: &ScanReport) {
+    let extensions = category
+        .extensions
+        .iter()
+        .map(|stat| stat.extension.as_str())
+        .collect::<std::collections::BTreeSet<_>>();
+    let mut files = report
+        .files
+        .iter()
+        .filter(|file| extensions.contains(filetype_map::extension_for_path(&file.path).as_str()))
+        .collect::<Vec<_>>();
+    files.sort_by(|left, right| {
+        right
+            .size
+            .cmp(&left.size)
+            .then_with(|| left.path.cmp(&right.path))
+    });
+
+    html.push_str(&format!(
+        "<details class=\"type-category\" data-category=\"{}\"><summary><strong>{}</strong><span>{} 个文件</span><span>{}（{} 字节）</span><span>占全部空间 {:.1}%</span></summary><p class=\"muted\">该类型占用最大的文件（最多显示 10 个）。</p>",
+        escape(category.category.label()),
+        category.category.label(),
+        category.files,
+        human_bytes(category.bytes),
+        category.bytes,
+        category.percent
+    ));
+    render_type_file_table(html, &files[..files.len().min(10)], report);
+
+    for extension in &category.extensions {
+        let mut extension_files = files
+            .iter()
+            .copied()
+            .filter(|file| filetype_map::extension_for_path(&file.path) == extension.extension)
+            .collect::<Vec<_>>();
+        extension_files.sort_by(|left, right| {
+            right
+                .size
+                .cmp(&left.size)
+                .then_with(|| left.path.cmp(&right.path))
+        });
+        html.push_str(&format!(
+            "<details class=\"type-extension\"><summary><strong>{}</strong><span>{} 个文件</span><span>{}（{} 字节）</span><span>占全部空间 {:.1}%</span></summary>",
+            escape(&extension.extension),
+            extension.files,
+            human_bytes(extension.bytes),
+            extension.bytes,
+            extension.percent
+        ));
+        render_type_file_table(html, &extension_files, report);
+        html.push_str("</details>");
+    }
+    html.push_str("</details>");
+}
+
+fn render_type_file_table(html: &mut String, files: &[&crate::FileEntry], report: &ScanReport) {
+    html.push_str("<table class=\"type-file-table\" data-order=\"desc\"><thead><tr><th>文件</th><th><button class=\"sort-by-size\" type=\"button\">按大小排序 ↓</button></th><th>完整路径</th><th>操作</th></tr></thead><tbody>");
+    for file in files {
+        let path = file.path.display().to_string();
+        let parent = file.path.parent().unwrap_or(&report.root);
+        let target = directory_anchor(parent, report);
+        html.push_str(&format!(
+            "<tr class=\"type-file-row\" data-extension=\"{}\" data-size=\"{}\"><td class=\"file\">{}</td><td>{}（{} 字节）</td><td class=\"path\"><a class=\"location-link\" href=\"#{}\" data-target=\"{}\">{}</a></td><td><button type=\"button\" data-copy-path=\"{}\">复制路径</button></td></tr>",
+            escape(&filetype_map::extension_for_path(&file.path)),
+            file.size,
+            escape(&file.path.file_name().unwrap_or_default().to_string_lossy()),
+            human_bytes(file.size),
+            file.size,
+            target,
+            target,
+            escape(&path),
+            escape(&path)
+        ));
+    }
+    if files.is_empty() {
+        html.push_str("<tr><td colspan=\"4\" class=\"muted\">没有可显示的文件。</td></tr>");
+    }
+    html.push_str("</tbody></table>");
 }
 
 fn render_growth(html: &mut String, growth: &GrowthReport, report: &ScanReport) {

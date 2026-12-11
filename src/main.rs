@@ -6,35 +6,67 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+#[derive(Debug, clap::Args)]
+struct HelpFlags {
+    #[arg(short = 'h', long, action = clap::ArgAction::Help, help = "显示帮助信息")]
+    _help: Option<bool>,
+}
+
 #[derive(Debug, Parser)]
 #[command(
     name = "spacehound",
     version,
+    disable_help_flag = true,
+    disable_help_subcommand = true,
+    disable_version_flag = true,
     about = "本地磁盘空间侦察与安全去重工作台",
-    long_about = "递归统计目录占用、定位大文件和重复内容。重复文件扫描只读取文件；网页用于浏览重复组、复制路径和导出 CSV，人工核对清单后再自行清理。"
+    long_about = "递归统计目录占用、定位大文件和重复内容。重复文件扫描只读取文件；网页用于浏览重复组、复制路径和导出 CSV，人工核对清单后再自行清理。",
+    help_template = "{before-help}{about-with-newline}用法：{usage}\n\n子命令：\n{subcommands}\n\n选项：\n{options}{after-help}"
 )]
 struct Args {
+    #[command(flatten)]
+    _help: HelpFlags,
+    #[arg(short = 'V', long, action = clap::ArgAction::Version, help = "显示版本信息")]
+    _version: Option<bool>,
     #[command(subcommand)]
     command: Command,
 }
 
 #[derive(Debug, Subcommand)]
 enum Command {
-    /// 扫描目录并显示空间统计、大文件和重复组
+    /// 扫描目录并显示空间统计、文件类型、大文件和重复组
+    #[command(
+        disable_help_flag = true,
+        help_template = "{before-help}{about-with-newline}用法：{usage}\n\n参数：\n{positionals}\n\n选项：\n{options}{after-help}"
+    )]
     Scan {
+        #[command(flatten)]
+        _help: HelpFlags,
         /// 要扫描的目录
         #[arg(value_name = "路径")]
         path: PathBuf,
     },
     /// 按内容查找重复文件并显示副本占用与可释放空间
-    #[command(alias = "dupes")]
+    #[command(
+        alias = "dupes",
+        disable_help_flag = true,
+        help_template = "{before-help}{about-with-newline}用法：{usage}\n\n参数：\n{positionals}\n\n选项：\n{options}{after-help}"
+    )]
     Duplicates {
+        #[command(flatten)]
+        _help: HelpFlags,
         /// 要扫描的目录
         #[arg(value_name = "路径")]
         path: PathBuf,
     },
     /// 扫描目录并保存磁盘快照，供之后比较增长和缩减
+    #[command(
+        disable_help_flag = true,
+        help_template = "{before-help}{about-with-newline}用法：{usage}\n\n参数：\n{positionals}\n\n选项：\n{options}{after-help}"
+    )]
     Snapshot {
+        #[command(flatten)]
+        _help: HelpFlags,
         /// 要扫描的目录
         #[arg(value_name = "路径")]
         path: PathBuf,
@@ -43,7 +75,13 @@ enum Command {
         output: Option<PathBuf>,
     },
     /// 比较同一路径的两份快照，查看增长目录、缩减目录和新增文件
+    #[command(
+        disable_help_flag = true,
+        help_template = "{before-help}{about-with-newline}用法：{usage}\n\n参数：\n{positionals}\n\n选项：\n{options}{after-help}"
+    )]
     Compare {
+        #[command(flatten)]
+        _help: HelpFlags,
         /// 较早的基线快照
         #[arg(value_name = "旧快照")]
         old_snapshot: PathBuf,
@@ -52,7 +90,13 @@ enum Command {
         new_snapshot: PathBuf,
     },
     /// 生成待人工确认的重复文件候选清单（不会删除文件）
+    #[command(
+        disable_help_flag = true,
+        help_template = "{before-help}{about-with-newline}用法：{usage}\n\n参数：\n{positionals}\n\n选项：\n{options}{after-help}"
+    )]
     Candidates {
+        #[command(flatten)]
+        _help: HelpFlags,
         /// 要扫描的目录
         #[arg(value_name = "路径")]
         path: PathBuf,
@@ -61,7 +105,13 @@ enum Command {
         output: Option<PathBuf>,
     },
     /// 启动本地 Web 检查界面
+    #[command(
+        disable_help_flag = true,
+        help_template = "{before-help}{about-with-newline}用法：{usage}\n\n参数：\n{positionals}\n\n选项：\n{options}{after-help}"
+    )]
     Web {
+        #[command(flatten)]
+        _help: HelpFlags,
         /// 要扫描的目录
         #[arg(value_name = "路径")]
         path: PathBuf,
@@ -77,15 +127,15 @@ enum Command {
 fn main() -> Result<(), Box<dyn Error>> {
     let args = Args::parse();
     match args.command {
-        Command::Scan { path } => {
+        Command::Scan { path, .. } => {
             let report = spacehound::scan(&path)?;
             print_scan_report(&report);
         }
-        Command::Duplicates { path } => {
+        Command::Duplicates { path, .. } => {
             let report = spacehound::scan(&path)?;
             print_duplicates(&report);
         }
-        Command::Snapshot { path, output } => {
+        Command::Snapshot { path, output, .. } => {
             let report = spacehound::scan(&path)?;
             let output = output.unwrap_or_else(|| default_snapshot_path(&report.root));
             let output = snapshot_output_path(&report.root, &output)?;
@@ -101,13 +151,14 @@ fn main() -> Result<(), Box<dyn Error>> {
         Command::Compare {
             old_snapshot,
             new_snapshot,
+            ..
         } => {
             let old = spacehound::snapshots::load(&old_snapshot)?;
             let new = spacehound::snapshots::load(&new_snapshot)?;
             let comparison = spacehound::growth_compare::compare(&old, &new)?;
             print_growth_comparison(&comparison);
         }
-        Command::Candidates { path, output } => {
+        Command::Candidates { path, output, .. } => {
             let report = spacehound::scan(&path)?;
             let manifest = candidate_manifest(&report);
             if let Some(output) = output {
@@ -122,6 +173,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             path,
             compare,
             bind,
+            ..
         } => spacehound::web::serve_with_compare(&path, &bind, compare.as_deref())?,
     }
     Ok(())
@@ -265,17 +317,28 @@ fn print_scan_report(report: &spacehound::ScanReport) {
         }
     }
 
-    println!("\n文件类型分布：");
-    if report.type_stats.is_empty() {
+    println!("\n文件类型汇总（按占用从高到低）：");
+    let type_summary = spacehound::filetype_map::summarize(&report.files);
+    if report.files.is_empty() {
         println!("  （没有文件）");
     } else {
-        for (kind, stats) in &report.type_stats {
+        for category in type_summary {
             println!(
-                "  {:>10}  {:>6} 个文件  {}",
-                format_bytes(stats.bytes),
-                stats.files,
-                kind
+                "  {:<6} {:>6} 个文件  {:>10}  {:>5.1}%",
+                category.category.label(),
+                category.files,
+                format_bytes(category.bytes),
+                category.percent
             );
+            for extension in category.extensions {
+                println!(
+                    "    {:<14} {:>6} 个文件  {:>10}  {:>5.1}%",
+                    extension.extension,
+                    extension.files,
+                    format_bytes(extension.bytes),
+                    extension.percent
+                );
+            }
         }
     }
 
