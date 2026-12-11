@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 pub mod filetype_map;
 pub mod folder_treemap;
 pub mod growth_compare;
+pub mod large_file_review;
 pub mod snapshots;
 pub mod web;
 

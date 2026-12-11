@@ -1,4 +1,5 @@
-use std::io::{self, BufRead, BufReader, Write};
+use std::collections::HashSet;
+use std::io::{self, BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::Path;
 use std::process::Command;
@@ -8,6 +9,7 @@ use crate::{
     filetype_map::{self, CategoryStat},
     folder_treemap::{self, EntryKind, TreemapEntry},
     growth_compare::{self, GrowthReport},
+    large_file_review::{cleaning_manifest, file_type, filter_files, Filters},
     scan,
     snapshots::Snapshot,
     DuplicateGroup, ScanReport,
@@ -61,11 +63,17 @@ fn handle_connection(
     let mut parts = request_line.split_whitespace();
     let method = parts.next().unwrap_or_default();
     let target = parts.next().unwrap_or_default();
+    let mut content_length = 0_usize;
     let mut line = String::new();
     loop {
         line.clear();
         if reader.read_line(&mut line)? == 0 || line == "\r\n" || line == "\n" {
             break;
+        }
+        if let Some((name, value)) = line.split_once(':') {
+            if name.eq_ignore_ascii_case("content-length") {
+                content_length = value.trim().parse().unwrap_or(0);
+            }
         }
     }
 
@@ -85,6 +93,43 @@ fn handle_connection(
                 duplicate_csv(&report),
                 "text/csv; charset=utf-8",
                 "Content-Disposition: attachment; filename=spacehound-duplicates.csv\r\n",
+            )
+        }
+        ("POST", "/large-files.csv") => {
+            if content_length > 2 * 1024 * 1024 {
+                return respond(
+                    &mut stream,
+                    "413 Payload Too Large",
+                    "所选路径过多，请分批导出。".to_owned(),
+                    "text/plain; charset=utf-8",
+                    "",
+                );
+            }
+            let mut body = vec![0; content_length];
+            reader.read_exact(&mut body)?;
+            let selected_paths = selected_paths_from_form(&body);
+            let report = scan(root)?;
+            let selected_paths = selected_paths
+                .into_iter()
+                .filter(|path| path.starts_with(root))
+                .collect::<HashSet<_>>();
+            let files = filter_files(
+                &report,
+                &Filters {
+                    min_size: 0,
+                    directory: None,
+                    file_type: None,
+                },
+            )
+            .into_iter()
+            .filter(|file| selected_paths.contains(&file.path))
+            .collect::<Vec<_>>();
+            respond(
+                &mut stream,
+                "200 OK",
+                cleaning_manifest(&files),
+                "text/csv; charset=utf-8",
+                "Content-Disposition: attachment; filename=spacehound-large-files.csv\r\n",
             )
         }
         ("GET", "/open") => open_location(&mut stream, target, root),
@@ -224,11 +269,27 @@ fn percent_decode_path(value: &str) -> Option<std::path::PathBuf> {
             let high = (chars.next()? as char).to_digit(16)? as u8;
             let low = (chars.next()? as char).to_digit(16)? as u8;
             bytes.push((high << 4) | low);
+        } else if byte == b'+' {
+            bytes.push(b' ');
         } else {
             bytes.push(byte);
         }
     }
     String::from_utf8(bytes).ok().map(std::path::PathBuf::from)
+}
+
+fn selected_paths_from_form(body: &[u8]) -> Vec<std::path::PathBuf> {
+    let Ok(body) = std::str::from_utf8(body) else {
+        return Vec::new();
+    };
+    body.split('&')
+        .filter_map(|field| {
+            let (name, value) = field.split_once('=')?;
+            (name == "path")
+                .then(|| percent_decode_path(value))
+                .flatten()
+        })
+        .collect()
 }
 
 fn percent_encode_path(path: &Path) -> String {
@@ -266,7 +327,7 @@ fn render_page(
 ) -> String {
     let mut html = String::from(
         r#"<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Spacehound 磁盘空间工作台</title><style>
-*{box-sizing:border-box}body{margin:0;background:#f3f5f7;color:#202a33;font:15px/1.55 system-ui,-apple-system,"Segoe UI",sans-serif}header{background:#172b3a;color:#fff;padding:24px max(24px,calc((100% - 1100px)/2))}header h1{margin:0 0 5px;font-size:25px}header p{margin:0;color:#c8d6df;overflow-wrap:anywhere}main{max-width:1100px;margin:22px auto;padding:0 20px}.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px}.card,section{background:#fff;border:1px solid #dce2e7;border-radius:9px;padding:16px;margin-bottom:16px}.card strong{display:block;font-size:21px}.card span,.muted{color:#687782}.card span{font-size:13px}h2{font-size:19px;margin:0 0 12px}h3{font-size:16px;margin:0}input[type=search]{padding:9px;border:1px solid #bac5ce;border-radius:6px;max-width:100%}button,.button{border:0;border-radius:6px;padding:8px 11px;background:#176b87;color:#fff;font:inherit;font-size:13px;font-weight:650;cursor:pointer}.button{display:inline-block;text-decoration:none;font-size:15px;padding:10px 15px}table{width:100%;border-collapse:collapse;margin-top:12px}th,td{text-align:left;padding:9px;border-bottom:1px solid #e6eaed;vertical-align:top}th{font-size:13px;color:#596a76}td.path{overflow-wrap:anywhere;font-family:ui-monospace,monospace;font-size:13px}details{padding:7px 0 7px 14px}summary{cursor:pointer;overflow-wrap:anywhere}.tree ul{list-style:none;padding-left:15px;margin:4px 0}.tree li{padding:3px 0;overflow-wrap:anywhere}.file{font-family:ui-monospace,monospace;font-size:13px}.controls{display:flex;flex-wrap:wrap;gap:9px;align-items:center;margin:10px 0}.group{border-top:1px solid #e6eaed;padding:12px 0}.group[hidden],tr[hidden]{display:none}.group summary{display:flex;gap:12px;align-items:baseline;flex-wrap:wrap}.group-file{display:flex;gap:8px;align-items:flex-start;padding:7px 0;overflow-wrap:anywhere}.group-file .path{min-width:0;flex:1;overflow-wrap:anywhere}.type-category{border-top:1px solid #e6eaed;padding:12px 0}.type-category>summary{display:flex;gap:12px;align-items:baseline;flex-wrap:wrap}.type-extension{margin-left:8px;border-left:2px solid #e6eaed}.type-file-table td.path{min-width:220px}.sort-by-size{padding:3px 7px;background:transparent;color:#176b87}.copy-notice{min-height:1.5em;color:#28613b}.warning{color:#7c4922;font-size:13px}@media(max-width:650px){.large-table th:nth-child(2),.large-table td:nth-child(2){display:none}main{padding:0 12px}}
+*{box-sizing:border-box}body{margin:0;background:#f3f5f7;color:#202a33;font:15px/1.55 system-ui,-apple-system,"Segoe UI",sans-serif}header{background:#172b3a;color:#fff;padding:24px max(24px,calc((100% - 1100px)/2))}header h1{margin:0 0 5px;font-size:25px}header p{margin:0;color:#c8d6df;overflow-wrap:anywhere}main{max-width:1100px;margin:22px auto;padding:0 20px}.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px}.card,section{background:#fff;border:1px solid #dce2e7;border-radius:9px;padding:16px;margin-bottom:16px}.card strong{display:block;font-size:21px}.card span,.muted{color:#687782}.card span{font-size:13px}h2{font-size:19px;margin:0 0 12px}h3{font-size:16px;margin:0}input[type=search],input[type=number],select{padding:9px;border:1px solid #bac5ce;border-radius:6px;max-width:100%;background:#fff}button,.button{border:0;border-radius:6px;padding:8px 11px;background:#176b87;color:#fff;font:inherit;font-size:13px;font-weight:650;cursor:pointer}.button{display:inline-block;text-decoration:none;font-size:15px;padding:10px 15px}table{width:100%;border-collapse:collapse;margin-top:12px}th,td{text-align:left;padding:9px;border-bottom:1px solid #e6eaed;vertical-align:top}th{font-size:13px;color:#596a76}td.path{overflow-wrap:anywhere;font-family:ui-monospace,monospace;font-size:13px}details{padding:7px 0 7px 14px}summary{cursor:pointer;overflow-wrap:anywhere}.tree ul{list-style:none;padding-left:15px;margin:4px 0}.tree li{padding:3px 0;overflow-wrap:anywhere}.file{font-family:ui-monospace,monospace;font-size:13px}.controls{display:flex;flex-wrap:wrap;gap:9px;align-items:center;margin:10px 0}.group{border-top:1px solid #e6eaed;padding:12px 0}.group[hidden],tr[hidden]{display:none}.group summary{display:flex;gap:12px;align-items:baseline;flex-wrap:wrap}.group-file{display:flex;gap:8px;align-items:flex-start;padding:7px 0;overflow-wrap:anywhere}.group-file .path{min-width:0;flex:1;overflow-wrap:anywhere}.type-category{border-top:1px solid #e6eaed;padding:12px 0}.type-category>summary{display:flex;gap:12px;align-items:baseline;flex-wrap:wrap}.type-extension{margin-left:8px;border-left:2px solid #e6eaed}.type-file-table td.path{min-width:220px}.large-table-wrap{overflow-x:auto}.large-table{min-width:720px}.large-select{width:18px;height:18px}.copy-notice{min-height:1.5em;color:#28613b}.warning{color:#7c4922;font-size:13px}@media(max-width:650px){main{padding:0 12px}}
 </style></head><body><header><h1>Spacehound 磁盘空间工作台</h1><p>检查目录占用、浏览内容相同的文件并下载人工清理清单。本工具只读扫描，不会移动或删除文件。</p></header><main>"#,
     );
     let style = r#"<style>
@@ -309,22 +370,54 @@ fn render_page(
         render_growth(&mut html, growth, report);
     }
 
-    html.push_str("<section><h2>大文件排行</h2><div class=\"controls\"><label for=\"large-filter\">按路径筛选</label><input id=\"large-filter\" type=\"search\" placeholder=\"输入文件名或路径\"><label for=\"large-min-size\">最小文件大小</label><input id=\"large-min-size\" type=\"number\" min=\"0\" value=\"0\" style=\"width:130px\"><span class=\"muted\">字节</span></div><table class=\"large-table\"><thead><tr><th>文件</th><th>大小</th><th>完整路径</th></tr></thead><tbody>");
-    for file in &report.largest_files {
-        let path = file.path.display().to_string();
+    let large_files = filter_files(
+        report,
+        &Filters {
+            min_size: 0,
+            directory: None,
+            file_type: None,
+        },
+    );
+    let file_types = large_files
+        .iter()
+        .map(|file| file_type(&file.path))
+        .collect::<std::collections::BTreeSet<_>>();
+    html.push_str("<section><h2>大文件筛选</h2><p class=\"muted\">按大小从高到低显示本次扫描的全部文件。筛选后勾选候选项，可导出清理清单供你核对；导出不会删除文件。</p><div class=\"controls\"><label for=\"large-min-size\">最小文件大小</label><input id=\"large-min-size\" type=\"number\" min=\"0\" value=\"0\" style=\"width:130px\"><span class=\"muted\">字节</span><label for=\"large-directory\">目录筛选</label><input id=\"large-directory\" type=\"search\" placeholder=\"输入目录名或路径\"><label for=\"large-type\">文件类型</label><select id=\"large-type\"><option value=\"\">全部类型</option>");
+    for kind in file_types {
         html.push_str(&format!(
-            "<tr class=\"large-row\" data-search=\"{}\" data-size=\"{}\"><td class=\"path\">{}</td><td>{}</td><td class=\"path\">{}</td></tr>",
+            "<option value=\"{}\">{}</option>",
+            escape(&kind),
+            escape(&kind)
+        ));
+    }
+    html.push_str("</select><label for=\"large-filter\">路径筛选</label><input id=\"large-filter\" type=\"search\" placeholder=\"输入文件名或完整路径\"></div><div class=\"controls\"><button id=\"large-select-visible\" type=\"button\">勾选筛选结果</button><button id=\"large-clear-selected\" type=\"button\">清除勾选</button><button id=\"large-export\" type=\"button\">导出所选清理清单</button><span id=\"large-result-count\" class=\"muted\" aria-live=\"polite\"></span></div><p id=\"large-selection-notice\" class=\"copy-notice\" aria-live=\"polite\"></p><div class=\"large-table-wrap\"><table class=\"large-table\"><thead><tr><th>选择</th><th>文件</th><th>大小</th><th>类型</th><th>完整路径</th></tr></thead><tbody>");
+    for file in &large_files {
+        let path = file.path.display().to_string();
+        let directory = file
+            .path
+            .parent()
+            .unwrap_or(&report.root)
+            .display()
+            .to_string();
+        let kind = file_type(&file.path);
+        html.push_str(&format!(
+            "<tr class=\"large-row\" data-search=\"{}\" data-directory=\"{}\" data-size=\"{}\" data-type=\"{}\"><td><input class=\"large-select\" type=\"checkbox\" aria-label=\"选择此文件\" value=\"{}\"></td><td class=\"file\">{}</td><td>{}（{} 字节）</td><td>{}</td><td class=\"path\">{}</td></tr>",
             escape(&path.to_lowercase()),
+            escape(&directory.to_lowercase()),
             file.size,
+            escape(&kind),
+            escape(&path),
             escape(file.path.file_name().unwrap_or_default().to_string_lossy().as_ref()),
             human_bytes(file.size),
+            file.size,
+            escape(&kind),
             escape(&path)
         ));
     }
-    if report.largest_files.is_empty() {
-        html.push_str("<tr><td colspan=\"3\" class=\"muted\">没有可显示的文件。</td></tr>");
+    if large_files.is_empty() {
+        html.push_str("<tr><td colspan=\"5\" class=\"muted\">没有可显示的文件。</td></tr>");
     }
-    html.push_str("</tbody></table></section>");
+    html.push_str("</tbody></table></div></section>");
 
     html.push_str("<section><h2>重复文件</h2><p class=\"muted\">按文件大小预筛选，再以内容哈希确认。重复占用按组内所有路径的文件大小合计；可释放空间按保留一份并排除扫描目录内的硬链接重复占用估算。</p>");
     html.push_str("<div class=\"controls\"><a class=\"button\" href=\"/duplicates.csv\">下载重复文件 CSV</a><label for=\"dupe-filter\">路径筛选</label><input id=\"dupe-filter\" type=\"search\" placeholder=\"输入文件名或路径\"><label for=\"min-size\">最小文件大小</label><input id=\"min-size\" type=\"number\" min=\"0\" value=\"0\" style=\"width:130px\"><span class=\"muted\">字节</span></div><p class=\"copy-notice\" aria-live=\"polite\"></p>");
@@ -344,18 +437,67 @@ fn render_page(
         r#"function bindFilter(queryId,sizeId,selector){
 const query=document.getElementById(queryId);
 const minimum=document.getElementById(sizeId);
+const directory=selector==='.large-row'?document.getElementById('large-directory'):null;
+const type=selector==='.large-row'?document.getElementById('large-type'):null;
+const rows=()=>[...document.querySelectorAll(selector)];
+const updateCount=()=>{
+if(selector!=='.large-row')return;
+const all=rows();
+const visible=all.filter(item=>!item.hidden).length;
+const selected=all.filter(item=>item.querySelector('.large-select').checked).length;
+document.getElementById('large-result-count').textContent=`显示 ${visible} 项，共 ${all.length} 项；已勾选 ${selected} 项`;
+};
 const apply=()=>{
 const term=query.value.toLowerCase();
 const minSize=Number(minimum.value||0);
-document.querySelectorAll(selector).forEach(item=>{
-item.hidden=!item.dataset.search.includes(term)||Number(item.dataset.size)<minSize;
+const directoryTerm=directory?.value.trim().toLowerCase()||'';
+const wantedType=type?.value||'';
+rows().forEach(item=>{
+item.hidden=!item.dataset.search.includes(term)||Number(item.dataset.size)<minSize||!item.dataset.directory.includes(directoryTerm)||(wantedType&&item.dataset.type!==wantedType);
 });
+updateCount();
 };
 query.addEventListener('input',apply);
 minimum.addEventListener('input',apply);
+directory?.addEventListener('input',apply);
+type?.addEventListener('change',apply);
+apply();
 }
 bindFilter('large-filter','large-min-size','.large-row');
 bindFilter('dupe-filter','min-size','.group');
+document.getElementById('large-select-visible').addEventListener('click',()=>{
+document.querySelectorAll('.large-row:not([hidden]) .large-select').forEach(checkbox=>checkbox.checked=true);
+document.getElementById('large-selection-notice').textContent='已勾选当前筛选结果。';
+document.getElementById('large-filter').dispatchEvent(new Event('input'));
+});
+document.getElementById('large-clear-selected').addEventListener('click',()=>{
+document.querySelectorAll('.large-select:checked').forEach(checkbox=>checkbox.checked=false);
+document.getElementById('large-selection-notice').textContent='已清除所有勾选。';
+document.getElementById('large-filter').dispatchEvent(new Event('input'));
+});
+document.querySelectorAll('.large-select').forEach(checkbox=>checkbox.addEventListener('change',()=>{
+document.getElementById('large-filter').dispatchEvent(new Event('input'));
+}));
+document.getElementById('large-export').addEventListener('click',async()=>{
+const notice=document.getElementById('large-selection-notice');
+const selected=[...document.querySelectorAll('.large-select:checked')].map(checkbox=>checkbox.value);
+if(!selected.length){notice.textContent='请先勾选要列入清单的文件。';return;}
+const form=new URLSearchParams();
+selected.forEach(path=>form.append('path',path));
+try{
+const response=await fetch('/large-files.csv',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded;charset=UTF-8'},body:form});
+if(!response.ok)throw new Error('导出失败');
+const url=URL.createObjectURL(await response.blob());
+const link=document.createElement('a');
+link.href=url;
+link.download='spacehound-large-files.csv';
+link.click();
+URL.revokeObjectURL(url);
+notice.textContent=`已导出 ${selected.length} 项清理清单；文件未被删除。`;
+}catch{
+notice.textContent='清单导出失败，请重试。';
+}
+});
 document.addEventListener('click',async event=>{
 const location=event.target.closest('.location-link');
 if(location){

@@ -116,6 +116,31 @@ enum Command {
         #[arg(short, long, value_name = "文件")]
         output: Option<PathBuf>,
     },
+    /// 按大小、目录和文件类型筛选大文件，可导出待人工确认的清理清单
+    #[command(
+        alias = "large",
+        disable_help_flag = true,
+        help_template = "{before-help}{about-with-newline}用法：{usage}\n\n参数：\n{positionals}\n\n选项：\n{options}{after-help}"
+    )]
+    LargeFiles {
+        #[command(flatten)]
+        _help: HelpFlags,
+        /// 要扫描的目录
+        #[arg(value_name = "路径")]
+        path: PathBuf,
+        /// 只显示不小于此大小的文件（字节）
+        #[arg(long, default_value_t = 0, value_name = "字节")]
+        min_size: u64,
+        /// 只显示此目录及其子目录中的文件；可用相对扫描目录的路径
+        #[arg(long, value_name = "目录")]
+        directory: Option<PathBuf>,
+        /// 只显示此扩展名的文件，例如 txt 或 .pdf；无扩展名可用 [无扩展名]
+        #[arg(long = "type", value_name = "扩展名")]
+        file_type: Option<String>,
+        /// 将匹配结果导出为清理清单 CSV（不会删除文件）
+        #[arg(short, long, value_name = "文件")]
+        output: Option<PathBuf>,
+    },
     /// 启动本地 Web 检查界面
     #[command(
         disable_help_flag = true,
@@ -155,7 +180,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         Command::Snapshot { path, output, .. } => {
             let report = spacehound::scan(&path)?;
             let output = output.unwrap_or_else(|| default_snapshot_path(&report.root));
-            let output = snapshot_output_path(&report.root, &output)?;
+            let output = output_path_outside_root(&report.root, &output, "快照")?;
             spacehound::snapshots::save(&report, &output)?;
             println!("快照已保存：{}", output.display());
             println!(
@@ -186,6 +211,49 @@ fn main() -> Result<(), Box<dyn Error>> {
                 io::stdout().flush()?;
             }
         }
+        Command::LargeFiles {
+            path,
+            min_size,
+            directory,
+            file_type,
+            output,
+            ..
+        } => {
+            let report = spacehound::scan(&path)?;
+            let filters = spacehound::large_file_review::Filters {
+                min_size,
+                directory,
+                file_type,
+            };
+            let files = spacehound::large_file_review::filter_files(&report, &filters);
+            if let Some(output) = output {
+                fs::write(
+                    output_path_outside_root(&report.root, &output, "清理清单")?,
+                    spacehound::large_file_review::cleaning_manifest(&files),
+                )?;
+                println!(
+                    "清理候选清单已写入：{}（{} 个文件；不会删除文件，请人工确认后再自行清理）",
+                    output.display(),
+                    files.len(),
+                );
+            } else if files.is_empty() {
+                println!("没有符合筛选条件的大文件。");
+            } else {
+                println!(
+                    "{} 个符合条件的文件（按大小从大到小；不会删除文件）：",
+                    files.len()
+                );
+                println!("{:>12}  {:<14}  文件路径", "大小", "类型");
+                for file in files {
+                    println!(
+                        "{:>12}  {:<14}  {}",
+                        format_bytes(file.size),
+                        spacehound::large_file_review::file_type(&file.path),
+                        file.path.display()
+                    );
+                }
+            }
+        }
         Command::Web {
             path,
             compare,
@@ -196,7 +264,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
-fn snapshot_output_path(root: &Path, output: &Path) -> io::Result<PathBuf> {
+fn output_path_outside_root(root: &Path, output: &Path, description: &str) -> io::Result<PathBuf> {
     let resolved = if output.exists() {
         fs::canonicalize(output)?
     } else {
@@ -213,7 +281,9 @@ fn snapshot_output_path(root: &Path, output: &Path) -> io::Result<PathBuf> {
     if resolved.starts_with(root) {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
-            "快照文件必须保存在扫描目录之外，否则会被计入后续扫描。请用 --output 指定目录外路径。",
+            format!(
+                "{description}文件必须保存在扫描目录之外，否则会被计入后续扫描。请用 --output 指定目录外路径。"
+            ),
         ));
     }
     Ok(resolved)
