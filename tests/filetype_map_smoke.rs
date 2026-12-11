@@ -190,7 +190,7 @@ fn scan_and_web_report_file_type_space_from_the_same_file_set() {
         "最大视频没有对应的类型行和真实大小：{row}"
     );
     assert!(
-        row.contains("location-link") && row.contains("href=\"#directory-"),
+        row.contains("location-link") && row.contains("href=\"#treemap-directory-"),
         "最大视频没有目录跳转链接：{}",
         row
     );

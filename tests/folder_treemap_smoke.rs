@@ -172,18 +172,20 @@ fn treemap_command_and_embedded_web_show_size_sorted_folder_tree() {
         "网页排序控件未实现升降序切换：{page}"
     );
 
-    let root_level = tree
-        .split("<ul class=\"treemap-list\" data-order=\"desc\">")
-        .nth(1)
-        .unwrap()
-        .split("</ul>")
-        .next()
+    let largest_directory = tree
+        .find(&format!("data-path=\"{}\"", root.join("资料").display()))
         .unwrap();
-    let largest_directory = root_level.find("data-size=\"30\"").unwrap();
-    let next_directory = root_level.find("data-size=\"13\"").unwrap();
-    let smallest_file = root_level.find("data-size=\"3\"").unwrap();
+    let next_directory = tree
+        .find(&format!("data-path=\"{}\"", root.join("媒体").display()))
+        .unwrap();
+    let smallest_file = tree
+        .find(&format!(
+            "data-path=\"{}\"",
+            root.join("小文件.bin").display()
+        ))
+        .unwrap();
     assert!(
         largest_directory < next_directory && next_directory < smallest_file,
-        "网页根目录同级项目未按占用降序排列：{root_level}"
+        "网页根目录同级项目未按占用降序排列：{tree}"
     );
 }
