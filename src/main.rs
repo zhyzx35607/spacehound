@@ -46,6 +46,18 @@ enum Command {
         #[arg(value_name = "路径")]
         path: PathBuf,
     },
+    /// 扫描目录并按占用从大到小显示目录树
+    #[command(
+        disable_help_flag = true,
+        help_template = "{before-help}{about-with-newline}用法：{usage}\n\n参数：\n{positionals}\n\n选项：\n{options}{after-help}"
+    )]
+    Treemap {
+        #[command(flatten)]
+        _help: HelpFlags,
+        /// 要扫描的目录
+        #[arg(value_name = "路径")]
+        path: PathBuf,
+    },
     /// 按内容查找重复文件并显示副本占用与可释放空间
     #[command(
         alias = "dupes",
@@ -130,6 +142,11 @@ fn main() -> Result<(), Box<dyn Error>> {
         Command::Scan { path, .. } => {
             let report = spacehound::scan(&path)?;
             print_scan_report(&report);
+        }
+        Command::Treemap { path, .. } => {
+            let report = spacehound::scan(&path)?;
+            let tree = spacehound::folder_treemap::build(&report);
+            print_treemap(&tree.root, "", true);
         }
         Command::Duplicates { path, .. } => {
             let report = spacehound::scan(&path)?;
@@ -358,6 +375,32 @@ fn print_scan_report(report: &spacehound::ScanReport) {
             "运行 `spacehound duplicates {}` 查看详情。",
             report.root.display()
         );
+    }
+}
+
+fn print_treemap(entry: &spacehound::folder_treemap::TreemapEntry, prefix: &str, is_root: bool) {
+    use spacehound::folder_treemap::EntryKind;
+
+    if is_root {
+        println!("目录树状图（按大小从大到小）：");
+        println!("{} ({} B)", entry.path.display(), entry.size);
+    }
+
+    for (index, child) in entry.children.iter().enumerate() {
+        let is_last = index + 1 == entry.children.len();
+        let connector = if is_last { "└── " } else { "├── " };
+        let kind = match child.kind {
+            EntryKind::Directory => "目录",
+            EntryKind::File => "文件",
+        };
+        println!(
+            "{prefix}{connector}{}  {} ({} B)",
+            child.path.display(),
+            kind,
+            child.size
+        );
+        let child_prefix = format!("{prefix}{}", if is_last { "    " } else { "│   " });
+        print_treemap(child, &child_prefix, false);
     }
 }
 

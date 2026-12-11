@@ -1,11 +1,13 @@
 use std::io::{self, BufRead, BufReader, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::Path;
+use std::process::Command;
 use std::time::Duration;
 
 use crate::{
-    growth_compare::{self, GrowthReport},
     filetype_map::{self, CategoryStat},
+    folder_treemap::{self, EntryKind, TreemapEntry},
+    growth_compare::{self, GrowthReport},
     scan,
     snapshots::Snapshot,
     DuplicateGroup, ScanReport,
@@ -85,6 +87,7 @@ fn handle_connection(
                 "Content-Disposition: attachment; filename=spacehound-duplicates.csv\r\n",
             )
         }
+        ("GET", "/open") => open_location(&mut stream, target, root),
         _ => respond(
             &mut stream,
             "404 Not Found",
@@ -138,6 +141,123 @@ fn page(root: &Path, snapshot: Option<&Snapshot>) -> String {
     render_page(root, &report, growth.as_ref(), None)
 }
 
+fn open_location(stream: &mut TcpStream, target: &str, root: &Path) -> io::Result<()> {
+    if !stream.peer_addr()?.ip().is_loopback() {
+        return respond(
+            stream,
+            "403 Forbidden",
+            "仅允许本机打开扫描位置。".to_owned(),
+            "text/plain; charset=utf-8",
+            "",
+        );
+    }
+
+    let path = target
+        .split_once('?')
+        .and_then(|(_, query)| query.split('&').find_map(|part| part.strip_prefix("path=")))
+        .and_then(percent_decode_path);
+    let Some(path) = path else {
+        return respond(
+            stream,
+            "400 Bad Request",
+            "缺少有效的路径。".to_owned(),
+            "text/plain; charset=utf-8",
+            "",
+        );
+    };
+    let Ok(path) = path.canonicalize() else {
+        return respond(
+            stream,
+            "404 Not Found",
+            "找不到该位置。".to_owned(),
+            "text/plain; charset=utf-8",
+            "",
+        );
+    };
+    if !path.starts_with(root) {
+        return respond(
+            stream,
+            "404 Not Found",
+            "找不到该位置。".to_owned(),
+            "text/plain; charset=utf-8",
+            "",
+        );
+    }
+
+    let directory = if path.is_dir() {
+        path
+    } else if path.is_file() {
+        path.parent().unwrap_or(root).to_path_buf()
+    } else {
+        return respond(
+            stream,
+            "404 Not Found",
+            "找不到该位置。".to_owned(),
+            "text/plain; charset=utf-8",
+            "",
+        );
+    };
+    let result = open_directory(&directory);
+    match result {
+        Ok(()) => respond(
+            stream,
+            "200 OK",
+            "已在文件管理器中打开位置。<p><a href=\"/\">返回工作台</a></p>".to_owned(),
+            "text/html; charset=utf-8",
+            "",
+        ),
+        Err(error) => respond(
+            stream,
+            "500 Internal Server Error",
+            format!("无法打开位置：{}", escape(&error.to_string())),
+            "text/plain; charset=utf-8",
+            "",
+        ),
+    }
+}
+
+fn percent_decode_path(value: &str) -> Option<std::path::PathBuf> {
+    let mut bytes = Vec::with_capacity(value.len());
+    let mut chars = value.bytes();
+    while let Some(byte) = chars.next() {
+        if byte == b'%' {
+            let high = (chars.next()? as char).to_digit(16)? as u8;
+            let low = (chars.next()? as char).to_digit(16)? as u8;
+            bytes.push((high << 4) | low);
+        } else {
+            bytes.push(byte);
+        }
+    }
+    String::from_utf8(bytes).ok().map(std::path::PathBuf::from)
+}
+
+fn percent_encode_path(path: &Path) -> String {
+    let mut encoded = String::new();
+    for byte in path.display().to_string().bytes() {
+        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'.' | b'_' | b'~' | b'/') {
+            encoded.push(byte as char);
+        } else {
+            encoded.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    encoded
+}
+
+#[cfg(target_os = "windows")]
+fn open_directory(path: &Path) -> io::Result<()> {
+    Command::new("explorer.exe").arg(path).spawn().map(|_| ())
+}
+
+#[cfg(target_os = "macos")]
+fn open_directory(path: &Path) -> io::Result<()> {
+    Command::new("open").arg(path).spawn().map(|_| ())
+}
+
+#[cfg(all(unix, not(target_os = "macos")))]
+fn open_directory(path: &Path) -> io::Result<()> {
+    Command::new("xdg-open").arg(path).spawn().map(|_| ())
+}
+
 fn render_page(
     root: &Path,
     report: &ScanReport,
@@ -149,6 +269,24 @@ fn render_page(
 *{box-sizing:border-box}body{margin:0;background:#f3f5f7;color:#202a33;font:15px/1.55 system-ui,-apple-system,"Segoe UI",sans-serif}header{background:#172b3a;color:#fff;padding:24px max(24px,calc((100% - 1100px)/2))}header h1{margin:0 0 5px;font-size:25px}header p{margin:0;color:#c8d6df;overflow-wrap:anywhere}main{max-width:1100px;margin:22px auto;padding:0 20px}.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px}.card,section{background:#fff;border:1px solid #dce2e7;border-radius:9px;padding:16px;margin-bottom:16px}.card strong{display:block;font-size:21px}.card span,.muted{color:#687782}.card span{font-size:13px}h2{font-size:19px;margin:0 0 12px}h3{font-size:16px;margin:0}input[type=search]{padding:9px;border:1px solid #bac5ce;border-radius:6px;max-width:100%}button,.button{border:0;border-radius:6px;padding:8px 11px;background:#176b87;color:#fff;font:inherit;font-size:13px;font-weight:650;cursor:pointer}.button{display:inline-block;text-decoration:none;font-size:15px;padding:10px 15px}table{width:100%;border-collapse:collapse;margin-top:12px}th,td{text-align:left;padding:9px;border-bottom:1px solid #e6eaed;vertical-align:top}th{font-size:13px;color:#596a76}td.path{overflow-wrap:anywhere;font-family:ui-monospace,monospace;font-size:13px}details{padding:7px 0 7px 14px}summary{cursor:pointer;overflow-wrap:anywhere}.tree ul{list-style:none;padding-left:15px;margin:4px 0}.tree li{padding:3px 0;overflow-wrap:anywhere}.file{font-family:ui-monospace,monospace;font-size:13px}.controls{display:flex;flex-wrap:wrap;gap:9px;align-items:center;margin:10px 0}.group{border-top:1px solid #e6eaed;padding:12px 0}.group[hidden],tr[hidden]{display:none}.group summary{display:flex;gap:12px;align-items:baseline;flex-wrap:wrap}.group-file{display:flex;gap:8px;align-items:flex-start;padding:7px 0;overflow-wrap:anywhere}.group-file .path{min-width:0;flex:1;overflow-wrap:anywhere}.type-category{border-top:1px solid #e6eaed;padding:12px 0}.type-category>summary{display:flex;gap:12px;align-items:baseline;flex-wrap:wrap}.type-extension{margin-left:8px;border-left:2px solid #e6eaed}.type-file-table td.path{min-width:220px}.sort-by-size{padding:3px 7px;background:transparent;color:#176b87}.copy-notice{min-height:1.5em;color:#28613b}.warning{color:#7c4922;font-size:13px}@media(max-width:650px){.large-table th:nth-child(2),.large-table td:nth-child(2){display:none}main{padding:0 12px}}
 </style></head><body><header><h1>Spacehound 磁盘空间工作台</h1><p>检查目录占用、浏览内容相同的文件并下载人工清理清单。本工具只读扫描，不会移动或删除文件。</p></header><main>"#,
     );
+    let style = r#"<style>
+#folder-treemap .treemap-level{margin-top:8px}
+#folder-treemap .treemap-controls{display:flex;gap:9px;align-items:center;margin:8px 0}
+#folder-treemap .treemap-list{display:flex;gap:6px;overflow-x:auto;list-style:none;padding:6px 0;margin:0}
+#folder-treemap .treemap-entry{flex:var(--weight) 1 0%;min-width:9rem;overflow:hidden;border:1px solid #cbd8de;border-radius:7px;background:#edf5f7;padding:8px}
+#folder-treemap .treemap-root{display:flex;gap:12px;align-items:baseline;flex-wrap:wrap;background:#f5f8fa}
+#folder-treemap .treemap-directory{padding:0}
+#folder-treemap .treemap-directory>summary{display:flex;justify-content:space-between;gap:8px;align-items:baseline;flex-wrap:wrap;padding:5px;overflow-wrap:anywhere}
+#folder-treemap .treemap-directory .treemap-directory{margin:6px 0 0 4px;border-left:2px solid #ccdade;padding-left:7px}
+#folder-treemap .treemap-name{font-weight:650;overflow-wrap:anywhere}
+#folder-treemap .treemap-size{display:block;color:#687782;font-size:13px;white-space:nowrap}
+#folder-treemap .treemap-file-card{display:flex;flex-direction:column;gap:5px;min-height:74px}
+#folder-treemap .treemap-actions{margin-top:auto;padding-top:5px}
+#folder-treemap .treemap-sort{background:transparent;color:#176b87;padding:3px 7px}
+#folder-treemap .open-location{font-size:13px;white-space:nowrap}
+</style>"#;
+    let head_end = html.find("</head>").expect("网页模板包含 head 元素");
+    html.insert_str(head_end, style);
     if let Some(notice) = notice {
         html.push_str(&format!("<p class=\"warning\">{}</p>", escape(notice)));
     }
@@ -165,9 +303,7 @@ fn render_page(
     ));
     html.push_str("</div>");
 
-    html.push_str("<section><h2>目录空间</h2><p class=\"muted\">选择目录可展开子目录；目录占用包含其下所有文件。</p><div class=\"tree\">");
-    render_directory(&mut html, root, root, report);
-    html.push_str("</div></section>");
+    render_folder_treemap(&mut html, root, report);
 
     if let Some(growth) = growth {
         render_growth(&mut html, growth, report);
@@ -205,7 +341,73 @@ fn render_page(
     html.push_str(&escape(&root.display().to_string()));
     html.push_str("</span></p></main><script>");
     html.push_str(
-        r#"function bindFilter(queryId,sizeId,selector){const query=document.getElementById(queryId);const minimum=document.getElementById(sizeId);const apply=()=>{const term=query.value.toLowerCase();const minSize=Number(minimum.value||0);document.querySelectorAll(selector).forEach(item=>{item.hidden=!item.dataset.search.includes(term)||Number(item.dataset.size)<minSize})};query.addEventListener('input',apply);minimum.addEventListener('input',apply)}bindFilter('large-filter','large-min-size','.large-row');bindFilter('dupe-filter','min-size','.group');document.addEventListener('click',async event=>{const location=event.target.closest('.location-link');if(location){const target=document.getElementById(location.dataset.target);if(target){event.preventDefault();for(let detail=target.closest('details');detail;detail=detail.parentElement?.closest('details'))detail.open=true;history.replaceState(null,'','#'+target.id);target.scrollIntoView({behavior:'smooth',block:'center'})}return}const sort=event.target.closest('.sort-by-size');if(sort){const table=sort.closest('table');const body=table?.tBodies[0];if(!body)return;const direction=table.dataset.order==='desc'?'asc':'desc';table.dataset.order=direction;const rows=[...body.rows];rows.sort((a,b)=>direction==='desc'?Number(b.dataset.size)-Number(a.dataset.size):Number(a.dataset.size)-Number(b.dataset.size));body.append(...rows);sort.textContent=direction==='desc'?'按大小排序 ↓':'按大小排序 ↑';return}const button=event.target.closest('[data-copy-path]');if(!button)return;const notice=document.querySelector('.copy-notice');try{await navigator.clipboard.writeText(button.dataset.copyPath);notice.textContent='路径已复制。'}catch{notice.textContent='复制失败，请手动选择并复制路径。'}});"#,
+        r#"function bindFilter(queryId,sizeId,selector){
+const query=document.getElementById(queryId);
+const minimum=document.getElementById(sizeId);
+const apply=()=>{
+const term=query.value.toLowerCase();
+const minSize=Number(minimum.value||0);
+document.querySelectorAll(selector).forEach(item=>{
+item.hidden=!item.dataset.search.includes(term)||Number(item.dataset.size)<minSize;
+});
+};
+query.addEventListener('input',apply);
+minimum.addEventListener('input',apply);
+}
+bindFilter('large-filter','large-min-size','.large-row');
+bindFilter('dupe-filter','min-size','.group');
+document.addEventListener('click',async event=>{
+const location=event.target.closest('.location-link');
+if(location){
+const target=document.getElementById(location.dataset.target);
+if(target){
+event.preventDefault();
+for(let detail=target.closest('details');detail;detail=detail.parentElement?.closest('details'))detail.open=true;
+history.replaceState(null,'','#'+target.id);
+target.scrollIntoView({behavior:'smooth',block:'center'});
+}
+return;
+}
+const treeSort=event.target.closest('.treemap-sort');
+if(treeSort){
+const list=treeSort.closest('.treemap-level')?.querySelector(':scope > .treemap-list');
+if(!list)return;
+const direction=list.dataset.order==='desc'?'asc':'desc';
+list.dataset.order=direction;
+const entries=[...list.children];
+entries.sort((left,right)=>{
+const leftSize=BigInt(left.dataset.size);
+const rightSize=BigInt(right.dataset.size);
+if(leftSize!==rightSize)return direction==='desc'?(leftSize>rightSize?-1:1):(leftSize<rightSize?-1:1);
+return left.dataset.path.localeCompare(right.dataset.path);
+});
+list.append(...entries);
+treeSort.textContent=direction==='desc'?'按大小排序 ↓':'按大小排序 ↑';
+return;
+}
+const tableSort=event.target.closest('.sort-by-size');
+if(tableSort){
+const table=tableSort.closest('table');
+const body=table?.tBodies[0];
+if(!body)return;
+const direction=table.dataset.order==='desc'?'asc':'desc';
+table.dataset.order=direction;
+const rows=[...body.rows];
+rows.sort((left,right)=>direction==='desc'?Number(right.dataset.size)-Number(left.dataset.size):Number(left.dataset.size)-Number(right.dataset.size));
+body.append(...rows);
+tableSort.textContent=direction==='desc'?'按大小排序 ↓':'按大小排序 ↑';
+return;
+}
+const button=event.target.closest('[data-copy-path]');
+if(!button)return;
+const notice=document.querySelector('.copy-notice');
+try{
+await navigator.clipboard.writeText(button.dataset.copyPath);
+notice.textContent='路径已复制。';
+}catch{
+notice.textContent='复制失败，请手动选择并复制路径。';
+}
+});"#,
     );
     html.push_str("</script></body></html>");
     html
@@ -223,45 +425,78 @@ fn duplicate_totals(report: &ScanReport) -> (u64, u64) {
         })
 }
 
-fn render_directory(html: &mut String, directory: &Path, root: &Path, report: &ScanReport) {
-    let relative = directory.strip_prefix(root).unwrap_or(directory);
-    let label = if relative.as_os_str().is_empty() {
-        root.display().to_string()
-    } else {
-        relative.display().to_string()
-    };
-    let size = report.dir_sizes.get(directory).copied().unwrap_or(0);
+fn render_folder_treemap(html: &mut String, root: &Path, report: &ScanReport) {
+    let tree = folder_treemap::build(report);
+    let root_id = directory_anchor(&tree.root.path, report);
+    let root_path = tree.root.path.display().to_string();
+    html.push_str("<section id=\"folder-treemap\"><h2>目录空间树状图</h2><p class=\"muted\">按大小查看本次扫描结果。展开目录可继续查看其中的文件和子目录，点击“打开位置”可在文件管理器中查看。</p>");
     html.push_str(&format!(
-        "<details id=\"{}\"><summary>{} <span class=\"muted\">{}</span></summary><ul>",
-        directory_anchor(directory, report),
-        escape(&label),
-        human_bytes(size)
+        "<div class=\"treemap-root treemap-entry\" id=\"{}\" data-size=\"{}\" data-path=\"{}\"><strong>{}</strong><span class=\"treemap-size\">{}（{} 字节）</span><a class=\"open-location\" href=\"/open?path={}\">打开扫描根目录</a></div>",
+        root_id,
+        tree.root.size,
+        escape(&root_path),
+        escape(&root_path),
+        human_bytes(tree.root.size),
+        tree.root.size,
+        percent_encode_path(root)
     ));
-    let mut children: Vec<_> = report
-        .directories
-        .iter()
-        .filter(|path| path.parent() == Some(directory))
-        .collect();
-    children.sort();
-    for child in children {
-        html.push_str("<li>");
-        render_directory(html, child, root, report);
-        html.push_str("</li>");
+    if tree.root.children.is_empty() {
+        html.push_str("<p class=\"muted\">该目录下没有扫描到文件或子目录。</p>");
+    } else {
+        render_treemap_level(html, &tree.root.children, report);
     }
-    let mut files: Vec<_> = report
-        .files
-        .iter()
-        .filter(|file| file.path.parent() == Some(directory))
-        .collect();
-    files.sort_by(|left, right| left.path.cmp(&right.path));
-    for file in files {
-        html.push_str(&format!(
-            "<li class=\"file\">{} <span class=\"muted\">{}</span></li>",
-            escape(&file.path.file_name().unwrap_or_default().to_string_lossy()),
-            human_bytes(file.size)
-        ));
+    html.push_str("</section>");
+}
+
+fn render_treemap_level(html: &mut String, entries: &[TreemapEntry], report: &ScanReport) {
+    html.push_str("<div class=\"treemap-level\"><div class=\"treemap-controls\"><span class=\"muted\">同级项目</span><button class=\"treemap-sort\" type=\"button\">按大小排序 ↓</button></div><ul class=\"treemap-list\" data-order=\"desc\">");
+    for entry in entries {
+        render_treemap_entry(html, entry, report);
     }
-    html.push_str("</ul></details>");
+    html.push_str("</ul></div>");
+}
+
+fn render_treemap_entry(html: &mut String, entry: &TreemapEntry, report: &ScanReport) {
+    let path = entry.path.display().to_string();
+    let label = entry
+        .path
+        .file_name()
+        .unwrap_or(entry.path.as_os_str())
+        .to_string_lossy();
+    let weight = entry.size.max(1);
+    html.push_str(&format!(
+        "<li class=\"treemap-entry\" data-size=\"{}\" data-path=\"{}\" style=\"--weight:{}\">",
+        entry.size,
+        escape(&path),
+        weight
+    ));
+    match entry.kind {
+        EntryKind::Directory => {
+            let id = directory_anchor(&entry.path, report);
+            html.push_str(&format!(
+                "<details class=\"treemap-directory\" id=\"{}\"><summary><span class=\"treemap-name\">{}</span><span class=\"treemap-size\">{}（{} 字节）</span></summary><div class=\"treemap-actions\"><a class=\"open-location\" href=\"/open?path={}\">打开目录位置</a></div>",
+                id,
+                escape(&label),
+                human_bytes(entry.size),
+                entry.size,
+                percent_encode_path(&entry.path)
+            ));
+            if entry.children.is_empty() {
+                html.push_str("<p class=\"muted\">该目录下没有扫描到文件或子目录。</p>");
+            } else {
+                render_treemap_level(html, &entry.children, report);
+            }
+            html.push_str("</details>");
+        }
+        EntryKind::File => html.push_str(&format!(
+            "<div class=\"treemap-file-card\"><span class=\"treemap-name file\">{}</span><span class=\"treemap-size\">{}（{} 字节）</span><div class=\"treemap-actions\"><a class=\"open-location\" href=\"/open?path={}\">打开所在目录</a></div></div>",
+            escape(&label),
+            human_bytes(entry.size),
+            entry.size,
+            percent_encode_path(&entry.path)
+        )),
+    }
+    html.push_str("</li>");
 }
 
 fn render_file_types(html: &mut String, report: &ScanReport) {
@@ -469,7 +704,7 @@ fn directory_anchor(directory: &Path, report: &ScanReport) -> String {
         .iter()
         .position(|path| path == directory)
         .unwrap_or(0);
-    format!("directory-{index}")
+    format!("treemap-directory-{index}")
 }
 
 fn format_delta(delta: i128) -> String {
