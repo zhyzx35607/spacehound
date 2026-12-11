@@ -39,3 +39,182 @@ jobs:
           grep -Fq "$temp_dir/a/demo.txt" <<<"$output"
           grep -Fq "$temp_dir/b/demo.txt" <<<"$output"
           grep -Fq '可释放空间' <<<"$output"
+      - name: 快照、增长比较与网页实跑
+        shell: bash
+        run: |
+          set -euo pipefail
+          temp_dir="$(mktemp -d)"
+          web_pid=""
+          cleanup() {
+            if [[ -n "$web_pid" ]]; then
+              kill "$web_pid" 2>/dev/null || true
+              wait "$web_pid" 2>/dev/null || true
+            fi
+            rm -rf "$temp_dir"
+          }
+          trap cleanup EXIT
+
+          fixture="$temp_dir/disk"
+          mkdir -p "$fixture/alpha" "$fixture/beta" "$fixture/gone" "$fixture/gone-small"
+          printf 'a' > "$fixture/alpha/changed.txt"
+          printf 'b' > "$fixture/beta/changed.txt"
+          printf '0123456789' > "$fixture/gone/removed.txt"
+          printf 'xyz' > "$fixture/gone-small/removed.txt"
+          find "$fixture" -type f -print0 | sort -z | xargs -0 sha256sum > "$temp_dir/initial.sha256"
+          target/debug/spacehound snapshot "$fixture" --output "$temp_dir/first.snapshot"
+          sha256sum --check "$temp_dir/initial.sha256"
+
+          printf '123456789' > "$fixture/alpha/changed.txt"
+          printf '12345' > "$fixture/beta/changed.txt"
+          rm "$fixture/gone/removed.txt" "$fixture/gone-small/removed.txt"
+          rmdir "$fixture/gone" "$fixture/gone-small"
+          mkdir "$fixture/added"
+          printf '123456789' > "$fixture/added/new-large.bin"
+          printf 'xy' > "$fixture/added/new-small.bin"
+          find "$fixture" -type f -print0 | sort -z | xargs -0 sha256sum > "$temp_dir/source.sha256"
+          target/debug/spacehound snapshot "$fixture" --output "$temp_dir/second.snapshot"
+
+          comparison="$(target/debug/spacehound compare "$temp_dir/first.snapshot" "$temp_dir/second.snapshot")"
+          printf '%s\n' "$comparison"
+          grep -Fq '增长最多的目录：' <<<"$comparison"
+          grep -Fq '缩减最多的目录：' <<<"$comparison"
+          grep -Fq '新增大文件：' <<<"$comparison"
+          grep -Fq "$fixture/added" <<<"$comparison"
+          grep -Fq "$fixture/alpha" <<<"$comparison"
+          grep -Fq "$fixture/beta" <<<"$comparison"
+          grep -Fq "$fixture/gone" <<<"$comparison"
+          grep -Fq "$fixture/gone-small" <<<"$comparison"
+          grep -Fq "$fixture/added/new-large.bin" <<<"$comparison"
+          grep -Fq "$fixture/added/new-small.bin" <<<"$comparison"
+          grep -Fq '+11 B' <<<"$comparison"
+          grep -Fq '+8 B' <<<"$comparison"
+          grep -Fq '+4 B' <<<"$comparison"
+          grep -Fq '−10 B' <<<"$comparison"
+          grep -Fq '−3 B' <<<"$comparison"
+          grep -Eq '当前 +11 B' <<<"$comparison"
+          grep -Fq '9 B' <<<"$comparison"
+          grep -Fq '2 B' <<<"$comparison"
+
+          added_line="$(awk -v path="$fixture/added" '$NF == path {print NR; exit}' <<<"$comparison")"
+          alpha_line="$(awk -v path="$fixture/alpha" '$NF == path {print NR; exit}' <<<"$comparison")"
+          beta_line="$(awk -v path="$fixture/beta" '$NF == path {print NR; exit}' <<<"$comparison")"
+          gone_line="$(awk -v path="$fixture/gone" '$NF == path {print NR; exit}' <<<"$comparison")"
+          gone_small_line="$(awk -v path="$fixture/gone-small" '$NF == path {print NR; exit}' <<<"$comparison")"
+          large_line="$(grep -n -F "$fixture/added/new-large.bin" <<<"$comparison" | cut -d: -f1)"
+          small_line="$(grep -n -F "$fixture/added/new-small.bin" <<<"$comparison" | cut -d: -f1)"
+          (( added_line < alpha_line && alpha_line < beta_line ))
+          (( gone_line < gone_small_line ))
+          (( large_line < small_line ))
+
+          target/debug/spacehound web "$fixture" --compare "$temp_dir/first.snapshot" --bind 127.0.0.1:17878 > "$temp_dir/web.log" 2>&1 &
+          web_pid=$!
+          for attempt in {1..50}; do
+            if curl --silent --show-error --fail http://127.0.0.1:17878/ > "$temp_dir/web.html" 2>/dev/null; then
+              break
+            fi
+            sleep 0.1
+          done
+          test -s "$temp_dir/web.html"
+          python3 - "$temp_dir/web.html" "$fixture" <<'PY'
+          from html.parser import HTMLParser
+          from pathlib import Path
+          import re
+          import sys
+
+          class GrowthPage(HTMLParser):
+              def __init__(self):
+                  super().__init__()
+                  self.heading = ""
+                  self.heading_parts = []
+                  self.in_heading = False
+                  self.table_heading = None
+                  self.table_rows = []
+                  self.row = None
+                  self.cell_parts = None
+                  self.tables = {}
+                  self.directory_ids = set()
+                  self.page_parts = []
+
+              def handle_starttag(self, tag, attrs):
+                  attrs = dict(attrs)
+                  if tag == "h3":
+                      self.heading_parts = []
+                      self.in_heading = True
+                  elif tag == "table":
+                      self.table_heading = self.heading
+                      self.table_rows = []
+                  elif tag == "tr" and self.table_heading is not None:
+                      self.row = {"cells": [], "links": []}
+                  elif tag == "td" and self.row is not None:
+                      self.cell_parts = []
+                  elif tag == "a" and self.row is not None:
+                      self.row["links"].append((
+                          attrs.get("href"),
+                          attrs.get("data-target"),
+                          attrs.get("class", "").split(),
+                      ))
+                  elif tag == "details" and attrs.get("id", "").startswith("directory-"):
+                      self.directory_ids.add(attrs["id"])
+
+              def handle_data(self, data):
+                  self.page_parts.append(data)
+                  if self.in_heading:
+                      self.heading_parts.append(data)
+                  if self.cell_parts is not None:
+                      self.cell_parts.append(data)
+
+              def handle_endtag(self, tag):
+                  if tag == "h3":
+                      self.heading = "".join(self.heading_parts).strip()
+                      self.in_heading = False
+                  elif tag == "td" and self.row is not None and self.cell_parts is not None:
+                      self.row["cells"].append("".join(self.cell_parts).strip())
+                      self.cell_parts = None
+                  elif tag == "tr" and self.row is not None:
+                      if self.row["cells"]:
+                          self.table_rows.append(self.row)
+                      self.row = None
+                  elif tag == "table" and self.table_heading is not None:
+                      self.tables.setdefault(self.table_heading, self.table_rows)
+                      self.table_heading = None
+
+          page = Path(sys.argv[1]).read_text(encoding="utf-8")
+          fixture = Path(sys.argv[2])
+          parser = GrowthPage()
+          parser.feed(page)
+          growth = parser.tables.get("增长目录", [])
+          shrink = parser.tables.get("缩减目录", [])
+          new_files = parser.tables.get("新增大文件", [])
+
+          def cell_rows(rows):
+              return [(row["cells"], row["links"]) for row in rows]
+
+          assert cell_rows(growth) == [
+              (["+11 B", "11 B", str(fixture / "added")], growth[0]["links"]),
+              (["+8 B", "9 B", str(fixture / "alpha")], growth[1]["links"]),
+              (["+4 B", "5 B", str(fixture / "beta")], growth[2]["links"]),
+          ], cell_rows(growth)
+          assert [row["cells"][:2] for row in shrink] == [
+              ["−10 B", "0 B"],
+              ["−3 B", "0 B"],
+          ], cell_rows(shrink)
+          for row, directory in zip(shrink, (fixture / "gone", fixture / "gone-small")):
+              assert row["cells"][2].startswith(str(directory))
+              assert "（当前目录已不存在）" in row["cells"][2]
+              assert row["links"] == [], row
+
+          assert [row["cells"][:2] for row in new_files] == [
+              ["9 B", str(fixture / "added/new-large.bin")],
+              ["2 B", str(fixture / "added/new-small.bin")],
+          ], cell_rows(new_files)
+          for row in growth + new_files:
+              assert row["links"], row
+              for href, target, classes in row["links"]:
+                  assert "location-link" in classes, classes
+                  assert href == f"#{target}" and target in parser.directory_ids, (href, target)
+
+          text = " ".join(" ".join(parser.page_parts).split())
+          assert re.search(r"扫描根目录变化：\s*\+10 B\s*，当前占用\s*25 B", text), text
+          print("网页增长、缩减、新增文件及目录跳转核对通过")
+          PY
+          sha256sum --check "$temp_dir/source.sha256"
