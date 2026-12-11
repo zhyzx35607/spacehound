@@ -1,0 +1,41 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+      - name: 格式检查
+        run: cargo fmt --check
+      - name: Clippy 检查
+        run: cargo clippy -- -D warnings
+      - name: 测试
+        run: cargo test
+      - name: 构建
+        run: cargo build --bin spacehound
+      - name: 临时目录重复文件实跑
+        shell: bash
+        run: |
+          set -euo pipefail
+          temp_dir="$(mktemp -d)"
+          trap 'rm -rf "$temp_dir"' EXIT
+          mkdir -p "$temp_dir/a" "$temp_dir/b"
+          printf 'spacehound-test' > "$temp_dir/a/demo.txt"
+          cp "$temp_dir/a/demo.txt" "$temp_dir/b/demo.txt"
+
+          output="$(target/debug/spacehound dupes "$temp_dir")"
+          printf '%s\n' "$output"
+          grep -Fq "$temp_dir/a/demo.txt" <<<"$output"
+          grep -Fq "$temp_dir/b/demo.txt" <<<"$output"
+          grep -Fq '可释放空间' <<<"$output"

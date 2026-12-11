@@ -1,0 +1,222 @@
+use std::collections::{BTreeMap, HashMap};
+use std::fs::{self, File};
+use std::io::{self, BufReader, Read};
+use std::path::{Path, PathBuf};
+
+pub mod web;
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct FileEntry {
+    pub path: PathBuf,
+    pub size: u64,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct DuplicateGroup {
+    pub size: u64,
+    pub files: Vec<FileEntry>,
+    pub reclaimable_bytes: u64,
+}
+
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct TypeStat {
+    pub files: u64,
+    pub bytes: u64,
+}
+
+#[derive(Clone, Debug)]
+pub struct ScanReport {
+    pub root: PathBuf,
+    pub files: Vec<FileEntry>,
+    pub directories: Vec<PathBuf>,
+    pub dir_sizes: BTreeMap<PathBuf, u64>,
+    pub total_bytes: u64,
+    pub type_stats: BTreeMap<String, TypeStat>,
+    pub largest_files: Vec<FileEntry>,
+    pub duplicate_groups: Vec<DuplicateGroup>,
+}
+
+/// Recursively scans a directory without following symbolic links.
+///
+/// File sizes are collected first, then files of equal size are hashed with
+/// BLAKE3 so that duplicate detection only reads possible candidates.
+pub fn scan(root: impl AsRef<Path>) -> io::Result<ScanReport> {
+    let root = fs::canonicalize(root)?;
+    if !fs::metadata(&root)?.is_dir() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            format!("扫描路径不是目录: {}", root.display()),
+        ));
+    }
+
+    let mut files = Vec::new();
+    let mut directories = Vec::new();
+    let mut dir_sizes = BTreeMap::new();
+    walk(&root, &mut files, &mut directories, &mut dir_sizes)?;
+
+    files.sort_by(|a, b| a.path.cmp(&b.path));
+    directories.sort();
+    let total_bytes = files.iter().map(|file| file.size).sum();
+
+    let mut type_stats = BTreeMap::<String, TypeStat>::new();
+    for file in &files {
+        let extension = file
+            .path
+            .extension()
+            .and_then(|ext| ext.to_str())
+            .filter(|ext| !ext.is_empty())
+            .map(|ext| format!(".{}", ext.to_lowercase()))
+            .unwrap_or_else(|| "[无扩展名]".to_owned());
+        let stat = type_stats.entry(extension).or_default();
+        stat.files += 1;
+        stat.bytes += file.size;
+    }
+
+    let mut largest_files = files.clone();
+    largest_files.sort_by(|a, b| b.size.cmp(&a.size).then_with(|| a.path.cmp(&b.path)));
+    largest_files.truncate(10);
+
+    let duplicate_groups = find_duplicates(&files)?;
+
+    Ok(ScanReport {
+        root,
+        files,
+        directories,
+        dir_sizes,
+        total_bytes,
+        type_stats,
+        largest_files,
+        duplicate_groups,
+    })
+}
+
+fn walk(
+    directory: &Path,
+    files: &mut Vec<FileEntry>,
+    directories: &mut Vec<PathBuf>,
+    dir_sizes: &mut BTreeMap<PathBuf, u64>,
+) -> io::Result<u64> {
+    directories.push(directory.to_path_buf());
+    let mut size = 0_u64;
+
+    for entry in fs::read_dir(directory)? {
+        let entry = entry?;
+        let file_type = entry.file_type()?;
+        let path = entry.path();
+        if file_type.is_dir() {
+            size = size.saturating_add(walk(&path, files, directories, dir_sizes)?);
+        } else if file_type.is_file() {
+            let file_size = entry.metadata()?.len();
+            files.push(FileEntry {
+                path,
+                size: file_size,
+            });
+            size = size.saturating_add(file_size);
+        }
+    }
+
+    dir_sizes.insert(directory.to_path_buf(), size);
+    Ok(size)
+}
+
+fn find_duplicates(files: &[FileEntry]) -> io::Result<Vec<DuplicateGroup>> {
+    let mut by_size = BTreeMap::<u64, Vec<&FileEntry>>::new();
+    for file in files {
+        by_size.entry(file.size).or_default().push(file);
+    }
+
+    let mut by_content = HashMap::<(u64, blake3::Hash), Vec<FileEntry>>::new();
+    for (size, candidates) in by_size.into_iter().filter(|(_, files)| files.len() > 1) {
+        for file in candidates {
+            by_content
+                .entry((size, hash_file(&file.path)?))
+                .or_default()
+                .push(file.clone());
+        }
+    }
+
+    let mut groups = by_content
+        .into_iter()
+        .filter_map(|((size, _), mut files)| {
+            if files.len() < 2 {
+                return None;
+            }
+            files.sort_by(|a, b| a.path.cmp(&b.path));
+            Some(DuplicateGroup {
+                size,
+                reclaimable_bytes: size.saturating_mul(files.len() as u64 - 1),
+                files,
+            })
+        })
+        .collect::<Vec<_>>();
+    groups.sort_by(|a, b| {
+        b.reclaimable_bytes
+            .cmp(&a.reclaimable_bytes)
+            .then_with(|| a.files[0].path.cmp(&b.files[0].path))
+    });
+    Ok(groups)
+}
+
+fn hash_file(path: &Path) -> io::Result<blake3::Hash> {
+    let mut reader = BufReader::new(File::open(path)?);
+    let mut hasher = blake3::Hasher::new();
+    let mut buffer = [0_u8; 64 * 1024];
+    loop {
+        let count = reader.read(&mut buffer)?;
+        if count == 0 {
+            break;
+        }
+        hasher.update(&buffer[..count]);
+    }
+    Ok(hasher.finalize())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::scan;
+    use std::fs;
+    use std::path::PathBuf;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    struct TempDir(PathBuf);
+
+    impl TempDir {
+        fn new() -> Self {
+            let id = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos();
+            let path =
+                std::env::temp_dir().join(format!("spacehound-test-{}-{id}", std::process::id()));
+            fs::create_dir_all(&path).unwrap();
+            Self(path)
+        }
+    }
+
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn scans_real_files_and_finds_content_duplicates() {
+        let temp = TempDir::new();
+        let a = temp.0.join("a");
+        let b = temp.0.join("b");
+        fs::create_dir_all(&a).unwrap();
+        fs::create_dir_all(&b).unwrap();
+        fs::write(a.join("demo.txt"), b"spacehound-test").unwrap();
+        fs::write(b.join("demo.txt"), b"spacehound-test").unwrap();
+        fs::write(b.join("other.bin"), b"different").unwrap();
+
+        let report = scan(&temp.0).unwrap();
+        assert_eq!(report.files.len(), 3);
+        assert_eq!(report.total_bytes, 39);
+        assert_eq!(report.dir_sizes[&temp.0.join("a")], 15);
+        assert_eq!(report.duplicate_groups.len(), 1);
+        assert_eq!(report.duplicate_groups[0].files.len(), 2);
+        assert_eq!(report.duplicate_groups[0].reclaimable_bytes, 15);
+        assert_eq!(report.type_stats[".txt"].files, 2);
+    }
+}
