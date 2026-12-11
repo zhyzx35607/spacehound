@@ -13,13 +13,40 @@ pub struct DirectoryChange {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub struct GrowthReport {
-    pub root: PathBuf,
-    pub directories: Vec<DirectoryChange>,
-    pub new_files: Vec<FileEntry>,
+pub struct FileSizeChange {
+    pub path: PathBuf,
+    pub previous_size: u64,
+    pub current_size: u64,
+    pub delta: i128,
 }
 
-/// 比较同一扫描根目录的两个快照，返回目录占用变化及新出现的文件。
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct FileChange {
+    pub path: PathBuf,
+    pub previous_size: Option<u64>,
+    pub current_size: Option<u64>,
+    pub delta: i128,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct GrowthReport {
+    pub root: PathBuf,
+    pub old_total_bytes: u64,
+    pub current_total_bytes: u64,
+    pub total_delta: i128,
+    pub directories: Vec<DirectoryChange>,
+    /// Added files, retained for callers using the original report API.
+    pub new_files: Vec<FileEntry>,
+    pub added_files: Vec<FileEntry>,
+    pub removed_files: Vec<FileEntry>,
+    pub resized_files: Vec<FileSizeChange>,
+    pub file_changes: Vec<FileChange>,
+    /// Paths that were incompletely scanned in either snapshot.
+    pub incomplete_directories: Vec<PathBuf>,
+}
+
+/// Compares snapshots of the same scan root, excluding uncertain differences
+/// beneath incomplete directories and directory totals affected by them.
 pub fn compare(old: &Snapshot, new: &Snapshot) -> io::Result<GrowthReport> {
     if old.root != new.root {
         return Err(io::Error::new(
@@ -30,17 +57,33 @@ pub fn compare(old: &Snapshot, new: &Snapshot) -> io::Result<GrowthReport> {
 
     let old_files = file_sizes(old)?;
     let new_files = file_sizes(new)?;
-    let mut previous_sizes = directory_sizes(&old.root, &old_files)?;
-    let mut current_sizes = directory_sizes(&new.root, &new_files)?;
-    previous_sizes.entry(old.root.clone()).or_default();
-    current_sizes.entry(new.root.clone()).or_default();
+    let uncertain = old
+        .incomplete_directories
+        .iter()
+        .chain(&new.incomplete_directories)
+        .cloned()
+        .collect::<BTreeSet<_>>();
+    let old_total_bytes = old_files
+        .iter()
+        .filter(|(path, _)| !path_is_uncertain(path, &uncertain))
+        .map(|(_, size)| *size)
+        .fold(0_u64, u64::saturating_add);
+    let current_total_bytes = new_files
+        .iter()
+        .filter(|(path, _)| !path_is_uncertain(path, &uncertain))
+        .map(|(_, size)| *size)
+        .fold(0_u64, u64::saturating_add);
+    let total_delta = i128::from(current_total_bytes) - i128::from(old_total_bytes);
 
-    let directories = previous_sizes
+    let previous_sizes = directory_sizes(&old.root, &old_files, &old.directories)?;
+    let current_sizes = directory_sizes(&new.root, &new_files, &new.directories)?;
+    let mut directories = previous_sizes
         .keys()
         .chain(current_sizes.keys())
         .cloned()
         .collect::<BTreeSet<_>>()
         .into_iter()
+        .filter(|path| !directory_is_affected(path, &uncertain))
         .filter_map(|path| {
             let previous_size = previous_sizes.get(&path).copied().unwrap_or(0);
             let current_size = current_sizes.get(&path).copied().unwrap_or(0);
@@ -53,7 +96,6 @@ pub fn compare(old: &Snapshot, new: &Snapshot) -> io::Result<GrowthReport> {
             })
         })
         .collect::<Vec<_>>();
-    let mut directories = directories;
     directories.sort_by(|left, right| {
         match (left.delta.signum(), right.delta.signum()) {
             (1, 1) => right.delta.cmp(&left.delta),
@@ -67,27 +109,139 @@ pub fn compare(old: &Snapshot, new: &Snapshot) -> io::Result<GrowthReport> {
         .then_with(|| left.path.cmp(&right.path))
     });
 
-    let mut new_files = new
-        .files
-        .iter()
-        .filter(|file| !old_files.contains_key(&file.path))
-        .cloned()
-        .collect::<Vec<_>>();
-    new_files.sort_by(|left, right| {
+    let mut added_files = Vec::new();
+    let mut removed_files = Vec::new();
+    let mut resized_files = Vec::new();
+    for (path, current_size) in &new_files {
+        if path_is_uncertain(path, &uncertain) {
+            continue;
+        }
+        match old_files.get(path) {
+            None => added_files.push(FileEntry {
+                path: path.clone(),
+                size: *current_size,
+            }),
+            Some(previous_size) if previous_size != current_size => {
+                resized_files.push(FileSizeChange {
+                    path: path.clone(),
+                    previous_size: *previous_size,
+                    current_size: *current_size,
+                    delta: i128::from(*current_size) - i128::from(*previous_size),
+                });
+            }
+            Some(_) => {}
+        }
+    }
+    for (path, previous_size) in &old_files {
+        if !new_files.contains_key(path) && !path_is_uncertain(path, &uncertain) {
+            removed_files.push(FileEntry {
+                path: path.clone(),
+                size: *previous_size,
+            });
+        }
+    }
+    added_files.sort_by(|left, right| {
         right
             .size
             .cmp(&left.size)
             .then_with(|| left.path.cmp(&right.path))
     });
+    removed_files.sort_by(|left, right| {
+        right
+            .size
+            .cmp(&left.size)
+            .then_with(|| left.path.cmp(&right.path))
+    });
+    resized_files.sort_by(|left, right| {
+        right
+            .delta
+            .unsigned_abs()
+            .cmp(&left.delta.unsigned_abs())
+            .then_with(|| left.path.cmp(&right.path))
+    });
+
+    let mut file_changes = Vec::new();
+    file_changes.extend(added_files.iter().map(|file| FileChange {
+        path: file.path.clone(),
+        previous_size: None,
+        current_size: Some(file.size),
+        delta: i128::from(file.size),
+    }));
+    file_changes.extend(removed_files.iter().map(|file| FileChange {
+        path: file.path.clone(),
+        previous_size: Some(file.size),
+        current_size: None,
+        delta: -i128::from(file.size),
+    }));
+    file_changes.extend(resized_files.iter().map(|file| FileChange {
+        path: file.path.clone(),
+        previous_size: Some(file.previous_size),
+        current_size: Some(file.current_size),
+        delta: file.delta,
+    }));
+    file_changes.sort_by(|left, right| {
+        right
+            .delta
+            .unsigned_abs()
+            .cmp(&left.delta.unsigned_abs())
+            .then_with(|| left.path.cmp(&right.path))
+    });
 
     Ok(GrowthReport {
         root: new.root.clone(),
+        old_total_bytes,
+        current_total_bytes,
+        total_delta,
         directories,
-        new_files,
+        new_files: added_files.clone(),
+        added_files,
+        removed_files,
+        resized_files,
+        file_changes,
+        incomplete_directories: uncertain.into_iter().collect(),
     })
 }
 
+/// Exports every definite file change as a UTF-8 CSV document.
+pub fn changes_csv(report: &GrowthReport) -> String {
+    let mut csv = String::from("变化类型,路径,之前大小字节,当前大小字节,变化字节\n");
+    for change in &report.file_changes {
+        let kind = match (change.previous_size, change.current_size) {
+            (None, Some(_)) => "新增",
+            (Some(_), None) => "删除",
+            (Some(_), Some(_)) => "大小变化",
+            (None, None) => continue,
+        };
+        csv.push_str(&format!(
+            "{kind},{},{},{},{}\n",
+            csv_field(&change.path.display().to_string()),
+            change
+                .previous_size
+                .map_or_else(String::new, |size| size.to_string()),
+            change
+                .current_size
+                .map_or_else(String::new, |size| size.to_string()),
+            change.delta
+        ));
+    }
+    csv
+}
+
+fn csv_field(value: &str) -> String {
+    if value.contains([',', '"', '\r', '\n']) {
+        format!("\"{}\"", value.replace('"', "\"\""))
+    } else {
+        value.to_owned()
+    }
+}
+
 fn file_sizes(snapshot: &Snapshot) -> io::Result<BTreeMap<PathBuf, u64>> {
+    if !snapshot.root.is_absolute() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "快照扫描根目录不是绝对路径",
+        ));
+    }
     let mut files = BTreeMap::new();
     for file in &snapshot.files {
         if !file.path.starts_with(&snapshot.root) {
@@ -103,14 +257,31 @@ fn file_sizes(snapshot: &Snapshot) -> io::Result<BTreeMap<PathBuf, u64>> {
             ));
         }
     }
+    for directory in snapshot
+        .directories
+        .iter()
+        .chain(&snapshot.incomplete_directories)
+    {
+        if !directory.is_absolute() || !directory.starts_with(&snapshot.root) {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "快照中的目录路径不在扫描根目录内",
+            ));
+        }
+    }
     Ok(files)
 }
 
 fn directory_sizes(
     root: &Path,
     files: &BTreeMap<PathBuf, u64>,
+    known_directories: &[PathBuf],
 ) -> io::Result<BTreeMap<PathBuf, u64>> {
     let mut directories = BTreeMap::new();
+    for path in known_directories {
+        directories.entry(path.clone()).or_insert(0_u64);
+    }
+    directories.entry(root.to_path_buf()).or_insert(0);
     for (file, size) in files {
         let mut directory = file
             .parent()
@@ -135,12 +306,24 @@ fn directory_sizes(
     Ok(directories)
 }
 
+fn path_is_uncertain(path: &Path, incomplete_directories: &BTreeSet<PathBuf>) -> bool {
+    incomplete_directories
+        .iter()
+        .any(|incomplete| path.starts_with(incomplete))
+}
+
+fn directory_is_affected(path: &Path, incomplete_directories: &BTreeSet<PathBuf>) -> bool {
+    incomplete_directories
+        .iter()
+        .any(|incomplete| path.starts_with(incomplete) || incomplete.starts_with(path))
+}
+
 #[cfg(test)]
 mod tests {
     use super::compare;
     use crate::snapshots::Snapshot;
     use crate::FileEntry;
-    use std::path::PathBuf;
+    use std::path::{Path, PathBuf};
 
     fn entry(path: &str, size: u64) -> FileEntry {
         FileEntry {
@@ -149,23 +332,27 @@ mod tests {
         }
     }
 
+    fn snapshot(files: Vec<FileEntry>) -> Snapshot {
+        Snapshot {
+            root: PathBuf::from("/scan"),
+            captured_at: 0,
+            files,
+            directories: vec![PathBuf::from("/scan")],
+            incomplete_directories: Vec::new(),
+        }
+    }
+
     #[test]
-    fn reports_sorted_growth_new_files_and_shrinks() {
-        let old = Snapshot {
-            root: PathBuf::from("/scan"),
-            files: vec![
-                entry("/scan/a/changed.bin", 10),
-                entry("/scan/b/removed.bin", 20),
-            ],
-        };
-        let new = Snapshot {
-            root: PathBuf::from("/scan"),
-            files: vec![
-                entry("/scan/a/changed.bin", 15),
-                entry("/scan/a/new-large.bin", 8),
-                entry("/scan/a/new-small.bin", 2),
-            ],
-        };
+    fn reports_sorted_growth_new_removed_and_resized_files() {
+        let old = snapshot(vec![
+            entry("/scan/a/changed.bin", 10),
+            entry("/scan/b/removed.bin", 20),
+        ]);
+        let new = snapshot(vec![
+            entry("/scan/a/changed.bin", 15),
+            entry("/scan/a/new-large.bin", 8),
+            entry("/scan/a/new-small.bin", 2),
+        ]);
 
         let report = compare(&old, &new).unwrap();
 
@@ -176,6 +363,9 @@ mod tests {
                 entry("/scan/a/new-small.bin", 2)
             ]
         );
+        assert_eq!(report.removed_files, vec![entry("/scan/b/removed.bin", 20)]);
+        assert_eq!(report.resized_files.len(), 1);
+        assert_eq!(report.resized_files[0].delta, 5);
         assert_eq!(
             report
                 .directories
@@ -183,23 +373,38 @@ mod tests {
                 .map(|item| (item.path.as_path(), item.delta, item.current_size))
                 .collect::<Vec<_>>(),
             vec![
-                (std::path::Path::new("/scan/a"), 15, 25),
-                (std::path::Path::new("/scan/b"), -20, 0),
-                (std::path::Path::new("/scan"), -5, 25),
+                (Path::new("/scan/a"), 15, 25),
+                (Path::new("/scan/b"), -20, 0),
+                (Path::new("/scan"), -5, 25),
             ]
         );
     }
 
     #[test]
+    fn incomplete_prefix_suppresses_uncertain_files_and_related_directory_deltas() {
+        let old = snapshot(vec![
+            entry("/scan/a/unreadable.bin", 30),
+            entry("/scan/other.bin", 10),
+        ]);
+        let mut new = snapshot(vec![entry("/scan/other.bin", 10)]);
+        new.incomplete_directories.push(PathBuf::from("/scan/a"));
+
+        let report = compare(&old, &new).unwrap();
+
+        assert!(report.removed_files.is_empty());
+        assert!(report.directories.is_empty());
+        assert_eq!(report.total_delta, 0);
+        assert_eq!(
+            report.incomplete_directories,
+            vec![PathBuf::from("/scan/a")]
+        );
+    }
+
+    #[test]
     fn refuses_snapshots_from_different_roots() {
-        let old = Snapshot {
-            root: PathBuf::from("/scan-a"),
-            files: Vec::new(),
-        };
-        let new = Snapshot {
-            root: PathBuf::from("/scan-b"),
-            files: Vec::new(),
-        };
+        let old = snapshot(Vec::new());
+        let mut new = snapshot(Vec::new());
+        new.root = PathBuf::from("/scan-b");
         assert_eq!(
             compare(&old, &new).unwrap_err().kind(),
             std::io::ErrorKind::InvalidInput

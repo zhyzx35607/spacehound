@@ -1,55 +1,136 @@
 use crate::{FileEntry, ScanReport};
-use std::fs::File;
+use std::fs::{self, File, OpenOptions};
 use std::io::{self, BufReader, BufWriter, Read, Write};
 use std::path::{Component, Path, PathBuf};
+use std::time::{SystemTime, UNIX_EPOCH};
 
-const MAGIC: &[u8] = b"SPACEHOUND-SNAPSHOT\0\x01";
+static TEMP_FILE_COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+const MAGIC_V1: &[u8] = b"SPACEHOUND-SNAPSHOT\0\x01";
+const MAGIC_V2: &[u8] = b"SPACEHOUND-SNAPSHOT\0\x02";
 const MAX_PATH_BYTES: u32 = 16 * 1024 * 1024;
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Snapshot {
     pub root: PathBuf,
+    pub captured_at: u64,
     pub files: Vec<FileEntry>,
+    pub directories: Vec<PathBuf>,
+    pub incomplete_directories: Vec<PathBuf>,
 }
 
-/// 将扫描结果保存为平台内可读的二进制快照。
-/// 路径相对快照根目录存储，文件大小使用扫描时记录的值。
+impl Snapshot {
+    /// Builds a snapshot from the scan result, recording the current Unix time.
+    pub fn from_report(report: &ScanReport) -> Self {
+        Self {
+            root: report.root.clone(),
+            captured_at: unix_time(),
+            files: report.files.clone(),
+            directories: report.directories.clone(),
+            incomplete_directories: report.incomplete_directories.clone(),
+        }
+    }
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct NamedSnapshot {
+    pub name: String,
+    pub path: PathBuf,
+    pub captured_at: u64,
+    pub files: usize,
+    pub total_bytes: u64,
+}
+
+/// Stores a scan result in the platform-local v2 snapshot format.
 pub fn save(report: &ScanReport, path: impl AsRef<Path>) -> io::Result<()> {
-    let mut entries = report
+    save_snapshot(&Snapshot::from_report(report), path)
+}
+
+/// Writes a snapshot. Paths are stored relative to the scan root for files.
+pub fn save_snapshot(snapshot: &Snapshot, path: impl AsRef<Path>) -> io::Result<()> {
+    let path = path.as_ref();
+    validate_snapshot_paths(snapshot)?;
+    let mut entries = snapshot
         .files
         .iter()
         .map(|file| {
-            let relative = file.path.strip_prefix(&report.root).map_err(|_| {
-                io::Error::new(io::ErrorKind::InvalidData, "扫描文件路径不在扫描根目录内")
-            })?;
+            let relative = file
+                .path
+                .strip_prefix(&snapshot.root)
+                .map_err(|_| invalid_snapshot("快照文件路径不在扫描根目录内"))?;
             validate_relative_path(relative)?;
             Ok((relative.to_path_buf(), file.size))
         })
         .collect::<io::Result<Vec<_>>>()?;
     entries.sort_by(|left, right| left.0.cmp(&right.0));
 
-    let mut writer = BufWriter::new(File::create(path)?);
-    writer.write_all(MAGIC)?;
-    writer.write_all(&[platform_tag()])?;
-    write_path(&mut writer, &report.root)?;
-    writer.write_all(&(entries.len() as u64).to_le_bytes())?;
-    for (relative, size) in entries {
-        let bytes = encode_path(&relative);
-        write_length(&mut writer, bytes.len())?;
-        writer.write_all(&size.to_le_bytes())?;
-        writer.write_all(&bytes)?;
+    let mut directories = snapshot.directories.clone();
+    directories.sort();
+    directories.dedup();
+    let mut incomplete_directories = snapshot.incomplete_directories.clone();
+    incomplete_directories.sort();
+    incomplete_directories.dedup();
+
+    let file_name = path
+        .file_name()
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "快照文件路径缺少文件名"))?;
+    let mut temporary_name = file_name.to_os_string();
+    temporary_name.push(format!(
+        ".{}.{}.{}.tmp",
+        std::process::id(),
+        unix_time_nanos(),
+        TEMP_FILE_COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+    ));
+    let parent = path
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    let temporary_path = parent.join(temporary_name);
+    let file = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&temporary_path)?;
+
+    let result = (|| {
+        let mut writer = BufWriter::new(file);
+        writer.write_all(MAGIC_V2)?;
+        writer.write_all(&[platform_tag()])?;
+        write_path(&mut writer, &snapshot.root)?;
+        writer.write_all(&snapshot.captured_at.to_le_bytes())?;
+        write_paths(&mut writer, &directories)?;
+        write_paths(&mut writer, &incomplete_directories)?;
+        writer.write_all(&(entries.len() as u64).to_le_bytes())?;
+        for (relative, size) in entries {
+            let bytes = encode_path(&relative);
+            write_length(&mut writer, bytes.len())?;
+            writer.write_all(&size.to_le_bytes())?;
+            writer.write_all(&bytes)?;
+        }
+        writer.flush()?;
+        writer.get_ref().sync_all()?;
+        drop(writer);
+        fs::rename(&temporary_path, path)
+    })();
+    if result.is_err() {
+        let _ = fs::remove_file(&temporary_path);
     }
-    writer.flush()
+    result
 }
 
-/// 读取并验证快照格式，所有文件路径都会还原为根目录下的完整路径。
+/// Reads and validates v1 and v2 snapshots. V1 snapshots have no capture time
+/// or directory inventory, so their time is zero and directories are inferred
+/// from the paths present in the file list.
 pub fn load(path: impl AsRef<Path>) -> io::Result<Snapshot> {
     let mut reader = BufReader::new(File::open(path)?);
-    let mut magic = vec![0; MAGIC.len()];
+    let mut magic = vec![0; MAGIC_V2.len()];
     reader.read_exact(&mut magic)?;
-    if magic != MAGIC {
+    let version = if magic == MAGIC_V2 {
+        2
+    } else if magic == MAGIC_V1 {
+        1
+    } else {
         return Err(invalid_snapshot("快照格式或版本不受支持"));
-    }
+    };
 
     let mut tag = [0_u8; 1];
     reader.read_exact(&mut tag)?;
@@ -58,6 +139,23 @@ pub fn load(path: impl AsRef<Path>) -> io::Result<Snapshot> {
     }
 
     let root = read_path(&mut reader)?;
+    if !root.is_absolute() {
+        return Err(invalid_snapshot("快照扫描根目录必须是绝对路径"));
+    }
+    let (captured_at, directories, incomplete_directories) = if version == 2 {
+        let mut timestamp = [0_u8; 8];
+        reader.read_exact(&mut timestamp)?;
+        let directories = read_paths(&mut reader, &root)?;
+        let incomplete_directories = read_paths(&mut reader, &root)?;
+        (
+            u64::from_le_bytes(timestamp),
+            directories,
+            incomplete_directories,
+        )
+    } else {
+        (0, Vec::new(), Vec::new())
+    };
+
     let mut count = [0_u8; 8];
     reader.read_exact(&mut count)?;
     let count = u64::from_le_bytes(count);
@@ -84,7 +182,211 @@ pub fn load(path: impl AsRef<Path>) -> io::Result<Snapshot> {
     if reader.read(&mut trailing)? != 0 {
         return Err(invalid_snapshot("快照末尾包含无效数据"));
     }
-    Ok(Snapshot { root, files })
+    let directories = if version == 1 {
+        infer_directories(&root, &files)?
+    } else {
+        directories
+    };
+    let snapshot = Snapshot {
+        root,
+        captured_at,
+        files,
+        directories,
+        incomplete_directories,
+    };
+    validate_snapshot_paths(&snapshot)?;
+    Ok(snapshot)
+}
+
+/// Returns an adjacent store directory isolated to the canonical scan root.
+pub fn store_dir(root: impl AsRef<Path>) -> io::Result<PathBuf> {
+    let root = canonical_root(root.as_ref())?;
+    let parent = root.parent().unwrap_or(&root);
+    let basename = root
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .filter(|name| !name.is_empty())
+        .unwrap_or_else(|| "root".to_owned());
+    let root_hash = blake3::hash(root.as_os_str().as_encoded_bytes()).to_hex();
+    Ok(parent.join(format!(
+        ".spacehound-{basename}-{}-snapshots",
+        &root_hash[..12]
+    )))
+}
+
+/// Saves a report under a simple user-supplied name in its root-scoped store.
+pub fn save_named(report: &ScanReport, name: &str) -> io::Result<PathBuf> {
+    validate_name(name)?;
+    let directory = store_dir(&report.root)?;
+    fs::create_dir_all(&directory)?;
+    let path = directory.join(format!("{name}.snapshot"));
+    save(report, &path)?;
+    Ok(path)
+}
+
+/// Lists valid named snapshots associated with `root`, ordered by capture time.
+pub fn list_named(root: impl AsRef<Path>) -> io::Result<Vec<NamedSnapshot>> {
+    let canonical_root = canonical_root(root.as_ref())?;
+    let directory = store_dir(&canonical_root)?;
+    if !directory.exists() {
+        return Ok(Vec::new());
+    }
+    let mut snapshots = Vec::new();
+    for entry in fs::read_dir(directory)? {
+        let entry = entry?;
+        if !entry.file_type()?.is_file() {
+            continue;
+        }
+        let path = entry.path();
+        if path.extension().and_then(|extension| extension.to_str()) != Some("snapshot") {
+            continue;
+        }
+        let Some(name) = path.file_stem().and_then(|name| name.to_str()) else {
+            continue;
+        };
+        if validate_name(name).is_err() {
+            continue;
+        }
+        let snapshot = load(&path)?;
+        if snapshot.root != canonical_root {
+            continue;
+        }
+        snapshots.push(NamedSnapshot {
+            name: name.to_owned(),
+            path,
+            captured_at: snapshot.captured_at,
+            files: snapshot.files.len(),
+            total_bytes: snapshot.files.iter().map(|file| file.size).sum(),
+        });
+    }
+    snapshots.sort_by(|left, right| {
+        left.captured_at
+            .cmp(&right.captured_at)
+            .then_with(|| left.name.cmp(&right.name))
+    });
+    Ok(snapshots)
+}
+
+/// Deletes one named snapshot from the root-scoped store.
+pub fn delete_named(root: impl AsRef<Path>, name: &str) -> io::Result<PathBuf> {
+    validate_name(name)?;
+    let path = store_dir(root)?.join(format!("{name}.snapshot"));
+    fs::remove_file(&path)?;
+    Ok(path)
+}
+
+fn canonical_root(root: &Path) -> io::Result<PathBuf> {
+    let root = fs::canonicalize(root)?;
+    if !root.is_dir() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "快照扫描根目录必须是目录",
+        ));
+    }
+    Ok(root)
+}
+
+fn validate_name(name: &str) -> io::Result<()> {
+    if name.is_empty()
+        || name.len() > 64
+        || !name.as_bytes()[0].is_ascii_alphanumeric()
+        || !name
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-'))
+    {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "快照名称须以字母或数字开头，且只包含字母、数字、下划线或连字符（最多 64 个字符）",
+        ));
+    }
+    Ok(())
+}
+
+fn validate_snapshot_paths(snapshot: &Snapshot) -> io::Result<()> {
+    if !snapshot.root.is_absolute() {
+        return Err(invalid_snapshot("快照扫描根目录必须是绝对路径"));
+    }
+    for path in snapshot
+        .directories
+        .iter()
+        .chain(&snapshot.incomplete_directories)
+    {
+        if !path.is_absolute() || !path.starts_with(&snapshot.root) {
+            return Err(invalid_snapshot("快照目录路径不在扫描根目录内"));
+        }
+    }
+    for file in &snapshot.files {
+        let relative = file
+            .path
+            .strip_prefix(&snapshot.root)
+            .map_err(|_| invalid_snapshot("快照文件路径不在扫描根目录内"))?;
+        validate_relative_path(relative)?;
+    }
+    Ok(())
+}
+
+fn infer_directories(root: &Path, files: &[FileEntry]) -> io::Result<Vec<PathBuf>> {
+    let mut directories = std::collections::BTreeSet::from([root.to_path_buf()]);
+    for file in files {
+        let mut directory = file
+            .path
+            .parent()
+            .ok_or_else(|| invalid_snapshot("快照文件缺少父目录"))?;
+        loop {
+            if !directory.starts_with(root) {
+                return Err(invalid_snapshot("快照文件路径不在扫描根目录内"));
+            }
+            directories.insert(directory.to_path_buf());
+            if directory == root {
+                break;
+            }
+            directory = directory
+                .parent()
+                .ok_or_else(|| invalid_snapshot("快照文件路径未到达扫描根目录"))?;
+        }
+    }
+    Ok(directories.into_iter().collect())
+}
+
+fn write_paths(writer: &mut impl Write, paths: &[PathBuf]) -> io::Result<()> {
+    writer.write_all(&(paths.len() as u64).to_le_bytes())?;
+    for path in paths {
+        write_path(writer, path)?;
+    }
+    Ok(())
+}
+
+fn read_paths(reader: &mut impl Read, root: &Path) -> io::Result<Vec<PathBuf>> {
+    let mut count = [0_u8; 8];
+    reader.read_exact(&mut count)?;
+    let count = u64::from_le_bytes(count);
+    let mut paths = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    for _ in 0..count {
+        let path = read_path(reader)?;
+        if !path.is_absolute() || !path.starts_with(root) {
+            return Err(invalid_snapshot("快照目录路径不在扫描根目录内"));
+        }
+        if !seen.insert(path.clone()) {
+            return Err(invalid_snapshot("快照包含重复目录路径"));
+        }
+        paths.push(path);
+    }
+    Ok(paths)
+}
+
+fn unix_time() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs()
+}
+
+fn unix_time_nanos() -> u128 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos()
 }
 
 fn invalid_snapshot(message: &str) -> io::Error {
@@ -203,7 +505,7 @@ fn decode_path(bytes: &[u8]) -> io::Result<PathBuf> {
 
 #[cfg(test)]
 mod tests {
-    use super::{load, save};
+    use super::{delete_named, list_named, load, save, save_named};
     use crate::scan;
     use std::fs;
     use std::path::PathBuf;
@@ -233,10 +535,10 @@ mod tests {
     }
 
     #[test]
-    fn snapshot_round_trip_preserves_root_paths_and_sizes() {
+    fn snapshot_round_trip_preserves_root_paths_sizes_and_directories() {
         let temp = TempDir::new();
         let root = temp.0.join("tree");
-        fs::create_dir_all(root.join("目录")).unwrap();
+        fs::create_dir_all(root.join("目录/空目录")).unwrap();
         fs::write(root.join("目录/文件.bin"), b"known-size").unwrap();
         let report = scan(&root).unwrap();
         let snapshot_path = temp.0.join("first.snapshot");
@@ -246,5 +548,29 @@ mod tests {
 
         assert_eq!(snapshot.root, report.root);
         assert_eq!(snapshot.files, report.files);
+        assert_eq!(snapshot.directories, report.directories);
+        assert_eq!(
+            snapshot.incomplete_directories,
+            report.incomplete_directories
+        );
+        assert!(snapshot.captured_at > 0);
+    }
+
+    #[test]
+    fn named_snapshot_can_be_listed_and_deleted() {
+        let temp = TempDir::new();
+        let root = temp.0.join("tree");
+        fs::create_dir_all(&root).unwrap();
+        fs::write(root.join("file"), b"data").unwrap();
+        let report = scan(&root).unwrap();
+
+        let path = save_named(&report, "baseline_1").unwrap();
+        let listed = list_named(&root).unwrap();
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].name, "baseline_1");
+        assert_eq!(listed[0].path, path);
+
+        delete_named(&root, "baseline_1").unwrap();
+        assert!(list_named(&root).unwrap().is_empty());
     }
 }

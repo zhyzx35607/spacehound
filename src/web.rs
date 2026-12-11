@@ -95,6 +95,27 @@ fn handle_connection(
                 "Content-Disposition: attachment; filename=spacehound-duplicates.csv\r\n",
             )
         }
+        ("GET", "/changes.csv") => {
+            let Some(previous) = snapshot else {
+                return respond(
+                    &mut stream,
+                    "409 Conflict",
+                    "请先通过 --compare 加载一个已保存快照。".to_owned(),
+                    "text/plain; charset=utf-8",
+                    "",
+                );
+            };
+            let report = scan(root)?;
+            let current = snapshot_from_report(&report);
+            let comparison = growth_compare::compare(previous, &current)?;
+            respond(
+                &mut stream,
+                "200 OK",
+                change_csv(&comparison),
+                "text/csv; charset=utf-8",
+                "Content-Disposition: attachment; filename=spacehound-changes.csv\r\n",
+            )
+        }
         ("POST", "/large-files.csv") => {
             if content_length > 2 * 1024 * 1024 {
                 return respond(
@@ -165,10 +186,7 @@ fn page(root: &Path, snapshot: Option<&Snapshot>) -> String {
     };
     let growth = match snapshot {
         Some(previous) => {
-            let current = Snapshot {
-                root: report.root.clone(),
-                files: report.files.clone(),
-            };
+            let current = snapshot_from_report(&report);
             match growth_compare::compare(previous, &current) {
                 Ok(growth) => Some(growth),
                 Err(error) => {
@@ -184,6 +202,16 @@ fn page(root: &Path, snapshot: Option<&Snapshot>) -> String {
         None => None,
     };
     render_page(root, &report, growth.as_ref(), None)
+}
+
+fn snapshot_from_report(report: &ScanReport) -> Snapshot {
+    Snapshot {
+        root: report.root.clone(),
+        files: report.files.clone(),
+        directories: report.directories.clone(),
+        incomplete_directories: report.incomplete_directories.clone(),
+        captured_at: 0,
+    }
 }
 
 fn open_location(stream: &mut TcpStream, target: &str, root: &Path) -> io::Result<()> {
@@ -363,6 +391,17 @@ fn render_page(
         human_bytes(reclaimable_bytes)
     ));
     html.push_str("</div>");
+
+    if !report.incomplete_directories.is_empty() {
+        html.push_str("<section class=\"warning\"><h2>本次扫描未完整读取的位置</h2><p>这些目录无法完整读取，比较结果不会将其中未出现的文件误报为已删除。</p><ul>");
+        for directory in &report.incomplete_directories {
+            html.push_str(&format!(
+                "<li class=\"file\">{}</li>",
+                escape(&directory.display().to_string())
+            ));
+        }
+        html.push_str("</ul></section>");
+    }
 
     render_folder_treemap(&mut html, root, report);
 
@@ -567,6 +606,24 @@ body.append(...rows);
 tableSort.textContent=direction==='desc'?'按大小排序 ↓':'按大小排序 ↑';
 return;
 }
+const deltaSort=event.target.closest('.sort-by-delta');
+if(deltaSort){
+const table=deltaSort.closest('table');
+const body=table?.tBodies[0];
+if(!body)return;
+const direction=table.dataset.order==='desc'?'asc':'desc';
+table.dataset.order=direction;
+const rows=[...body.rows];
+rows.sort((left,right)=>{
+const leftDelta=BigInt(left.dataset.delta);
+const rightDelta=BigInt(right.dataset.delta);
+if(leftDelta!==rightDelta)return direction==='desc'?(leftDelta>rightDelta?-1:1):(leftDelta<rightDelta?-1:1);
+return left.cells[2].textContent.localeCompare(right.cells[2].textContent);
+});
+body.append(...rows);
+deltaSort.textContent=direction==='desc'?'变化字节 ↓':'变化字节 ↑';
+return;
+}
 const button=event.target.closest('[data-copy-path]');
 if(!button)return;
 const notice=document.querySelector('.copy-notice');
@@ -762,18 +819,29 @@ fn render_growth(html: &mut String, growth: &GrowthReport, report: &ScanReport) 
         .directories
         .iter()
         .find(|change| change.path == growth.root);
-    html.push_str("<section><h2>增长与缩减</h2><p class=\"muted\">与已保存快照比较；目录路径可点击并展开当前扫描中的对应位置。</p>");
+    html.push_str("<section><h2>增长与缩减</h2><p class=\"muted\">与已保存快照比较；目录路径可点击并展开当前扫描中的对应位置。</p><p><a class=\"button\" href=\"/changes.csv\">下载变化清单 CSV</a></p>");
     if let Some(total) = total {
         html.push_str(&format!(
-            "<p>扫描根目录变化：<span class=\"{}\">{}</span>，当前占用 {}</p>",
+            "<p>扫描根目录变化：<span class=\"{}\">{}</span>，当前占用 {}（{} 字节）</p>",
             if total.delta >= 0 {
                 "delta-up"
             } else {
                 "delta-down"
             },
             format_delta(total.delta),
-            human_bytes(total.current_size)
+            human_bytes(total.current_size),
+            total.current_size
         ));
+    }
+    if !growth.incomplete_directories.is_empty() {
+        html.push_str("<div class=\"warning\"><h3>快照比较涉及未完整扫描的位置</h3><p>这些位置至少在一份快照中未完整读取，相关变化不作删除推断。</p><ul>");
+        for directory in &growth.incomplete_directories {
+            html.push_str(&format!(
+                "<li class=\"file\">{}</li>",
+                escape(&directory.display().to_string())
+            ));
+        }
+        html.push_str("</ul></div>");
     }
 
     let mut growing: Vec<_> = growth
@@ -811,8 +879,9 @@ fn render_growth(html: &mut String, growth: &GrowthReport, report: &ScanReport) 
             let parent = file.path.parent().unwrap_or(&growth.root);
             let target = directory_anchor(parent, report);
             html.push_str(&format!(
-                "<tr><td>{}</td><td class=\"path\">{}</td><td><a class=\"location-link\" href=\"#{}\" data-target=\"{}\">展开目录</a></td></tr>",
+                "<tr><td>{}（{} 字节）</td><td class=\"path\">{}</td><td><a class=\"location-link\" href=\"#{}\" data-target=\"{}\">展开目录</a></td></tr>",
                 human_bytes(file.size),
+                file.size,
                 escape(&file.path.display().to_string()),
                 target,
                 target
@@ -820,7 +889,56 @@ fn render_growth(html: &mut String, growth: &GrowthReport, report: &ScanReport) 
         }
         html.push_str("</tbody></table>");
     }
+
+    let deleted_files = growth
+        .file_changes
+        .iter()
+        .filter(|change| change.previous_size.is_some() && change.current_size.is_none())
+        .collect::<Vec<_>>();
+    html.push_str("<h3 style=\"margin-top:16px\">已删除文件</h3>");
+    render_file_changes(html, &deleted_files, "删除");
+
+    let resized_files = growth
+        .file_changes
+        .iter()
+        .filter(|change| change.previous_size.is_some() && change.current_size.is_some())
+        .collect::<Vec<_>>();
+    html.push_str("<h3 style=\"margin-top:16px\">大小发生变化的文件</h3>");
+    render_file_changes(html, &resized_files, "大小变化");
     html.push_str("</section>");
+}
+
+fn render_file_changes(
+    html: &mut String,
+    changes: &[&growth_compare::FileChange],
+    empty_label: &str,
+) {
+    if changes.is_empty() {
+        html.push_str(&format!("<p class=\"muted\">没有{empty_label}文件。</p>"));
+        return;
+    }
+    html.push_str("<table><thead><tr><th>之前大小</th><th>当前大小</th><th>变化</th><th>完整路径</th></tr></thead><tbody>");
+    for change in changes {
+        html.push_str(&format!(
+            "<tr><td>{}</td><td>{}</td><td class=\"{}\">{}</td><td class=\"path\">{}</td></tr>",
+            change
+                .previous_size
+                .map(|size| format!("{}（{size} 字节）", human_bytes(size)))
+                .unwrap_or_else(|| "—".to_owned()),
+            change
+                .current_size
+                .map(|size| format!("{}（{size} 字节）", human_bytes(size)))
+                .unwrap_or_else(|| "—".to_owned()),
+            if change.delta >= 0 {
+                "delta-up"
+            } else {
+                "delta-down"
+            },
+            format_delta(change.delta),
+            escape(&change.path.display().to_string())
+        ));
+    }
+    html.push_str("</tbody></table>");
 }
 
 fn render_directory_changes(
@@ -833,9 +951,11 @@ fn render_directory_changes(
         html.push_str(&format!("<p class=\"muted\">没有目录{kind}。</p>"));
         return;
     }
-    html.push_str(
-        "<table><thead><tr><th>变化</th><th>当前大小</th><th>完整路径</th></tr></thead><tbody>",
-    );
+    let order = if kind == "缩减" { "asc" } else { "desc" };
+    let arrow = if order == "asc" { "↑" } else { "↓" };
+    html.push_str(&format!(
+        "<table class=\"growth-directory-table\" data-order=\"{order}\"><thead><tr><th><button class=\"sort-by-delta\" type=\"button\">变化字节 {arrow}</button></th><th>当前大小</th><th>完整路径</th></tr></thead><tbody>"
+    ));
     for change in changes {
         let class = if change.delta > 0 {
             "delta-up"
@@ -843,10 +963,12 @@ fn render_directory_changes(
             "delta-down"
         };
         html.push_str(&format!(
-            "<tr><td class=\"{}\">{}</td><td>{}</td><td class=\"path\">",
+            "<tr data-delta=\"{}\"><td class=\"{}\">{}</td><td>{}（{} 字节）</td><td class=\"path\">",
+            change.delta,
             class,
             format_delta(change.delta),
-            human_bytes(change.current_size)
+            human_bytes(change.current_size),
+            change.current_size
         ));
         if report.directories.iter().any(|path| path == &change.path) {
             let target = directory_anchor(&change.path, report);
@@ -878,13 +1000,14 @@ fn directory_anchor(directory: &Path, report: &ScanReport) -> String {
 
 fn format_delta(delta: i128) -> String {
     let magnitude = delta.unsigned_abs().min(u64::MAX as u128) as u64;
-    if delta > 0 {
-        format!("+{}", human_bytes(magnitude))
+    let sign = if delta > 0 {
+        "+"
     } else if delta < 0 {
-        format!("−{}", human_bytes(magnitude))
+        "−"
     } else {
-        human_bytes(0)
-    }
+        ""
+    };
+    format!("{sign}{magnitude} 字节（{sign}{}）", human_bytes(magnitude))
 }
 
 fn render_duplicate_group(html: &mut String, index: usize, group: &DuplicateGroup) {
@@ -957,6 +1080,32 @@ fn duplicate_csv(report: &ScanReport) -> String {
                 csv_field(&file.path.display().to_string())
             ));
         }
+    }
+    csv
+}
+
+fn change_csv(growth: &GrowthReport) -> String {
+    let mut csv = String::from("\u{feff}变化,之前大小_字节,当前大小_字节,变化字节,文件路径\r\n");
+    for change in &growth.file_changes {
+        let kind = match (change.previous_size, change.current_size) {
+            (None, Some(_)) => "新增",
+            (Some(_), None) => "删除",
+            (Some(_), Some(_)) => "大小变化",
+            (None, None) => continue,
+        };
+        csv.push_str(&format!(
+            "{kind},{},{},{},{}\r\n",
+            change
+                .previous_size
+                .map(|size| size.to_string())
+                .unwrap_or_default(),
+            change
+                .current_size
+                .map(|size| size.to_string())
+                .unwrap_or_default(),
+            change.delta,
+            csv_field(&change.path.display().to_string())
+        ));
     }
     csv
 }

@@ -83,10 +83,40 @@ enum Command {
         #[arg(value_name = "路径")]
         path: PathBuf,
         /// 快照文件路径；省略时保存到扫描目录旁的隐藏文件
-        #[arg(short, long, value_name = "文件")]
+        #[arg(short, long, value_name = "文件", conflicts_with = "name")]
         output: Option<PathBuf>,
+        /// 保存为此名称的具名快照，存放在扫描目录旁
+        #[arg(long, value_name = "名称")]
+        name: Option<String>,
     },
-    /// 比较同一路径的两份快照，查看增长目录、缩减目录和新增文件
+    /// 列出指定扫描目录已保存的具名快照
+    #[command(
+        disable_help_flag = true,
+        help_template = "{before-help}{about-with-newline}用法：{usage}\n\n参数：\n{positionals}\n\n选项：\n{options}{after-help}"
+    )]
+    Snapshots {
+        #[command(flatten)]
+        _help: HelpFlags,
+        /// 快照对应的扫描目录
+        #[arg(value_name = "路径")]
+        path: PathBuf,
+    },
+    /// 删除指定扫描目录中的具名快照
+    #[command(
+        disable_help_flag = true,
+        help_template = "{before-help}{about-with-newline}用法：{usage}\n\n参数：\n{positionals}\n\n选项：\n{options}{after-help}"
+    )]
+    SnapshotDelete {
+        #[command(flatten)]
+        _help: HelpFlags,
+        /// 快照对应的扫描目录
+        #[arg(value_name = "路径")]
+        path: PathBuf,
+        /// 要删除的快照名称
+        #[arg(value_name = "名称")]
+        name: String,
+    },
+    /// 比较同一路径的两份快照，可导出新增、删除和大小变化文件
     #[command(
         disable_help_flag = true,
         help_template = "{before-help}{about-with-newline}用法：{usage}\n\n参数：\n{positionals}\n\n选项：\n{options}{after-help}"
@@ -100,6 +130,9 @@ enum Command {
         /// 较新的当前快照
         #[arg(value_name = "新快照")]
         new_snapshot: PathBuf,
+        /// 将变化清单导出为 CSV
+        #[arg(short, long, value_name = "文件")]
+        output: Option<PathBuf>,
     },
     /// 生成待人工确认的重复文件候选清单（不会删除文件）
     #[command(
@@ -177,11 +210,18 @@ fn main() -> Result<(), Box<dyn Error>> {
             let report = spacehound::scan(&path)?;
             print_duplicates(&report);
         }
-        Command::Snapshot { path, output, .. } => {
+        Command::Snapshot {
+            path, output, name, ..
+        } => {
             let report = spacehound::scan(&path)?;
-            let output = output.unwrap_or_else(|| default_snapshot_path(&report.root));
-            let output = output_path_outside_root(&report.root, &output, "快照")?;
-            spacehound::snapshots::save(&report, &output)?;
+            let output = if let Some(name) = name {
+                spacehound::snapshots::save_named(&report, &name)?
+            } else {
+                let output = output.unwrap_or_else(|| default_snapshot_path(&report.root));
+                let output = output_path_outside_root(&report.root, &output, "快照")?;
+                spacehound::snapshots::save(&report, &output)?;
+                output
+            };
             println!("快照已保存：{}", output.display());
             println!(
                 "扫描目录：{} · {} 个文件 · 当前总占用 {}",
@@ -190,15 +230,48 @@ fn main() -> Result<(), Box<dyn Error>> {
                 format_bytes(report.total_bytes)
             );
         }
+        Command::Snapshots { path, .. } => {
+            let snapshots = spacehound::snapshots::list_named(&path)?;
+            if snapshots.is_empty() {
+                println!(
+                    "此扫描目录尚无具名快照：{}",
+                    fs::canonicalize(path)?.display()
+                );
+            } else {
+                println!("已保存的具名快照：");
+                for snapshot in snapshots {
+                    println!(
+                        "  {} · {} · {} 个文件 · 占用 {} · {}",
+                        snapshot.name,
+                        format_timestamp(snapshot.captured_at),
+                        snapshot.files,
+                        format_bytes(snapshot.total_bytes),
+                        snapshot.path.display()
+                    );
+                }
+            }
+        }
+        Command::SnapshotDelete { path, name, .. } => {
+            let deleted = spacehound::snapshots::delete_named(&path, &name)?;
+            println!("已删除快照“{name}”：{}", deleted.display());
+        }
         Command::Compare {
             old_snapshot,
             new_snapshot,
+            output,
             ..
         } => {
             let old = spacehound::snapshots::load(&old_snapshot)?;
             let new = spacehound::snapshots::load(&new_snapshot)?;
             let comparison = spacehound::growth_compare::compare(&old, &new)?;
             print_growth_comparison(&comparison);
+            if let Some(output) = output {
+                fs::write(
+                    &output,
+                    spacehound::growth_compare::changes_csv(&comparison),
+                )?;
+                println!("\n变化清单已导出：{}", output.display());
+            }
         }
         Command::Candidates { path, output, .. } => {
             let report = spacehound::scan(&path)?;
@@ -358,13 +431,40 @@ fn print_growth_comparison(report: &spacehound::growth_compare::GrowthReport) {
         }
     }
 
-    println!("\n新增大文件：");
-    if report.new_files.is_empty() {
-        println!("  （没有新增文件）");
+    println!("\n文件变化：");
+    if report.file_changes.is_empty() {
+        println!("  （没有文件新增、删除或大小变化）");
     } else {
-        for file in &report.new_files {
-            println!("  {:>10}  {}", format_bytes(file.size), file.path.display());
+        for change in &report.file_changes {
+            let (kind, old_size, new_size) = match (change.previous_size, change.current_size) {
+                (None, Some(size)) => ("新增", "—".to_owned(), format_bytes(size)),
+                (Some(size), None) => ("删除", format_bytes(size), "—".to_owned()),
+                (Some(old), Some(new)) => ("大小变化", format_bytes(old), format_bytes(new)),
+                (None, None) => continue,
+            };
+            println!(
+                "  {:<8}  {} → {}  {}",
+                kind,
+                old_size,
+                new_size,
+                change.path.display()
+            );
         }
+    }
+
+    if !report.incomplete_directories.is_empty() {
+        println!("\n未完整扫描的目录（这些位置不推断文件已删除）：");
+        for path in &report.incomplete_directories {
+            println!("  {}", path.display());
+        }
+    }
+}
+
+fn format_timestamp(timestamp: u64) -> String {
+    if timestamp == 0 {
+        "时间未知（旧版快照）".to_owned()
+    } else {
+        format!("Unix 时间 {timestamp}")
     }
 }
 

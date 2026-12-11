@@ -37,6 +37,8 @@ pub struct ScanReport {
     pub root: PathBuf,
     pub files: Vec<FileEntry>,
     pub directories: Vec<PathBuf>,
+    /// Directories whose contents could not be enumerated completely.
+    pub incomplete_directories: Vec<PathBuf>,
     pub dir_sizes: BTreeMap<PathBuf, u64>,
     pub total_bytes: u64,
     pub type_stats: BTreeMap<String, TypeStat>,
@@ -59,11 +61,24 @@ pub fn scan(root: impl AsRef<Path>) -> io::Result<ScanReport> {
 
     let mut files = Vec::new();
     let mut directories = Vec::new();
+    let mut incomplete_directories = Vec::new();
     let mut dir_sizes = BTreeMap::new();
-    walk(&root, &mut files, &mut directories, &mut dir_sizes)?;
+    let snapshot_store = crate::snapshots::store_dir(&root)
+        .ok()
+        .filter(|directory| directory.starts_with(&root));
+    walk(
+        &root,
+        snapshot_store.as_deref(),
+        &mut files,
+        &mut directories,
+        &mut incomplete_directories,
+        &mut dir_sizes,
+    )?;
 
     files.sort_by(|a, b| a.path.cmp(&b.path));
     directories.sort();
+    incomplete_directories.sort();
+    incomplete_directories.dedup();
     let total_bytes = files.iter().map(|file| file.size).sum();
 
     let mut type_stats = BTreeMap::<String, TypeStat>::new();
@@ -90,6 +105,7 @@ pub fn scan(root: impl AsRef<Path>) -> io::Result<ScanReport> {
         root,
         files,
         directories,
+        incomplete_directories,
         dir_sizes,
         total_bytes,
         type_stats,
@@ -100,21 +116,60 @@ pub fn scan(root: impl AsRef<Path>) -> io::Result<ScanReport> {
 
 fn walk(
     directory: &Path,
+    excluded_directory: Option<&Path>,
     files: &mut Vec<FileEntry>,
     directories: &mut Vec<PathBuf>,
+    incomplete_directories: &mut Vec<PathBuf>,
     dir_sizes: &mut BTreeMap<PathBuf, u64>,
 ) -> io::Result<u64> {
     directories.push(directory.to_path_buf());
     let mut size = 0_u64;
 
-    for entry in fs::read_dir(directory)? {
-        let entry = entry?;
-        let file_type = entry.file_type()?;
+    let entries = match fs::read_dir(directory) {
+        Ok(entries) => entries,
+        Err(_) => {
+            incomplete_directories.push(directory.to_path_buf());
+            dir_sizes.insert(directory.to_path_buf(), 0);
+            return Ok(0);
+        }
+    };
+
+    for entry in entries {
+        let entry = match entry {
+            Ok(entry) => entry,
+            Err(_) => {
+                incomplete_directories.push(directory.to_path_buf());
+                continue;
+            }
+        };
+        let file_type = match entry.file_type() {
+            Ok(file_type) => file_type,
+            Err(_) => {
+                incomplete_directories.push(directory.to_path_buf());
+                continue;
+            }
+        };
         let path = entry.path();
+        if excluded_directory == Some(path.as_path()) {
+            continue;
+        }
         if file_type.is_dir() {
-            size = size.saturating_add(walk(&path, files, directories, dir_sizes)?);
+            size = size.saturating_add(walk(
+                &path,
+                excluded_directory,
+                files,
+                directories,
+                incomplete_directories,
+                dir_sizes,
+            )?);
         } else if file_type.is_file() {
-            let file_size = entry.metadata()?.len();
+            let file_size = match entry.metadata() {
+                Ok(metadata) => metadata.len(),
+                Err(_) => {
+                    incomplete_directories.push(directory.to_path_buf());
+                    continue;
+                }
+            };
             files.push(FileEntry {
                 path,
                 size: file_size,
