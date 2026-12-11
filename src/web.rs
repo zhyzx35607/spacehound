@@ -419,12 +419,13 @@ fn render_page(
     }
     html.push_str("</tbody></table></div></section>");
 
-    html.push_str("<section><h2>重复文件</h2><p class=\"muted\">按文件大小预筛选，再以内容哈希确认。重复占用按组内所有路径的文件大小合计；可释放空间按保留一份并排除扫描目录内的硬链接重复占用估算。</p>");
-    html.push_str("<div class=\"controls\"><a class=\"button\" href=\"/duplicates.csv\">下载重复文件 CSV</a><label for=\"dupe-filter\">路径筛选</label><input id=\"dupe-filter\" type=\"search\" placeholder=\"输入文件名或路径\"><label for=\"min-size\">最小文件大小</label><input id=\"min-size\" type=\"number\" min=\"0\" value=\"0\" style=\"width:130px\"><span class=\"muted\">字节</span></div><p class=\"copy-notice\" aria-live=\"polite\"></p>");
-    if report.duplicate_groups.is_empty() {
+    html.push_str("<section id=\"duplicate-groups\"><h2>重复文件</h2><p class=\"muted\">按文件大小预筛选，再以内容哈希确认。重复占用按组内所有路径的文件大小合计；可释放空间按保留一份并排除扫描目录内的硬链接重复占用估算。</p>");
+    html.push_str("<div class=\"controls\"><a class=\"button\" href=\"/duplicates.csv\">下载重复文件 CSV</a><label for=\"dupe-sort\">排序依据</label><select id=\"dupe-sort\"><option value=\"reclaimable\">可释放空间</option><option value=\"occupied\">重复文件占用</option></select><button id=\"dupe-sort-direction\" type=\"button\" data-order=\"desc\">从多到少 ↓</button><label for=\"dupe-filter\">路径筛选</label><input id=\"dupe-filter\" type=\"search\" placeholder=\"输入文件名或路径\"><label for=\"min-size\">最小文件大小</label><input id=\"min-size\" type=\"number\" min=\"0\" value=\"0\" style=\"width:130px\"><span class=\"muted\">字节</span></div><p class=\"copy-notice\" aria-live=\"polite\"></p>");
+    let duplicate_groups = ordered_duplicate_groups(report);
+    if duplicate_groups.is_empty() {
         html.push_str("<p class=\"muted\">没有发现内容相同的重复文件。</p>");
     } else {
-        for (index, group) in report.duplicate_groups.iter().enumerate() {
+        for (index, group) in duplicate_groups.into_iter().enumerate() {
             render_duplicate_group(&mut html, index, group);
         }
     }
@@ -465,6 +466,32 @@ apply();
 }
 bindFilter('large-filter','large-min-size','.large-row');
 bindFilter('dupe-filter','min-size','.group');
+const duplicateSort=document.getElementById('dupe-sort');
+const duplicateSortDirection=document.getElementById('dupe-sort-direction');
+const sortDuplicateGroups=()=>{
+const key=duplicateSort.value==='occupied'?'occupied':'reclaimable';
+const direction=duplicateSortDirection.dataset.order;
+const groups=[...document.querySelectorAll('.group')];
+groups.sort((left,right)=>{
+const leftValue=BigInt(left.dataset[key]);
+const rightValue=BigInt(right.dataset[key]);
+if(leftValue!==rightValue)return direction==='desc'?(leftValue>rightValue?-1:1):(leftValue<rightValue?-1:1);
+return left.dataset.path.localeCompare(right.dataset.path);
+});
+const parent=groups[0]?.parentElement;
+if(!parent)return;
+groups.forEach((group,index)=>{
+group.querySelector('.group-number').textContent=`重复组 ${index+1}`;
+parent.append(group);
+});
+};
+duplicateSort.addEventListener('change',sortDuplicateGroups);
+duplicateSortDirection.addEventListener('click',()=>{
+const direction=duplicateSortDirection.dataset.order==='desc'?'asc':'desc';
+duplicateSortDirection.dataset.order=direction;
+duplicateSortDirection.textContent=direction==='desc'?'从多到少 ↓':'从少到多 ↑';
+sortDuplicateGroups();
+});
 document.getElementById('large-select-visible').addEventListener('click',()=>{
 document.querySelectorAll('.large-row:not([hidden]) .large-select').forEach(checkbox=>checkbox.checked=true);
 document.getElementById('large-selection-notice').textContent='已勾选当前筛选结果。';
@@ -868,10 +895,18 @@ fn render_duplicate_group(html: &mut String, index: usize, group: &DuplicateGrou
         .collect::<Vec<_>>()
         .join(" ")
         .to_lowercase();
+    let first_path = group
+        .files
+        .first()
+        .map(|file| file.path.display().to_string())
+        .unwrap_or_default();
     html.push_str(&format!(
-        "<details class=\"group\" data-search=\"{}\" data-size=\"{}\"><summary><strong>重复组 {}</strong><span>{} 个路径 · 文件占用合计 {}</span><span>可释放 {}</span></summary>",
+        "<details class=\"group\" data-search=\"{}\" data-size=\"{}\" data-occupied=\"{}\" data-reclaimable=\"{}\" data-path=\"{}\"><summary><strong class=\"group-number\">重复组 {}</strong><span>{} 个路径 · 文件占用合计 {}</span><span>可释放 {}</span></summary>",
         escape(&search),
         group.size,
+        group.duplicate_bytes,
+        group.reclaimable_bytes,
+        escape(&first_path),
         index + 1,
         group.files.len(),
         human_bytes(group.duplicate_bytes),
@@ -889,11 +924,28 @@ fn render_duplicate_group(html: &mut String, index: usize, group: &DuplicateGrou
     html.push_str("</details>");
 }
 
+fn ordered_duplicate_groups(report: &ScanReport) -> Vec<&DuplicateGroup> {
+    let mut groups = report.duplicate_groups.iter().collect::<Vec<_>>();
+    groups.sort_by(|left, right| {
+        right
+            .reclaimable_bytes
+            .cmp(&left.reclaimable_bytes)
+            .then_with(|| right.duplicate_bytes.cmp(&left.duplicate_bytes))
+            .then_with(|| {
+                left.files
+                    .first()
+                    .map(|file| &file.path)
+                    .cmp(&right.files.first().map(|file| &file.path))
+            })
+    });
+    groups
+}
+
 fn duplicate_csv(report: &ScanReport) -> String {
     let mut csv = String::from(
         "\u{feff}重复组,单个文件大小_字节,文件数,文件占用合计_字节,可释放空间_字节,文件路径\r\n",
     );
-    for (index, group) in report.duplicate_groups.iter().enumerate() {
+    for (index, group) in ordered_duplicate_groups(report).into_iter().enumerate() {
         for file in &group.files {
             csv.push_str(&format!(
                 "{},{},{},{},{},{}\r\n",

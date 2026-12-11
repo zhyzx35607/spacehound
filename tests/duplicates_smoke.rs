@@ -43,6 +43,13 @@ fn duplicates_command_reports_content_and_hardlink_reclaimable_space() {
     fs::write(&original, b"copy-content").unwrap();
     fs::write(&copy, b"copy-content").unwrap();
     fs::hard_link(&original, &hard_link).unwrap();
+    let larger_saving_a = temp.0.join("other-a.bin");
+    let larger_saving_b = temp.0.join("other-b.bin");
+    let larger_saving_content = b"some text 12345";
+    fs::write(&larger_saving_a, larger_saving_content).unwrap();
+    fs::write(&larger_saving_b, larger_saving_content).unwrap();
+    let ordinary = temp.0.join("ordinary.txt");
+    fs::write(&ordinary, b"single file").unwrap();
 
     let output = Command::new(env!("CARGO_BIN_EXE_spacehound"))
         .args(["duplicates", temp.0.to_str().unwrap()])
@@ -55,18 +62,35 @@ fn duplicates_command_reports_content_and_hardlink_reclaimable_space() {
     );
     let stdout = String::from_utf8(output.stdout).unwrap();
 
-    assert!(stdout.contains("1 组"), "{stdout}");
-    assert!(stdout.contains("重复文件占用 36 B"), "{stdout}");
-    assert!(stdout.contains("可释放空间 12 B"), "{stdout}");
+    assert!(stdout.contains("2 组"), "{stdout}");
+    assert!(stdout.contains("重复文件占用 66 B"), "{stdout}");
+    assert!(stdout.contains("可释放空间 27 B"), "{stdout}");
+    assert!(
+        stdout.find(larger_saving_a.to_str().unwrap()).unwrap()
+            < stdout.find(original.to_str().unwrap()).unwrap(),
+        "重复组应按可释放空间排序：{stdout}"
+    );
     for path in [&original, &copy, &hard_link] {
         assert!(stdout.contains(path.to_str().unwrap()), "{stdout}");
     }
+    assert!(
+        stdout.contains(larger_saving_a.to_str().unwrap()),
+        "{stdout}"
+    );
+    assert!(
+        stdout.contains(larger_saving_b.to_str().unwrap()),
+        "{stdout}"
+    );
     assert!(!stdout.contains(same_name_a.to_str().unwrap()), "{stdout}");
     assert!(!stdout.contains(same_name_b.to_str().unwrap()), "{stdout}");
+    assert!(!stdout.contains(ordinary.to_str().unwrap()), "{stdout}");
 
     assert_eq!(fs::read(&same_name_a).unwrap(), b"content-alpha");
     assert_eq!(fs::read(&same_name_b).unwrap(), b"content-bravo");
     assert_eq!(fs::read(&original).unwrap(), b"copy-content");
     assert_eq!(fs::read(&copy).unwrap(), b"copy-content");
     assert_eq!(fs::read(&hard_link).unwrap(), b"copy-content");
+    assert_eq!(fs::read(&larger_saving_a).unwrap(), larger_saving_content);
+    assert_eq!(fs::read(&larger_saving_b).unwrap(), larger_saving_content);
+    assert_eq!(fs::read(&ordinary).unwrap(), b"single file");
 }

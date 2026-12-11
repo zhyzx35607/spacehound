@@ -65,9 +65,17 @@ fn real_web_server_renders_duplicate_paths_and_downloads_csv() {
     fs::hard_link(&first, &hard_link).unwrap();
     let another_first = root.join("另一组-原件.txt");
     let another_second = root.join("another-copy.dat");
-    let another_content = b"second sample text";
+    let another_content = b"second sample text is longer";
     fs::write(&another_first, another_content).unwrap();
     fs::write(&another_second, another_content).unwrap();
+    let same_name_a = root.join("左侧").join("同名.txt");
+    let same_name_b = root.join("右侧").join("同名.txt");
+    fs::create_dir_all(same_name_a.parent().unwrap()).unwrap();
+    fs::create_dir_all(same_name_b.parent().unwrap()).unwrap();
+    fs::write(&same_name_a, b"different contents A").unwrap();
+    fs::write(&same_name_b, b"different contents B").unwrap();
+    let ordinary = root.join("普通单例.txt");
+    fs::write(&ordinary, b"ordinary file").unwrap();
 
     let snapshot_path = temp.0.join("before.snapshot");
     let snapshot = Command::new(env!("CARGO_BIN_EXE_spacehound"))
@@ -133,6 +141,8 @@ fn real_web_server_renders_duplicate_paths_and_downloads_csv() {
     assert!(page.contains(hard_link.to_str().unwrap()), "{page}");
     assert!(page.contains(another_first.to_str().unwrap()), "{page}");
     assert!(page.contains(another_second.to_str().unwrap()), "{page}");
+    assert!(page.contains("value=\"reclaimable\">可释放空间"), "{page}");
+    assert!(page.contains("value=\"occupied\">重复文件占用"), "{page}");
     assert!(page.contains("复制路径"), "{page}");
     assert!(page.contains("<h2>增长与缩减</h2>"), "{page}");
     assert!(page.contains("新增大文件"), "{page}");
@@ -154,6 +164,44 @@ fn real_web_server_renders_duplicate_paths_and_downloads_csv() {
     assert_eq!(page.matches("function bindFilter(").count(), 1, "{page}");
     assert!(page.contains("bindFilter('large-filter','large-min-size','.large-row')"));
     assert!(page.contains("bindFilter('dupe-filter','min-size','.group')"));
+    assert!(
+        page.contains("left.dataset[key]"),
+        "网页应支持按所选指标切换排序"
+    );
+    let duplicate_view = page
+        .split_once("<section id=\"duplicate-groups\">")
+        .unwrap()
+        .1
+        .split_once("</section>")
+        .unwrap()
+        .0;
+    assert!(
+        !duplicate_view.contains(same_name_a.to_str().unwrap()),
+        "{duplicate_view}"
+    );
+    assert!(
+        !duplicate_view.contains(same_name_b.to_str().unwrap()),
+        "{duplicate_view}"
+    );
+    assert!(
+        !duplicate_view.contains(ordinary.to_str().unwrap()),
+        "{duplicate_view}"
+    );
+    assert!(
+        duplicate_view
+            .find(another_first.to_str().unwrap())
+            .unwrap()
+            < duplicate_view.find(first.to_str().unwrap()).unwrap(),
+        "网页默认应按可释放空间排序：{duplicate_view}"
+    );
+    assert!(
+        duplicate_view.contains("data-reclaimable=\"28\""),
+        "{duplicate_view}"
+    );
+    assert!(
+        duplicate_view.contains("data-occupied=\"66\""),
+        "{duplicate_view}"
+    );
 
     let csv = get(&address, "/duplicates.csv");
     assert!(csv.starts_with("HTTP/1.1 200 OK"), "{csv}");
@@ -168,10 +216,41 @@ fn real_web_server_renders_duplicate_paths_and_downloads_csv() {
     assert!(csv.contains(hard_link.to_str().unwrap()), "{csv}");
     assert!(csv.contains(another_first.to_str().unwrap()), "{csv}");
     assert!(csv.contains(another_second.to_str().unwrap()), "{csv}");
+    assert!(!csv.contains(same_name_a.to_str().unwrap()), "{csv}");
+    assert!(!csv.contains(same_name_b.to_str().unwrap()), "{csv}");
+    assert!(!csv.contains(ordinary.to_str().unwrap()), "{csv}");
+    let first_group_row = csv
+        .find(&format!("\"{}\"", another_first.display()))
+        .unwrap();
+    let second_group_row = csv.find(&format!("\"{}\"", first.display())).unwrap();
+    assert!(
+        first_group_row < second_group_row,
+        "CSV 应遵循默认可释放空间顺序：{csv}"
+    );
+    for row in [
+        format!(
+            "1,{},2,56,28,\"{}\"",
+            another_content.len(),
+            another_first.display()
+        ),
+        format!(
+            "1,{},2,56,28,\"{}\"",
+            another_content.len(),
+            another_second.display()
+        ),
+        format!("2,{},3,66,22,\"{}\"", content.len(), first.display()),
+        format!("2,{},3,66,22,\"{}\"", content.len(), second.display()),
+        format!("2,{},3,66,22,\"{}\"", content.len(), hard_link.display()),
+    ] {
+        assert!(csv.contains(&row), "CSV 缺少完整组字段 {row:?}：{csv}");
+    }
 
     assert_eq!(fs::read(&first).unwrap(), content);
     assert_eq!(fs::read(&second).unwrap(), content);
     assert_eq!(fs::read(&hard_link).unwrap(), content);
     assert_eq!(fs::read(&another_first).unwrap(), another_content);
     assert_eq!(fs::read(&another_second).unwrap(), another_content);
+    assert_eq!(fs::read(&same_name_a).unwrap(), b"different contents A");
+    assert_eq!(fs::read(&same_name_b).unwrap(), b"different contents B");
+    assert_eq!(fs::read(&ordinary).unwrap(), b"ordinary file");
 }

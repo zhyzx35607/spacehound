@@ -176,8 +176,9 @@ fn find_duplicates(files: &[FileEntry]) -> io::Result<Vec<DuplicateGroup>> {
         });
     }
     groups.sort_by(|a, b| {
-        b.duplicate_bytes
-            .cmp(&a.duplicate_bytes)
+        b.reclaimable_bytes
+            .cmp(&a.reclaimable_bytes)
+            .then_with(|| b.duplicate_bytes.cmp(&a.duplicate_bytes))
             .then_with(|| a.files[0].path.cmp(&b.files[0].path))
     });
     Ok(groups)
@@ -310,6 +311,42 @@ mod tests {
         assert_eq!(report.duplicate_groups[0].duplicate_bytes, 30);
         assert_eq!(report.duplicate_groups[0].reclaimable_bytes, 15);
         assert_eq!(report.type_stats[".txt"].files, 2);
+    }
+
+    #[test]
+    fn duplicate_groups_sort_by_reclaimable_bytes_then_size_and_path() {
+        let temp = TempDir::new();
+        for name in ["z-top-1", "z-top-2", "z-top-3"] {
+            fs::write(temp.0.join(name), b"top!").unwrap();
+        }
+        for name in ["a-tie-1", "a-tie-2"] {
+            fs::write(temp.0.join(name), b"abcdef").unwrap();
+        }
+        for name in ["b-tie-1", "b-tie-2"] {
+            fs::write(temp.0.join(name), b"ghijkl").unwrap();
+        }
+        for name in ["c-low-1", "c-low-2", "c-low-3"] {
+            fs::write(temp.0.join(name), b"xyz").unwrap();
+        }
+
+        let report = scan(&temp.0).unwrap();
+        let first_paths: Vec<_> = report
+            .duplicate_groups
+            .iter()
+            .map(|group| {
+                group.files[0]
+                    .path
+                    .file_name()
+                    .unwrap()
+                    .to_string_lossy()
+                    .into_owned()
+            })
+            .collect();
+        assert_eq!(first_paths, ["z-top-1", "a-tie-1", "b-tie-1", "c-low-1"]);
+        assert_eq!(report.duplicate_groups[0].reclaimable_bytes, 8);
+        assert_eq!(report.duplicate_groups[1].duplicate_bytes, 12);
+        assert_eq!(report.duplicate_groups[2].duplicate_bytes, 12);
+        assert_eq!(report.duplicate_groups[3].duplicate_bytes, 9);
     }
 
     #[cfg(unix)]
