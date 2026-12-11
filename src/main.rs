@@ -4,6 +4,7 @@ use std::fmt::Write as FmtWrite;
 use std::fs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 #[derive(Debug, Parser)]
 #[command(
@@ -32,6 +33,24 @@ enum Command {
         #[arg(value_name = "路径")]
         path: PathBuf,
     },
+    /// 扫描目录并保存磁盘快照，供之后比较增长和缩减
+    Snapshot {
+        /// 要扫描的目录
+        #[arg(value_name = "路径")]
+        path: PathBuf,
+        /// 快照文件路径；省略时保存到扫描目录旁的隐藏文件
+        #[arg(short, long, value_name = "文件")]
+        output: Option<PathBuf>,
+    },
+    /// 比较同一路径的两份快照，查看增长目录、缩减目录和新增文件
+    Compare {
+        /// 较早的基线快照
+        #[arg(value_name = "旧快照")]
+        old_snapshot: PathBuf,
+        /// 较新的当前快照
+        #[arg(value_name = "新快照")]
+        new_snapshot: PathBuf,
+    },
     /// 生成待人工确认的重复文件候选清单（不会删除文件）
     Candidates {
         /// 要扫描的目录
@@ -46,6 +65,9 @@ enum Command {
         /// 要扫描的目录
         #[arg(value_name = "路径")]
         path: PathBuf,
+        /// 与当前扫描结果比较并在网页显示增长和缩减
+        #[arg(long, value_name = "快照")]
+        compare: Option<PathBuf>,
         /// 本地监听地址
         #[arg(long, default_value = "127.0.0.1:7878", value_name = "地址")]
         bind: String,
@@ -63,6 +85,28 @@ fn main() -> Result<(), Box<dyn Error>> {
             let report = spacehound::scan(&path)?;
             print_duplicates(&report);
         }
+        Command::Snapshot { path, output } => {
+            let report = spacehound::scan(&path)?;
+            let output = output.unwrap_or_else(|| default_snapshot_path(&report.root));
+            let output = snapshot_output_path(&report.root, &output)?;
+            spacehound::snapshots::save(&report, &output)?;
+            println!("快照已保存：{}", output.display());
+            println!(
+                "扫描目录：{} · {} 个文件 · 当前总占用 {}",
+                report.root.display(),
+                report.files.len(),
+                format_bytes(report.total_bytes)
+            );
+        }
+        Command::Compare {
+            old_snapshot,
+            new_snapshot,
+        } => {
+            let old = spacehound::snapshots::load(&old_snapshot)?;
+            let new = spacehound::snapshots::load(&new_snapshot)?;
+            let comparison = spacehound::growth_compare::compare(&old, &new)?;
+            print_growth_comparison(&comparison);
+        }
         Command::Candidates { path, output } => {
             let report = spacehound::scan(&path)?;
             let manifest = candidate_manifest(&report);
@@ -74,9 +118,120 @@ fn main() -> Result<(), Box<dyn Error>> {
                 io::stdout().flush()?;
             }
         }
-        Command::Web { path, bind } => spacehound::web::serve(&path, &bind)?,
+        Command::Web {
+            path,
+            compare,
+            bind,
+        } => spacehound::web::serve_with_compare(&path, &bind, compare.as_deref())?,
     }
     Ok(())
+}
+
+fn snapshot_output_path(root: &Path, output: &Path) -> io::Result<PathBuf> {
+    let resolved = if output.exists() {
+        fs::canonicalize(output)?
+    } else {
+        let parent = output
+            .parent()
+            .filter(|parent| !parent.as_os_str().is_empty())
+            .unwrap_or_else(|| Path::new("."));
+        let parent = fs::canonicalize(parent)?;
+        let name = output.file_name().ok_or_else(|| {
+            io::Error::new(io::ErrorKind::InvalidInput, "快照输出路径必须是文件路径")
+        })?;
+        parent.join(name)
+    };
+    if resolved.starts_with(root) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "快照文件必须保存在扫描目录之外，否则会被计入后续扫描。请用 --output 指定目录外路径。",
+        ));
+    }
+    Ok(resolved)
+}
+
+fn default_snapshot_path(root: &Path) -> PathBuf {
+    let name = root
+        .file_name()
+        .filter(|name| !name.is_empty())
+        .unwrap_or_else(|| std::ffi::OsStr::new("root"));
+    let timestamp = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|duration| duration.as_nanos())
+        .unwrap_or_default();
+    root.parent()
+        .unwrap_or_else(|| Path::new("."))
+        .join(format!(
+            ".{}.spacehound-{timestamp}.snapshot",
+            name.to_string_lossy()
+        ))
+}
+
+fn print_growth_comparison(report: &spacehound::growth_compare::GrowthReport) {
+    println!("磁盘变化比较：{}", report.root.display());
+    if let Some(root_change) = report
+        .directories
+        .iter()
+        .find(|change| change.path == report.root)
+    {
+        println!(
+            "扫描目录净变化：{} · 当前总占用 {}",
+            signed_bytes(root_change.delta),
+            format_bytes(root_change.current_size)
+        );
+    }
+
+    println!("\n增长最多的目录：");
+    let growth = report
+        .directories
+        .iter()
+        .filter(|change| change.path != report.root && change.delta > 0)
+        .collect::<Vec<_>>();
+    if growth.is_empty() {
+        println!("  （没有增长的子目录）");
+    } else {
+        for change in growth {
+            println!(
+                "  {:>10}  当前 {:>10}  {}",
+                signed_bytes(change.delta),
+                format_bytes(change.current_size),
+                change.path.display()
+            );
+        }
+    }
+
+    println!("\n缩减最多的目录：");
+    let shrink = report
+        .directories
+        .iter()
+        .filter(|change| change.path != report.root && change.delta < 0)
+        .collect::<Vec<_>>();
+    if shrink.is_empty() {
+        println!("  （没有缩减的子目录）");
+    } else {
+        for change in shrink {
+            println!(
+                "  {:>10}  当前 {:>10}  {}",
+                signed_bytes(change.delta),
+                format_bytes(change.current_size),
+                change.path.display()
+            );
+        }
+    }
+
+    println!("\n新增大文件：");
+    if report.new_files.is_empty() {
+        println!("  （没有新增文件）");
+    } else {
+        for file in &report.new_files {
+            println!("  {:>10}  {}", format_bytes(file.size), file.path.display());
+        }
+    }
+}
+
+fn signed_bytes(bytes: i128) -> String {
+    let sign = if bytes >= 0 { "+" } else { "−" };
+    format!("{sign}{}", format_bytes(bytes.unsigned_abs() as u64))
 }
 
 fn print_scan_report(report: &spacehound::ScanReport) {

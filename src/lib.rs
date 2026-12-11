@@ -3,6 +3,8 @@ use std::fs::{self, File};
 use std::io::{self, BufReader, Read};
 use std::path::{Path, PathBuf};
 
+pub mod growth_compare;
+pub mod snapshots;
 pub mod web;
 
 #[derive(Clone, Debug, Eq, PartialEq)]

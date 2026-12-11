@@ -7,6 +7,15 @@ use crate::{scan, DuplicateGroup, ScanReport};
 
 /// 在本机启动用于检查磁盘空间的轻量 Web 工作台。
 pub fn serve(root: impl AsRef<Path>, bind: &str) -> io::Result<()> {
+    serve_with_compare(root, bind, None)
+}
+
+/// 启动工作台，并可选地与一次已保存的快照比较。
+pub fn serve_with_compare(
+    root: impl AsRef<Path>,
+    bind: &str,
+    snapshot_path: Option<&Path>,
+) -> io::Result<()> {
     let root = root.as_ref().canonicalize()?;
     if !root.is_dir() {
         return Err(io::Error::new(
@@ -14,12 +23,13 @@ pub fn serve(root: impl AsRef<Path>, bind: &str) -> io::Result<()> {
             "扫描路径必须是目录",
         ));
     }
+    let snapshot = snapshot_path.map(snapshots::load).transpose()?;
     let listener = TcpListener::bind(bind)?;
     eprintln!("Spacehound 工作台已启动：http://{}", bind);
     for incoming in listener.incoming() {
         match incoming {
             Ok(stream) => {
-                if let Err(error) = handle_connection(stream, &root) {
+                if let Err(error) = handle_connection(stream, &root, snapshot.as_ref()) {
                     eprintln!("处理网页请求失败：{error}");
                 }
             }
@@ -29,7 +39,11 @@ pub fn serve(root: impl AsRef<Path>, bind: &str) -> io::Result<()> {
     Ok(())
 }
 
-fn handle_connection(mut stream: TcpStream, root: &Path) -> io::Result<()> {
+fn handle_connection(
+    mut stream: TcpStream,
+    root: &Path,
+    snapshot: Option<&Snapshot>,
+) -> io::Result<()> {
     stream.set_read_timeout(Some(Duration::from_secs(10)))?;
     let mut reader = BufReader::new(stream.try_clone()?);
     let mut request_line = String::new();
@@ -130,6 +144,10 @@ fn render_page(root: &Path, report: &ScanReport) -> String {
     render_directory(&mut html, root, root, report);
     html.push_str("</div></section>");
 
+    if let Some(growth) = growth {
+        render_growth(&mut html, growth, report);
+    }
+
     html.push_str("<section><h2>大文件排行</h2><div class=\"controls\"><label for=\"large-filter\">按路径筛选</label><input id=\"large-filter\" type=\"search\" placeholder=\"输入文件名或路径\"><label for=\"large-min-size\">最小文件大小</label><input id=\"large-min-size\" type=\"number\" min=\"0\" value=\"0\" style=\"width:130px\"><span class=\"muted\">字节</span></div><table><thead><tr><th>文件</th><th>大小</th><th>完整路径</th></tr></thead><tbody>");
     for file in &report.largest_files {
         let path = file.path.display().to_string();
@@ -184,7 +202,8 @@ fn render_directory(html: &mut String, directory: &Path, root: &Path, report: &S
     };
     let size = report.dir_sizes.get(directory).copied().unwrap_or(0);
     html.push_str(&format!(
-        "<details><summary>{} <span class=\"muted\">{}</span></summary><ul>",
+        "<details id=\"{}\"><summary>{} <span class=\"muted\">{}</span></summary><ul>",
+        directory_anchor(directory, report),
         escape(&label),
         human_bytes(size)
     ));
@@ -213,6 +232,136 @@ fn render_directory(html: &mut String, directory: &Path, root: &Path, report: &S
         ));
     }
     html.push_str("</ul></details>");
+}
+
+fn render_growth(html: &mut String, growth: &GrowthReport, report: &ScanReport) {
+    let total = growth
+        .directories
+        .iter()
+        .find(|change| change.path == growth.root);
+    html.push_str("<section><h2>增长与缩减</h2><p class=\"muted\">与已保存快照比较；目录路径可点击并展开当前扫描中的对应位置。</p>");
+    if let Some(total) = total {
+        html.push_str(&format!(
+            "<p>扫描根目录变化：<span class=\"{}\">{}</span>，当前占用 {}</p>",
+            if total.delta >= 0 {
+                "delta-up"
+            } else {
+                "delta-down"
+            },
+            format_delta(total.delta),
+            human_bytes(total.current_size)
+        ));
+    }
+
+    let mut growing: Vec<_> = growth
+        .directories
+        .iter()
+        .filter(|change| change.delta > 0 && change.path != growth.root)
+        .collect();
+    growing.sort_by(|left, right| {
+        right
+            .delta
+            .cmp(&left.delta)
+            .then_with(|| left.path.cmp(&right.path))
+    });
+    let mut shrinking: Vec<_> = growth
+        .directories
+        .iter()
+        .filter(|change| change.delta < 0 && change.path != growth.root)
+        .collect();
+    shrinking.sort_by(|left, right| {
+        left.delta
+            .cmp(&right.delta)
+            .then_with(|| left.path.cmp(&right.path))
+    });
+
+    html.push_str("<div class=\"change-grid\"><section><h3>增长目录</h3>");
+    render_directory_changes(html, &growing, report, "增长");
+    html.push_str("</section><section><h3>缩减目录</h3>");
+    render_directory_changes(html, &shrinking, report, "缩减");
+    html.push_str("</section></div><h3 style=\"margin-top:16px\">新增大文件</h3>");
+    if growth.new_files.is_empty() {
+        html.push_str("<p class=\"muted\">没有新增文件。</p>");
+    } else {
+        html.push_str("<table><thead><tr><th>文件大小</th><th>完整路径</th><th>当前位置</th></tr></thead><tbody>");
+        for file in &growth.new_files {
+            let parent = file.path.parent().unwrap_or(&growth.root);
+            let target = directory_anchor(parent, report);
+            html.push_str(&format!(
+                "<tr><td>{}</td><td class=\"path\">{}</td><td><a class=\"location-link\" href=\"#{}\" data-target=\"{}\">展开目录</a></td></tr>",
+                human_bytes(file.size),
+                escape(&file.path.display().to_string()),
+                target,
+                target
+            ));
+        }
+        html.push_str("</tbody></table>");
+    }
+    html.push_str("</section>");
+}
+
+fn render_directory_changes(
+    html: &mut String,
+    changes: &[&crate::growth_compare::DirectoryChange],
+    report: &ScanReport,
+    kind: &str,
+) {
+    if changes.is_empty() {
+        html.push_str(&format!("<p class=\"muted\">没有目录{kind}。</p>"));
+        return;
+    }
+    html.push_str(
+        "<table><thead><tr><th>变化</th><th>当前大小</th><th>完整路径</th></tr></thead><tbody>",
+    );
+    for change in changes {
+        let class = if change.delta > 0 {
+            "delta-up"
+        } else {
+            "delta-down"
+        };
+        html.push_str(&format!(
+            "<tr><td class=\"{}\">{}</td><td>{}</td><td class=\"path\">",
+            class,
+            format_delta(change.delta),
+            human_bytes(change.current_size)
+        ));
+        if report.directories.iter().any(|path| path == &change.path) {
+            let target = directory_anchor(&change.path, report);
+            html.push_str(&format!(
+                "<a class=\"location-link\" href=\"#{}\" data-target=\"{}\">{}</a>",
+                target,
+                target,
+                escape(&change.path.display().to_string())
+            ));
+        } else {
+            html.push_str(&format!(
+                "{} <span class=\"muted\">（当前目录已不存在）</span>",
+                escape(&change.path.display().to_string())
+            ));
+        }
+        html.push_str("</td></tr>");
+    }
+    html.push_str("</tbody></table>");
+}
+
+fn directory_anchor(directory: &Path, report: &ScanReport) -> String {
+    let index = report
+        .directories
+        .iter()
+        .position(|path| path == directory)
+        .unwrap_or(0);
+    format!("directory-{index}")
+}
+
+fn format_delta(delta: i128) -> String {
+    let magnitude = delta.unsigned_abs().min(u64::MAX as u128) as u64;
+    if delta > 0 {
+        format!("+{}", human_bytes(magnitude))
+    } else if delta < 0 {
+        format!("−{}", human_bytes(magnitude))
+    } else {
+        human_bytes(0)
+    }
 }
 
 fn render_duplicate_group(html: &mut String, index: usize, group: &DuplicateGroup) {
