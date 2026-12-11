@@ -15,6 +15,9 @@ pub struct FileEntry {
 pub struct DuplicateGroup {
     pub size: u64,
     pub files: Vec<FileEntry>,
+    /// Total logical bytes represented by all paths in this group.
+    pub duplicate_bytes: u64,
+    /// Bytes that could be freed by retaining one physical copy.
     pub reclaimable_bytes: u64,
 }
 
@@ -135,26 +138,109 @@ fn find_duplicates(files: &[FileEntry]) -> io::Result<Vec<DuplicateGroup>> {
         }
     }
 
-    let mut groups = by_content
-        .into_iter()
-        .filter_map(|((size, _), mut files)| {
-            if files.len() < 2 {
-                return None;
-            }
-            files.sort_by(|a, b| a.path.cmp(&b.path));
-            Some(DuplicateGroup {
-                size,
-                reclaimable_bytes: size.saturating_mul(files.len() as u64 - 1),
-                files,
-            })
-        })
-        .collect::<Vec<_>>();
+    let mut groups = Vec::new();
+    for ((size, _), mut files) in by_content {
+        if files.len() < 2 {
+            continue;
+        }
+        files.sort_by(|a, b| a.path.cmp(&b.path));
+        let mut links_by_file = HashMap::<FileIdentity, u64>::new();
+        for file in &files {
+            *links_by_file.entry(file_identity(&file.path)?).or_default() += 1;
+        }
+        let identities_known = links_by_file.keys().all(|identity| identity.identity_known);
+        let reclaimable_bytes = if identities_known {
+            let reclaimable_copies = links_by_file
+                .iter()
+                .filter(|(identity, scanned_links)| identity.links == **scanned_links)
+                .count();
+            let has_outside_links = links_by_file
+                .iter()
+                .any(|(identity, scanned_links)| identity.links > *scanned_links);
+            size.saturating_mul(
+                reclaimable_copies.saturating_sub(usize::from(!has_outside_links)) as u64,
+            )
+        } else {
+            0
+        };
+        groups.push(DuplicateGroup {
+            size,
+            duplicate_bytes: size.saturating_mul(files.len() as u64),
+            reclaimable_bytes,
+            files,
+        });
+    }
     groups.sort_by(|a, b| {
-        b.reclaimable_bytes
-            .cmp(&a.reclaimable_bytes)
+        b.duplicate_bytes
+            .cmp(&a.duplicate_bytes)
             .then_with(|| a.files[0].path.cmp(&b.files[0].path))
     });
     Ok(groups)
+}
+
+#[derive(Eq, Hash, PartialEq)]
+struct FileIdentity {
+    #[cfg(unix)]
+    device: u64,
+    #[cfg(unix)]
+    inode: u64,
+    #[cfg(windows)]
+    volume: u32,
+    #[cfg(windows)]
+    index: u64,
+    #[cfg(windows)]
+    fallback_path: Option<PathBuf>,
+    #[cfg(not(any(unix, windows)))]
+    path: PathBuf,
+    identity_known: bool,
+    links: u64,
+}
+
+#[cfg(unix)]
+fn file_identity(path: &Path) -> io::Result<FileIdentity> {
+    use std::os::unix::fs::MetadataExt;
+    let metadata = fs::metadata(path)?;
+    Ok(FileIdentity {
+        device: metadata.dev(),
+        inode: metadata.ino(),
+        identity_known: true,
+        links: metadata.nlink(),
+    })
+}
+
+#[cfg(windows)]
+fn file_identity(path: &Path) -> io::Result<FileIdentity> {
+    use std::os::windows::fs::MetadataExt;
+    let metadata = fs::metadata(path)?;
+    match (
+        metadata.volume_serial_number(),
+        metadata.file_index(),
+        metadata.number_of_links(),
+    ) {
+        (Some(volume), Some(index), Some(links)) => Ok(FileIdentity {
+            volume,
+            index,
+            fallback_path: None,
+            identity_known: true,
+            links: u64::from(links),
+        }),
+        _ => Ok(FileIdentity {
+            volume: 0,
+            index: 0,
+            fallback_path: Some(fs::canonicalize(path)?),
+            identity_known: false,
+            links: 0,
+        }),
+    }
+}
+
+#[cfg(not(any(unix, windows)))]
+fn file_identity(path: &Path) -> io::Result<FileIdentity> {
+    Ok(FileIdentity {
+        path: fs::canonicalize(path)?,
+        identity_known: false,
+        links: 0,
+    })
 }
 
 fn hash_file(path: &Path) -> io::Result<blake3::Hash> {
@@ -216,7 +302,48 @@ mod tests {
         assert_eq!(report.dir_sizes[&temp.0.join("a")], 15);
         assert_eq!(report.duplicate_groups.len(), 1);
         assert_eq!(report.duplicate_groups[0].files.len(), 2);
+        assert_eq!(report.duplicate_groups[0].duplicate_bytes, 30);
         assert_eq!(report.duplicate_groups[0].reclaimable_bytes, 15);
         assert_eq!(report.type_stats[".txt"].files, 2);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn hard_links_are_not_counted_as_reclaimable_bytes() {
+        let temp = TempDir::new();
+        let original = temp.0.join("original.bin");
+        fs::write(&original, b"same bytes").unwrap();
+        fs::hard_link(&original, temp.0.join("hard-link.bin")).unwrap();
+        fs::write(temp.0.join("independent-copy.bin"), b"same bytes").unwrap();
+
+        let report = scan(&temp.0).unwrap();
+        let group = &report.duplicate_groups[0];
+        assert_eq!(group.files.len(), 3);
+        assert_eq!(group.duplicate_bytes, 30);
+        assert_eq!(group.reclaimable_bytes, 10);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn outside_hard_links_are_not_counted_as_reclaimable_bytes() {
+        let temp = TempDir::new();
+        let root = temp.0.join("scan");
+        let outside = temp.0.join("outside");
+        fs::create_dir_all(&root).unwrap();
+        fs::create_dir_all(&outside).unwrap();
+        let original = root.join("original.bin");
+        let copy = root.join("copy.bin");
+        fs::write(&original, b"same content").unwrap();
+        fs::hard_link(&original, outside.join("outside-link.bin")).unwrap();
+        fs::write(&copy, b"same content").unwrap();
+
+        let report = scan(&root).unwrap();
+        let group = &report.duplicate_groups[0];
+        assert_eq!(group.duplicate_bytes, 24);
+        assert_eq!(group.reclaimable_bytes, 12);
+
+        fs::hard_link(&copy, outside.join("outside-copy-link.bin")).unwrap();
+        let report = scan(&root).unwrap();
+        assert_eq!(report.duplicate_groups[0].reclaimable_bytes, 0);
     }
 }

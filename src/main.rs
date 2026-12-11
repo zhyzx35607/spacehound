@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
     name = "spacehound",
     version,
     about = "本地磁盘空间侦察与安全去重工作台",
-    long_about = "递归统计目录占用、定位大文件和重复内容。所有命令只读取文件；清理操作需要在本地 Web 界面逐项确认。"
+    long_about = "递归统计目录占用、定位大文件和重复内容。重复文件扫描只读取文件；网页用于浏览重复组、复制路径和导出 CSV，人工核对清单后再自行清理。"
 )]
 struct Args {
     #[command(subcommand)]
@@ -25,8 +25,9 @@ enum Command {
         #[arg(value_name = "路径")]
         path: PathBuf,
     },
-    /// 只显示重复文件组及可释放空间
-    Dupes {
+    /// 按内容查找重复文件并显示副本占用与可释放空间
+    #[command(alias = "dupes")]
+    Duplicates {
         /// 要扫描的目录
         #[arg(value_name = "路径")]
         path: PathBuf,
@@ -58,7 +59,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             let report = spacehound::scan(&path)?;
             print_scan_report(&report);
         }
-        Command::Dupes { path } => {
+        Command::Duplicates { path } => {
             let report = spacehound::scan(&path)?;
             print_duplicates(&report);
         }
@@ -136,22 +137,28 @@ fn print_scan_report(report: &spacehound::ScanReport) {
     );
     if !report.duplicate_groups.is_empty() {
         println!(
-            "运行 `spacehound dupes {}` 查看详情。",
+            "运行 `spacehound duplicates {}` 查看详情。",
             report.root.display()
         );
     }
 }
 
 fn print_duplicates(report: &spacehound::ScanReport) {
+    let duplicate_occupied: u64 = report
+        .duplicate_groups
+        .iter()
+        .map(|group| group.duplicate_bytes)
+        .sum();
     let reclaimable: u64 = report
         .duplicate_groups
         .iter()
         .map(|group| group.reclaimable_bytes)
         .sum();
     println!(
-        "重复文件扫描：{} · {} 组 · 可释放空间 {}",
+        "重复文件扫描：{} · {} 组 · 重复文件占用 {} · 可释放空间 {}",
         report.root.display(),
         report.duplicate_groups.len(),
+        format_bytes(duplicate_occupied),
         format_bytes(reclaimable)
     );
     if report.duplicate_groups.is_empty() {
@@ -161,10 +168,11 @@ fn print_duplicates(report: &spacehound::ScanReport) {
 
     for (index, group) in report.duplicate_groups.iter().enumerate() {
         println!(
-            "\n第 {} 组：{} 个文件 · 单个 {} · 可释放 {}",
+            "\n第 {} 组：{} 个文件 · 单个 {} · 文件占用合计 {} · 可释放 {}",
             index + 1,
             group.files.len(),
             format_bytes(group.size),
+            format_bytes(group.duplicate_bytes),
             format_bytes(group.reclaimable_bytes)
         );
         for file in &group.files {
@@ -172,7 +180,7 @@ fn print_duplicates(report: &spacehound::ScanReport) {
         }
     }
     println!(
-        "\n可先用 `spacehound candidates {}` 生成待确认清单。",
+        "\n可用 `spacehound candidates {}` 生成供人工检查的清单；本命令不会修改或删除文件。",
         report.root.display()
     );
 }

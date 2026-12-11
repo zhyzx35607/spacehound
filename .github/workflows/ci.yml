@@ -24,18 +24,23 @@ jobs:
         run: cargo test
       - name: 构建
         run: cargo build --bin spacehound
-      - name: 临时目录重复文件实跑
+      - name: 样例目录重复文件实跑
         shell: bash
         run: |
           set -euo pipefail
-          temp_dir="$(mktemp -d)"
-          trap 'rm -rf "$temp_dir"' EXIT
-          mkdir -p "$temp_dir/a" "$temp_dir/b"
-          printf 'spacehound-test' > "$temp_dir/a/demo.txt"
-          cp "$temp_dir/a/demo.txt" "$temp_dir/b/demo.txt"
-
-          output="$(target/debug/spacehound dupes "$temp_dir")"
+          sample_dir="$(pwd)/examples/duplicates"
+          trap 'rm -rf "$sample_dir/.runtime"' EXIT
+          ./examples/duplicates/创建硬链接样例.sh
+          before="$(sha256sum "$sample_dir/备份/2026年发票.txt" "$sample_dir/下载/发票-副本.txt" "$sample_dir/备份/旅行计划.txt" "$sample_dir/照片/旅行计划.txt")"
+          output="$(cargo run --quiet -- duplicates "$sample_dir")"
           printf '%s\n' "$output"
-          grep -Fq "$temp_dir/a/demo.txt" <<<"$output"
-          grep -Fq "$temp_dir/b/demo.txt" <<<"$output"
-          grep -Fq '可释放空间' <<<"$output"
+          grep -Fq '1 组' <<<"$output"
+          grep -Fq '重复文件占用 234 B' <<<"$output"
+          grep -Fq '可释放空间 78 B' <<<"$output"
+          grep -Fq "$sample_dir/备份/2026年发票.txt" <<<"$output"
+          grep -Fq "$sample_dir/下载/发票-副本.txt" <<<"$output"
+          grep -Fq "$sample_dir/.runtime/2026年发票-硬链接.txt" <<<"$output"
+          ! grep -Fq "$sample_dir/备份/旅行计划.txt" <<<"$output"
+          ! grep -Fq "$sample_dir/照片/旅行计划.txt" <<<"$output"
+          after="$(sha256sum "$sample_dir/备份/2026年发票.txt" "$sample_dir/下载/发票-副本.txt" "$sample_dir/备份/旅行计划.txt" "$sample_dir/照片/旅行计划.txt")"
+          test "$before" = "$after"
