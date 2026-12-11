@@ -3,7 +3,12 @@ use std::net::{TcpListener, TcpStream};
 use std::path::Path;
 use std::time::Duration;
 
-use crate::{scan, DuplicateGroup, ScanReport};
+use crate::{
+    growth_compare::{self, GrowthReport},
+    scan,
+    snapshots::{self, Snapshot},
+    DuplicateGroup, ScanReport,
+};
 
 /// 在本机启动用于检查磁盘空间的轻量 Web 工作台。
 pub fn serve(root: impl AsRef<Path>, bind: &str) -> io::Result<()> {
@@ -65,7 +70,7 @@ fn handle_connection(
         ("GET", "/") => respond(
             &mut stream,
             "200 OK",
-            page(root),
+            page(root, snapshot),
             "text/html; charset=utf-8",
             "",
         ),
@@ -104,31 +109,50 @@ fn respond(
     )
 }
 
-fn page(root: &Path) -> String {
+fn page(root: &Path, snapshot: Option<&Snapshot>) -> String {
     let report = match scan(root) {
         Ok(report) => report,
         Err(error) => return format!("<h1>扫描失败</h1><p>{}</p>", escape(&error.to_string())),
     };
-    render_page(root, &report)
+    let growth = match snapshot {
+        Some(previous) => {
+            let current = Snapshot {
+                root: report.root.clone(),
+                files: report.files.clone(),
+            };
+            match growth_compare::compare(previous, &current) {
+                Ok(growth) => Some(growth),
+                Err(error) => {
+                    return render_page(
+                        root,
+                        &report,
+                        None,
+                        Some(&format!("无法比较快照：{error}")),
+                    )
+                }
+            }
+        }
+        None => None,
+    };
+    render_page(root, &report, growth.as_ref(), None)
 }
 
-fn render_page(root: &Path, report: &ScanReport) -> String {
+fn render_page(
+    root: &Path,
+    report: &ScanReport,
+    growth: Option<&GrowthReport>,
+    notice: Option<&str>,
+) -> String {
     let mut html = String::from(
         r#"<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Spacehound 磁盘空间工作台</title><style>
 *{box-sizing:border-box}body{margin:0;background:#f3f5f7;color:#202a33;font:15px/1.55 system-ui,-apple-system,"Segoe UI",sans-serif}header{background:#172b3a;color:#fff;padding:24px max(24px,calc((100% - 1100px)/2))}header h1{margin:0 0 5px;font-size:25px}header p{margin:0;color:#c8d6df;overflow-wrap:anywhere}main{max-width:1100px;margin:22px auto;padding:0 20px}.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px}.card,section{background:#fff;border:1px solid #dce2e7;border-radius:9px;padding:16px;margin-bottom:16px}.card strong{display:block;font-size:21px}.card span,.muted{color:#687782}.card span{font-size:13px}h2{font-size:19px;margin:0 0 12px}h3{font-size:16px;margin:0}input[type=search]{padding:9px;border:1px solid #bac5ce;border-radius:6px;max-width:100%}button,.button{border:0;border-radius:6px;padding:8px 11px;background:#176b87;color:#fff;font:inherit;font-size:13px;font-weight:650;cursor:pointer}.button{display:inline-block;text-decoration:none;font-size:15px;padding:10px 15px}table{width:100%;border-collapse:collapse;margin-top:12px}th,td{text-align:left;padding:9px;border-bottom:1px solid #e6eaed;vertical-align:top}th{font-size:13px;color:#596a76}td.path{overflow-wrap:anywhere;font-family:ui-monospace,monospace;font-size:13px}details{padding:7px 0 7px 14px}summary{cursor:pointer;overflow-wrap:anywhere}.tree ul{list-style:none;padding-left:15px;margin:4px 0}.tree li{padding:3px 0;overflow-wrap:anywhere}.file{font-family:ui-monospace,monospace;font-size:13px}.controls{display:flex;flex-wrap:wrap;gap:9px;align-items:center;margin:10px 0}.group{border-top:1px solid #e6eaed;padding:12px 0}.group[hidden],tr[hidden]{display:none}.group summary{display:flex;gap:12px;align-items:baseline;flex-wrap:wrap}.group-file{display:flex;gap:8px;align-items:flex-start;padding:7px 0;overflow-wrap:anywhere}.group-file .path{min-width:0;flex:1;overflow-wrap:anywhere}.copy-notice{min-height:1.5em;color:#28613b}.warning{color:#7c4922;font-size:13px}@media(max-width:650px){th:nth-child(2),td:nth-child(2){display:none}main{padding:0 12px}}
 </style></head><body><header><h1>Spacehound 磁盘空间工作台</h1><p>检查目录占用、浏览内容相同的文件并下载人工清理清单。本工具只读扫描，不会移动或删除文件。</p></header><main>"#,
     );
+    if let Some(notice) = notice {
+        html.push_str(&format!("<p class=\"warning\">{}</p>", escape(notice)));
+    }
     html.push_str("<div class=\"cards\">");
-    let duplicate_bytes = report
-        .duplicate_groups
-        .iter()
-        .map(|group| group.duplicate_bytes)
-        .sum();
-    let reclaimable_bytes = report
-        .duplicate_groups
-        .iter()
-        .map(|group| group.reclaimable_bytes)
-        .sum();
+    let (duplicate_bytes, reclaimable_bytes) = duplicate_totals(report);
     html.push_str(&format!(
         "<div class=\"card\"><strong>{}</strong><span>扫描文件</span></div><div class=\"card\"><strong>{}</strong><span>目录总占用</span></div><div class=\"card\"><strong>{}</strong><span>目录数量</span></div><div class=\"card\"><strong>{}</strong><span>重复组</span></div><div class=\"card\"><strong>{}</strong><span>重复文件占用</span></div><div class=\"card\"><strong>{}</strong><span>可释放空间</span></div>",
         report.files.len(),
@@ -187,10 +211,22 @@ fn render_page(root: &Path, report: &ScanReport) -> String {
     html.push_str(&escape(&root.display().to_string()));
     html.push_str("</span></p></main><script>");
     html.push_str(
-        r#"const largeFilter=document.querySelector('#large-filter');const largeMinSize=document.querySelector('#large-min-size');function filterLarge(){const q=(largeFilter?.value||'').toLowerCase();const min=Number(largeMinSize?.value||0);document.querySelectorAll('.large-row').forEach(r=>r.hidden=!r.dataset.search.includes(q)||Number(r.dataset.size)<min)}largeFilter?.addEventListener('input',filterLarge);largeMinSize?.addEventListener('input',filterLarge);const dupeFilter=document.querySelector('#dupe-filter');const minSize=document.querySelector('#min-size');function filterGroups(){const q=(dupeFilter?.value||'').toLowerCase();const min=Number(minSize?.value||0);document.querySelectorAll('.group').forEach(g=>g.hidden=!g.dataset.search.includes(q)||Number(g.dataset.size)<min)}dupeFilter?.addEventListener('input',filterGroups);minSize?.addEventListener('input',filterGroups);document.addEventListener('click',async event=>{const button=event.target.closest('[data-copy-path]');if(!button)return;const notice=document.querySelector('.copy-notice');try{await navigator.clipboard.writeText(button.dataset.copyPath);notice.textContent='路径已复制。'}catch{notice.textContent='复制失败，请手动选择并复制路径。'}});"#,
+        r#"function bindFilter(queryId,sizeId,selector){const query=document.getElementById(queryId);const minimum=document.getElementById(sizeId);const apply=()=>{const term=query.value.toLowerCase();const minSize=Number(minimum.value||0);document.querySelectorAll(selector).forEach(item=>{item.hidden=!item.dataset.search.includes(term)||Number(item.dataset.size)<minSize})};query.addEventListener('input',apply);minimum.addEventListener('input',apply)}bindFilter('large-filter','large-min-size','.large-row');bindFilter('dupe-filter','min-size','.group');document.addEventListener('click',async event=>{const button=event.target.closest('[data-copy-path]');if(!button)return;const notice=document.querySelector('.copy-notice');try{await navigator.clipboard.writeText(button.dataset.copyPath);notice.textContent='路径已复制。'}catch{notice.textContent='复制失败，请手动选择并复制路径。'}});"#,
     );
     html.push_str("</script></body></html>");
     html
+}
+
+fn duplicate_totals(report: &ScanReport) -> (u64, u64) {
+    report
+        .duplicate_groups
+        .iter()
+        .fold((0, 0), |(duplicate_bytes, reclaimable_bytes), group| {
+            (
+                duplicate_bytes.saturating_add(group.duplicate_bytes),
+                reclaimable_bytes.saturating_add(group.reclaimable_bytes),
+            )
+        })
 }
 
 fn render_directory(html: &mut String, directory: &Path, root: &Path, report: &ScanReport) {

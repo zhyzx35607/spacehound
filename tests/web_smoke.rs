@@ -54,18 +54,52 @@ fn get(address: &str, route: &str) -> String {
 #[test]
 fn real_web_server_renders_duplicate_paths_and_downloads_csv() {
     let temp = TempDir::new();
-    let first = temp.0.join("照片-原件.txt");
-    let second = temp.0.join("备份-copy.dat");
-    fs::write(&first, b"same complete contents").unwrap();
-    fs::write(&second, b"same complete contents").unwrap();
+    let root = temp.0.join("scan");
+    fs::create_dir(&root).unwrap();
+    let first = root.join("照片-原件.txt");
+    let second = root.join("备份-copy.dat");
+    let hard_link = root.join("原件-硬链接.txt");
     let content = b"same complete contents";
+    fs::write(&first, content).unwrap();
+    fs::write(&second, content).unwrap();
+    fs::hard_link(&first, &hard_link).unwrap();
+    let another_first = root.join("另一组-原件.txt");
+    let another_second = root.join("another-copy.dat");
+    let another_content = b"second sample text";
+    fs::write(&another_first, another_content).unwrap();
+    fs::write(&another_second, another_content).unwrap();
+
+    let snapshot_path = temp.0.join("before.snapshot");
+    let snapshot = Command::new(env!("CARGO_BIN_EXE_spacehound"))
+        .args([
+            "snapshot",
+            root.to_str().unwrap(),
+            "--output",
+            snapshot_path.to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        snapshot.status.success(),
+        "{}",
+        String::from_utf8_lossy(&snapshot.stderr)
+    );
+    let new_file = root.join("新文件.txt");
+    fs::write(&new_file, b"added after the baseline").unwrap();
 
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let address = listener.local_addr().unwrap().to_string();
     drop(listener);
     let mut server = Server(
         Command::new(env!("CARGO_BIN_EXE_spacehound"))
-            .args(["web", temp.0.to_str().unwrap(), "--bind", &address])
+            .args([
+                "web",
+                root.to_str().unwrap(),
+                "--compare",
+                snapshot_path.to_str().unwrap(),
+                "--bind",
+                &address,
+            ])
             .stdout(Stdio::null())
             .stderr(Stdio::null())
             .spawn()
@@ -96,7 +130,30 @@ fn real_web_server_renders_duplicate_paths_and_downloads_csv() {
     assert!(page.contains("<details class=\"group\""), "{page}");
     assert!(page.contains(first.to_str().unwrap()), "{page}");
     assert!(page.contains(second.to_str().unwrap()), "{page}");
+    assert!(page.contains(hard_link.to_str().unwrap()), "{page}");
+    assert!(page.contains(another_first.to_str().unwrap()), "{page}");
+    assert!(page.contains(another_second.to_str().unwrap()), "{page}");
     assert!(page.contains("复制路径"), "{page}");
+    assert!(page.contains("<h2>增长与缩减</h2>"), "{page}");
+    assert!(page.contains("新增大文件"), "{page}");
+    assert!(page.contains(new_file.to_str().unwrap()), "{page}");
+    let duplicate_bytes = content.len() as u64 * 3 + another_content.len() as u64 * 2;
+    let reclaimable_bytes = content.len() as u64 + another_content.len() as u64;
+    assert!(
+        page.contains(&format!(
+            "<strong>{duplicate_bytes} B</strong><span>重复文件占用</span>"
+        )),
+        "{page}"
+    );
+    assert!(
+        page.contains(&format!(
+            "<strong>{reclaimable_bytes} B</strong><span>可释放空间</span>"
+        )),
+        "{page}"
+    );
+    assert_eq!(page.matches("function bindFilter(").count(), 1, "{page}");
+    assert!(page.contains("bindFilter('large-filter','large-min-size','.large-row')"));
+    assert!(page.contains("bindFilter('dupe-filter','min-size','.group')"));
 
     let csv = get(&address, "/duplicates.csv");
     assert!(csv.starts_with("HTTP/1.1 200 OK"), "{csv}");
@@ -108,7 +165,13 @@ fn real_web_server_renders_duplicate_paths_and_downloads_csv() {
     assert!(csv.contains("文件路径"), "{csv}");
     assert!(csv.contains(first.to_str().unwrap()), "{csv}");
     assert!(csv.contains(second.to_str().unwrap()), "{csv}");
+    assert!(csv.contains(hard_link.to_str().unwrap()), "{csv}");
+    assert!(csv.contains(another_first.to_str().unwrap()), "{csv}");
+    assert!(csv.contains(another_second.to_str().unwrap()), "{csv}");
 
     assert_eq!(fs::read(&first).unwrap(), content);
     assert_eq!(fs::read(&second).unwrap(), content);
+    assert_eq!(fs::read(&hard_link).unwrap(), content);
+    assert_eq!(fs::read(&another_first).unwrap(), another_content);
+    assert_eq!(fs::read(&another_second).unwrap(), another_content);
 }
