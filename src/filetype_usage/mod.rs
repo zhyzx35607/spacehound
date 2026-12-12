@@ -225,6 +225,7 @@ mod tests {
         .map(|(path, size)| FileEntry {
             path: PathBuf::from(path),
             size,
+            modified: std::time::UNIX_EPOCH,
         })
         .collect::<Vec<_>>();
         let directories = vec![root.clone(), root.join("视频"), root.join("照片")];
@@ -286,6 +287,7 @@ mod tests {
         report.files.push(FileEntry {
             path: path.join("照片.JPG"),
             size: 2,
+            modified: std::time::UNIX_EPOCH,
         });
         let csv = to_csv(&report);
 

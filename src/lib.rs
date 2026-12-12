@@ -2,8 +2,10 @@ use std::collections::{BTreeMap, HashMap};
 use std::fs::{self, File};
 use std::io::{self, BufReader, Read};
 use std::path::{Path, PathBuf};
+use std::time::SystemTime;
 
 pub mod duplicate_files;
+pub mod file_age;
 pub mod filetype_map;
 pub mod filetype_usage;
 pub mod folder_treemap;
@@ -16,6 +18,7 @@ pub mod web;
 pub struct FileEntry {
     pub path: PathBuf,
     pub size: u64,
+    pub modified: SystemTime,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -165,16 +168,25 @@ fn walk(
                 dir_sizes,
             )?);
         } else if file_type.is_file() {
-            let file_size = match entry.metadata() {
-                Ok(metadata) => metadata.len(),
+            let metadata = match entry.metadata() {
+                Ok(metadata) => metadata,
                 Err(_) => {
                     incomplete_directories.push(directory.to_path_buf());
                     continue;
                 }
             };
+            let modified = match metadata.modified() {
+                Ok(modified) => modified,
+                Err(_) => {
+                    incomplete_directories.push(directory.to_path_buf());
+                    continue;
+                }
+            };
+            let file_size = metadata.len();
             files.push(FileEntry {
                 path,
                 size: file_size,
+                modified,
             });
             size = size.saturating_add(file_size);
         }
@@ -361,6 +373,12 @@ mod tests {
 
         let report = scan(&temp.0).unwrap();
         assert_eq!(report.files.len(), 3);
+        for file in &report.files {
+            assert_eq!(
+                file.modified,
+                fs::metadata(&file.path).unwrap().modified().unwrap()
+            );
+        }
         assert_eq!(report.total_bytes, 39);
         assert_eq!(report.dir_sizes[&temp.0.join("a")], 15);
         assert_eq!(report.duplicate_groups.len(), 1);

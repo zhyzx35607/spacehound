@@ -3,9 +3,10 @@ use std::io::{self, BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::Path;
 use std::process::Command;
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use crate::{
+    file_age::{self, AgeBucket, FileAgeFilters, FileAgeSort},
     filetype_map,
     filetype_usage::{self, CategoryUsage, DirectoryUsage},
     folder_treemap::{self, EntryKind, TreemapEntry},
@@ -81,13 +82,50 @@ fn handle_connection(
     let (path, query) = target.split_once('?').unwrap_or((target, ""));
     let query = parse_query(query);
     match (method, path) {
-        ("GET", "/") => respond(
-            &mut stream,
-            "200 OK",
-            page(root, snapshot, &query),
-            "text/html; charset=utf-8",
-            "",
-        ),
+        ("GET", "/") => {
+            let filters = match file_age_filters(&query) {
+                Ok(filters) => filters,
+                Err(error) => {
+                    return respond(
+                        &mut stream,
+                        "400 Bad Request",
+                        error,
+                        "text/plain; charset=utf-8",
+                        "",
+                    )
+                }
+            };
+            respond(
+                &mut stream,
+                "200 OK",
+                page(root, snapshot, &query, &filters, SystemTime::now()),
+                "text/html; charset=utf-8",
+                "",
+            )
+        }
+        ("GET", "/file-age.csv") => {
+            let filters = match file_age_filters(&query) {
+                Ok(filters) => filters,
+                Err(error) => {
+                    return respond(
+                        &mut stream,
+                        "400 Bad Request",
+                        error,
+                        "text/plain; charset=utf-8",
+                        "",
+                    )
+                }
+            };
+            let report = scan(root)?;
+            let files = file_age::filter_files(&report, &filters, SystemTime::now());
+            respond(
+                &mut stream,
+                "200 OK",
+                file_age::csv_manifest(&files),
+                "text/csv; charset=utf-8",
+                "Content-Disposition: attachment; filename=spacehound-file-age.csv\r\n",
+            )
+        }
         ("GET", "/duplicates.csv") => {
             let report = scan(root)?;
             respond(
@@ -237,6 +275,8 @@ fn page(
     root: &Path,
     snapshot: Option<&Snapshot>,
     query: &std::collections::HashMap<String, String>,
+    age_filters: &FileAgeFilters,
+    age_now: SystemTime,
 ) -> String {
     let report = match scan(root) {
         Ok(report) => report,
@@ -256,6 +296,8 @@ fn page(
                     selected_new: query.get("new").map(String::as_str),
                     growth_description: None,
                     csv_url: None,
+                    age_filters,
+                    age_now,
                 },
             )
         }
@@ -275,6 +317,8 @@ fn page(
                     selected_new: new_name,
                     growth_description: None,
                     csv_url: None,
+                    age_filters,
+                    age_now,
                 },
             );
         };
@@ -292,6 +336,8 @@ fn page(
                             selected_new: Some(new_name),
                             growth_description: Some(&format!("与具名快照“{old_name}”和“{new_name}”比较。目录路径可点击并展开本次扫描中的对应位置。")),
                             csv_url: Some(&snapshot_compare_url(old_name, new_name)),
+                            age_filters,
+                            age_now,
                         },
                     ),
                     Err(error) => render_page(
@@ -305,6 +351,8 @@ fn page(
                             selected_new: Some(new_name),
                             growth_description: None,
                             csv_url: None,
+                            age_filters,
+                            age_now,
                         },
                     ),
                 }
@@ -320,6 +368,8 @@ fn page(
                     selected_new: Some(new_name),
                     growth_description: None,
                     csv_url: None,
+                    age_filters,
+                    age_now,
                 },
             ),
             Err(error) => render_page(
@@ -333,6 +383,8 @@ fn page(
                     selected_new: Some(new_name),
                     growth_description: None,
                     csv_url: None,
+                    age_filters,
+                    age_now,
                 },
             ),
         };
@@ -354,6 +406,8 @@ fn page(
                             selected_new: None,
                             growth_description: None,
                             csv_url: None,
+                            age_filters,
+                            age_now,
                         },
                     )
                 }
@@ -374,6 +428,8 @@ fn page(
                 "与已加载快照比较；目录路径可点击并展开本次扫描中的对应位置。",
             ),
             csv_url: Some("/changes.csv"),
+            age_filters,
+            age_now,
         },
     )
 }
@@ -534,6 +590,107 @@ fn parse_query(query: &str) -> std::collections::HashMap<String, String> {
         .collect()
 }
 
+fn file_age_filters(
+    query: &std::collections::HashMap<String, String>,
+) -> Result<FileAgeFilters, String> {
+    let min_size = query
+        .get("age_min_size")
+        .filter(|value| !value.is_empty())
+        .map(|value| {
+            value
+                .parse::<u64>()
+                .map_err(|_| "最小文件大小必须是非负整数（字节）。".to_owned())
+        })
+        .transpose()?
+        .unwrap_or(0);
+    let directory = query
+        .get("age_directory")
+        .filter(|value| !value.trim().is_empty())
+        .map(std::path::PathBuf::from);
+    let modified_after = parse_age_date(query, "age_after", "起始日期")?;
+    let modified_before = parse_age_date(query, "age_before", "结束日期")?;
+    if let (Some(after), Some(before)) = (modified_after, modified_before) {
+        if after > before {
+            return Err("起始日期不能晚于结束日期。".to_owned());
+        }
+    }
+    let sort = match query.get("age_sort").map(String::as_str) {
+        None | Some("") | Some("size") => FileAgeSort::Size,
+        Some("modified") => FileAgeSort::Modified,
+        Some(_) => return Err("排序方式必须是 size 或 modified。".to_owned()),
+    };
+    let bucket = match query.get("age_bucket").map(String::as_str) {
+        None | Some("") => None,
+        Some(key) => Some(
+            AgeBucket::ALL
+                .into_iter()
+                .find(|bucket| bucket.key() == key)
+                .ok_or_else(|| "文件年龄分组无效。".to_owned())?,
+        ),
+    };
+
+    Ok(FileAgeFilters {
+        min_size,
+        directory,
+        modified_after,
+        modified_before,
+        bucket,
+        sort,
+    })
+}
+
+fn parse_age_date(
+    query: &std::collections::HashMap<String, String>,
+    key: &str,
+    label: &str,
+) -> Result<Option<SystemTime>, String> {
+    query
+        .get(key)
+        .filter(|value| !value.is_empty())
+        .map(|value| {
+            file_age::parse_date(value)
+                .ok_or_else(|| format!("{label}无效，请使用 YYYY-MM-DD 格式。"))
+        })
+        .transpose()
+}
+
+fn file_age_url(filters: &FileAgeFilters, bucket: Option<AgeBucket>) -> String {
+    let mut params = vec![format!("age_min_size={}", filters.min_size)];
+    if let Some(directory) = &filters.directory {
+        params.push(format!(
+            "age_directory={}",
+            percent_encode_component(&directory.to_string_lossy())
+        ));
+    }
+    if let Some(date) = filters.modified_after {
+        params.push(format!(
+            "age_after={}",
+            &file_age::format_modified(date)[..10]
+        ));
+    }
+    if let Some(date) = filters.modified_before {
+        params.push(format!(
+            "age_before={}",
+            &file_age::format_modified(date)[..10]
+        ));
+    }
+    params.push(format!(
+        "age_sort={}",
+        match filters.sort {
+            FileAgeSort::Size => "size",
+            FileAgeSort::Modified => "modified",
+        }
+    ));
+    if let Some(bucket) = bucket {
+        params.push(format!("age_bucket={}", bucket.key()));
+    }
+    format!("/?{}", params.join("&"))
+}
+
+fn file_age_csv_url(filters: &FileAgeFilters) -> String {
+    file_age_url(filters, filters.bucket).replacen("/?", "/file-age.csv?", 1)
+}
+
 fn selected_paths_from_form(body: &[u8]) -> Vec<std::path::PathBuf> {
     let Ok(body) = std::str::from_utf8(body) else {
         return Vec::new();
@@ -594,6 +751,8 @@ struct PageOptions<'a> {
     selected_new: Option<&'a str>,
     growth_description: Option<&'a str>,
     csv_url: Option<&'a str>,
+    age_filters: &'a FileAgeFilters,
+    age_now: SystemTime,
 }
 
 fn render_page(
@@ -659,6 +818,7 @@ fn render_page(
     }
 
     render_folder_treemap(&mut html, root, report);
+    render_file_age(&mut html, report, options.age_filters, options.age_now);
 
     if let Some(growth) = growth {
         render_growth(
@@ -913,6 +1073,102 @@ fn duplicate_totals(report: &ScanReport) -> (u64, u64) {
                 reclaimable_bytes.saturating_add(group.reclaimable_bytes),
             )
         })
+}
+
+fn render_file_age(
+    html: &mut String,
+    report: &ScanReport,
+    filters: &FileAgeFilters,
+    now: SystemTime,
+) {
+    let mut distribution_filters = filters.clone();
+    distribution_filters.bucket = None;
+    let distribution_files = file_age::filter_files(report, &distribution_filters, now);
+    let groups = file_age::distribution(&distribution_files, now);
+    let files = file_age::filter_files(report, filters, now);
+    html.push_str("<section id=\"file-age\"><h2>文件年龄分布</h2><p class=\"muted\">按文件最后修改时间统计（不是创建时间）。日期范围包含起止日期；目录、大小和日期筛选会应用于分布及文件列表。</p>");
+    html.push_str("<form method=\"get\" action=\"/\" class=\"controls\"><label for=\"age-min-size\">最小大小</label><input id=\"age-min-size\" name=\"age_min_size\" type=\"number\" min=\"0\" value=\"");
+    html.push_str(&filters.min_size.to_string());
+    html.push_str("\"><span class=\"muted\">字节</span><label for=\"age-directory\">目录</label><input id=\"age-directory\" name=\"age_directory\" type=\"search\" value=\"");
+    if let Some(directory) = &filters.directory {
+        html.push_str(&escape(&directory.to_string_lossy()));
+    }
+    html.push_str("\" placeholder=\"目录路径\"><label for=\"age-after\">修改日期从</label><input id=\"age-after\" name=\"age_after\" type=\"date\" value=\"");
+    if let Some(date) = filters.modified_after {
+        html.push_str(&file_age::format_modified(date)[..10]);
+    }
+    html.push_str("\"><label for=\"age-before\">到</label><input id=\"age-before\" name=\"age_before\" type=\"date\" value=\"");
+    if let Some(date) = filters.modified_before {
+        html.push_str(&file_age::format_modified(date)[..10]);
+    }
+    html.push_str(
+        "\"><label for=\"age-sort\">排序</label><select id=\"age-sort\" name=\"age_sort\">",
+    );
+    for (key, label, selected) in [
+        ("size", "大小从大到小", filters.sort == FileAgeSort::Size),
+        (
+            "modified",
+            "最后修改时间从新到旧",
+            filters.sort == FileAgeSort::Modified,
+        ),
+    ] {
+        html.push_str(&format!(
+            "<option value=\"{key}\"{}>{label}</option>",
+            if selected { " selected" } else { "" }
+        ));
+    }
+    html.push_str("</select>");
+    if let Some(bucket) = filters.bucket {
+        html.push_str(&format!(
+            "<input type=\"hidden\" name=\"age_bucket\" value=\"{}\">",
+            bucket.key()
+        ));
+    }
+    html.push_str("<button type=\"submit\">应用筛选</button></form>");
+    html.push_str("<p class=\"controls\"><a class=\"button\" href=\"");
+    html.push_str(&escape(&file_age_csv_url(filters)));
+    html.push_str("\">下载当前结果 CSV</a>");
+    if filters.bucket.is_some() {
+        html.push_str("<a href=\"");
+        html.push_str(&escape(&file_age_url(filters, None)));
+        html.push_str("\">返回全部分组</a>");
+    }
+    html.push_str("</p><table><thead><tr><th>最后修改时间</th><th>文件数</th><th>合计大小</th><th>查看</th></tr></thead><tbody>");
+    for group in groups {
+        let url = file_age_url(filters, Some(group.bucket));
+        html.push_str(&format!(
+            "<tr><td>{}</td><td>{}</td><td>{}（{} 字节）</td><td><a href=\"{}\">查看此分组</a></td></tr>",
+            group.bucket.label(),
+            group.files,
+            human_bytes(group.bytes),
+            group.bytes,
+            escape(&url)
+        ));
+    }
+    html.push_str("</tbody></table>");
+    if let Some(bucket) = filters.bucket {
+        html.push_str(&format!(
+            "<h3>{}：{} 个文件</h3>",
+            bucket.label(),
+            files.len()
+        ));
+        if files.is_empty() {
+            html.push_str("<p class=\"muted\">此分组没有符合条件的文件。</p>");
+        } else {
+            html.push_str("<div class=\"large-table-wrap\"><table class=\"large-table\"><thead><tr><th>路径</th><th>大小</th><th>最后修改时间</th></tr></thead><tbody>");
+            for file in files {
+                html.push_str(&format!(
+                    "<tr><td class=\"path\">{}</td><td>{}（{} 字节）</td><td>{}</td></tr>",
+                    escape(&file.path.display().to_string()),
+                    human_bytes(file.size),
+                    file.size,
+                    file_age::format_modified(file.modified)
+                ));
+            }
+            html.push_str("</tbody></table></div>");
+        }
+    }
+    html.push_str("</section>");
 }
 
 fn render_folder_treemap(html: &mut String, root: &Path, report: &ScanReport) {

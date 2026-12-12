@@ -177,6 +177,36 @@ enum Command {
         #[arg(short, long, value_name = "文件")]
         output: Option<PathBuf>,
     },
+    /// 按最后修改时间查看文件年龄分布，并筛选具体文件清单
+    #[command(
+        disable_help_flag = true,
+        help_template = "{before-help}{about-with-newline}用法：{usage}\n\n参数：\n{positionals}\n\n选项：\n{options}{after-help}"
+    )]
+    FileAge {
+        #[command(flatten)]
+        _help: HelpFlags,
+        /// 要扫描的目录
+        #[arg(value_name = "路径")]
+        path: PathBuf,
+        /// 只显示不小于此大小的文件（字节）
+        #[arg(long, default_value_t = 0, value_name = "字节")]
+        min_size: u64,
+        /// 只显示此目录及其子目录中的文件；可用相对扫描目录的路径
+        #[arg(long, value_name = "目录")]
+        directory: Option<PathBuf>,
+        /// 只显示此日期（含）之后修改的文件，格式为 YYYY-MM-DD
+        #[arg(long, value_name = "YYYY-MM-DD")]
+        modified_after: Option<String>,
+        /// 只显示此日期（含）之前修改的文件，格式为 YYYY-MM-DD
+        #[arg(long, value_name = "YYYY-MM-DD")]
+        modified_before: Option<String>,
+        /// 文件排序方式：size 或 modified
+        #[arg(long, value_parser = ["size", "modified"], default_value = "modified")]
+        sort: String,
+        /// 将匹配结果导出为 CSV 清单（不会删除文件）
+        #[arg(short, long, value_name = "文件")]
+        output: Option<PathBuf>,
+    },
     /// 汇总各文件类型占用，并查看其直属目录分布
     #[command(
         disable_help_flag = true,
@@ -354,6 +384,71 @@ fn main() -> Result<(), Box<dyn Error>> {
                 }
             }
         }
+        Command::FileAge {
+            path,
+            min_size,
+            directory,
+            modified_after,
+            modified_before,
+            sort,
+            output,
+            ..
+        } => {
+            let filters = parse_file_age_filters(
+                min_size,
+                directory,
+                modified_after.as_deref(),
+                modified_before.as_deref(),
+                &sort,
+            )?;
+            let report = spacehound::scan(&path)?;
+            let now = SystemTime::now();
+            let files = spacehound::file_age::filter_files(&report, &filters, now);
+            let groups = spacehound::file_age::distribution(&files, now);
+
+            println!("按最后修改时间分组：{}", report.root.display());
+            println!("{:<16} {:>10} {:>14}", "时间范围", "文件数", "占用");
+            for group in groups {
+                println!(
+                    "{:<16} {:>10} {:>14}",
+                    group.bucket.label(),
+                    group.files,
+                    format_bytes(group.bytes)
+                );
+            }
+
+            let sort_label = match filters.sort {
+                spacehound::file_age::FileAgeSort::Size => "大小从大到小",
+                spacehound::file_age::FileAgeSort::Modified => "修改时间从新到旧",
+            };
+            println!(
+                "\n筛选后的文件清单：{} 个（按{}排序）",
+                files.len(),
+                sort_label
+            );
+            if files.is_empty() {
+                println!("没有符合筛选条件的文件。");
+            } else {
+                println!("{:>12}  {:<25}  文件路径", "大小", "最后修改时间");
+                for file in &files {
+                    println!(
+                        "{:>12}  {:<25}  {}",
+                        format_bytes(file.size),
+                        spacehound::file_age::format_modified(file.modified),
+                        file.path.display()
+                    );
+                }
+            }
+
+            if let Some(output) = output {
+                let output_path = output_path_outside_root(&report.root, &output, "文件年龄清单")?;
+                fs::write(&output_path, spacehound::file_age::csv_manifest(&files))?;
+                println!(
+                    "\n文件年龄清单已导出：{}（不会删除文件）",
+                    output_path.display()
+                );
+            }
+        }
         Command::Types { path, export, .. } => {
             let report = spacehound::scan(&path)?;
             if let Some(export) = &export {
@@ -413,6 +508,58 @@ fn output_path_outside_root(root: &Path, output: &Path, description: &str) -> io
         ));
     }
     Ok(resolved)
+}
+
+fn parse_file_age_filters(
+    min_size: u64,
+    directory: Option<PathBuf>,
+    modified_after: Option<&str>,
+    modified_before: Option<&str>,
+    sort: &str,
+) -> io::Result<spacehound::file_age::FileAgeFilters> {
+    let parse_boundary = |value: &str, option: &str| {
+        spacehound::file_age::parse_date(value).ok_or_else(|| {
+            io::Error::new(
+                io::ErrorKind::InvalidInput,
+                format!("{option} 日期无效：{value}。请使用有效的 YYYY-MM-DD 日期。"),
+            )
+        })
+    };
+    let modified_after = modified_after
+        .map(|value| parse_boundary(value, "--modified-after"))
+        .transpose()?;
+    let modified_before_day = modified_before
+        .map(|value| parse_boundary(value, "--modified-before"))
+        .transpose()?;
+
+    if matches!((modified_after, modified_before_day), (Some(after), Some(before)) if before < after)
+    {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "--modified-before 不能早于 --modified-after。",
+        ));
+    }
+
+    let modified_before = modified_before_day;
+    let sort = match sort {
+        "size" => spacehound::file_age::FileAgeSort::Size,
+        "modified" => spacehound::file_age::FileAgeSort::Modified,
+        _ => {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "--sort 仅支持 size 或 modified。",
+            ));
+        }
+    };
+
+    Ok(spacehound::file_age::FileAgeFilters {
+        min_size,
+        directory,
+        modified_after,
+        modified_before,
+        bucket: None,
+        sort,
+    })
 }
 
 fn write_cleaning_manifest(root: &Path, output: &Path, manifest: &str) -> io::Result<PathBuf> {
