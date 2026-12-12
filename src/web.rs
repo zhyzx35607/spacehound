@@ -91,7 +91,7 @@ fn handle_connection(
             respond(
                 &mut stream,
                 "200 OK",
-                duplicate_csv(&report),
+                crate::duplicate_files::csv_manifest(&report),
                 "text/csv; charset=utf-8",
                 "Content-Disposition: attachment; filename=spacehound-duplicates.csv\r\n",
             )
@@ -461,7 +461,7 @@ fn render_page(
 
     html.push_str("<section id=\"duplicate-groups\"><h2>重复文件</h2><p class=\"muted\">按文件大小预筛选，再以内容哈希确认。重复占用按组内所有路径的文件大小合计；可释放空间按保留一份并排除扫描目录内的硬链接重复占用估算。</p>");
     html.push_str("<div class=\"controls\"><a class=\"button\" href=\"/duplicates.csv\">下载重复文件 CSV</a><label for=\"dupe-sort\">排序依据</label><select id=\"dupe-sort\"><option value=\"reclaimable\">可释放空间</option><option value=\"occupied\">重复文件占用</option></select><button id=\"dupe-sort-direction\" type=\"button\" data-order=\"desc\">从多到少 ↓</button><label for=\"dupe-filter\">路径筛选</label><input id=\"dupe-filter\" type=\"search\" placeholder=\"输入文件名或路径\"><label for=\"min-size\">最小文件大小</label><input id=\"min-size\" type=\"number\" min=\"0\" value=\"0\" style=\"width:130px\"><span class=\"muted\">字节</span></div><p class=\"copy-notice\" aria-live=\"polite\"></p>");
-    let duplicate_groups = ordered_duplicate_groups(report);
+    let duplicate_groups = crate::duplicate_files::ordered_groups(report);
     if duplicate_groups.is_empty() {
         html.push_str("<p class=\"muted\">没有发现内容相同的重复文件。</p>");
     } else {
@@ -1088,43 +1088,6 @@ fn render_duplicate_group(html: &mut String, index: usize, group: &DuplicateGrou
         ));
     }
     html.push_str("</details>");
-}
-
-fn ordered_duplicate_groups(report: &ScanReport) -> Vec<&DuplicateGroup> {
-    let mut groups = report.duplicate_groups.iter().collect::<Vec<_>>();
-    groups.sort_by(|left, right| {
-        right
-            .reclaimable_bytes
-            .cmp(&left.reclaimable_bytes)
-            .then_with(|| right.duplicate_bytes.cmp(&left.duplicate_bytes))
-            .then_with(|| {
-                left.files
-                    .first()
-                    .map(|file| &file.path)
-                    .cmp(&right.files.first().map(|file| &file.path))
-            })
-    });
-    groups
-}
-
-fn duplicate_csv(report: &ScanReport) -> String {
-    let mut csv = String::from(
-        "\u{feff}重复组,单个文件大小_字节,文件数,文件占用合计_字节,可释放空间_字节,文件路径\r\n",
-    );
-    for (index, group) in ordered_duplicate_groups(report).into_iter().enumerate() {
-        for file in &group.files {
-            csv.push_str(&format!(
-                "{},{},{},{},{},{}\r\n",
-                index + 1,
-                group.size,
-                group.files.len(),
-                group.duplicate_bytes,
-                group.reclaimable_bytes,
-                csv_field(&file.path.display().to_string())
-            ));
-        }
-    }
-    csv
 }
 
 fn change_csv(growth: &GrowthReport) -> String {

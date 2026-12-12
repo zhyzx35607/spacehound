@@ -1,4 +1,6 @@
 use std::fs;
+#[cfg(unix)]
+use std::os::unix::fs::symlink;
 use std::process::Command;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -27,8 +29,10 @@ impl Drop for TempDir {
 #[test]
 fn duplicates_command_reports_content_and_hardlink_reclaimable_space() {
     let temp = TempDir::new();
-    let left = temp.0.join("left");
-    let right = temp.0.join("right");
+    let root = temp.0.join("scan");
+    fs::create_dir_all(&root).unwrap();
+    let left = root.join("left");
+    let right = root.join("right");
     fs::create_dir_all(&left).unwrap();
     fs::create_dir_all(&right).unwrap();
 
@@ -37,22 +41,28 @@ fn duplicates_command_reports_content_and_hardlink_reclaimable_space() {
     fs::write(&same_name_a, b"content-alpha").unwrap();
     fs::write(&same_name_b, b"content-bravo").unwrap();
 
-    let original = temp.0.join("photo.bin");
-    let copy = temp.0.join("archive-copy.dat");
-    let hard_link = temp.0.join("photo-hardlink.bin");
+    let original = root.join("photo.bin");
+    let copy = root.join("archive-copy.dat");
+    let hard_link = root.join("photo-hardlink.bin");
     fs::write(&original, b"copy-content").unwrap();
     fs::write(&copy, b"copy-content").unwrap();
     fs::hard_link(&original, &hard_link).unwrap();
-    let larger_saving_a = temp.0.join("other-a.bin");
-    let larger_saving_b = temp.0.join("other-b.bin");
+    let larger_saving_a = root.join("other-a.bin");
+    let larger_saving_b = root.join("other-b.bin");
     let larger_saving_content = b"some text 12345";
     fs::write(&larger_saving_a, larger_saving_content).unwrap();
     fs::write(&larger_saving_b, larger_saving_content).unwrap();
-    let ordinary = temp.0.join("ordinary.txt");
+    let ordinary = root.join("ordinary.txt");
     fs::write(&ordinary, b"single file").unwrap();
+    let csv_path = temp.0.join("duplicates.csv");
 
     let output = Command::new(env!("CARGO_BIN_EXE_spacehound"))
-        .args(["duplicates", temp.0.to_str().unwrap()])
+        .args([
+            "duplicates",
+            root.to_str().unwrap(),
+            "--output",
+            csv_path.to_str().unwrap(),
+        ])
         .output()
         .unwrap();
     assert!(
@@ -81,9 +91,31 @@ fn duplicates_command_reports_content_and_hardlink_reclaimable_space() {
         stdout.contains(larger_saving_b.to_str().unwrap()),
         "{stdout}"
     );
+    assert!(stdout.contains("重复文件清单已导出"), "{stdout}");
     assert!(!stdout.contains(same_name_a.to_str().unwrap()), "{stdout}");
     assert!(!stdout.contains(same_name_b.to_str().unwrap()), "{stdout}");
     assert!(!stdout.contains(ordinary.to_str().unwrap()), "{stdout}");
+
+    let csv = fs::read_to_string(&csv_path).unwrap();
+    assert!(csv.starts_with('\u{feff}'), "{csv}");
+    assert!(csv.contains("重复组,单个文件大小_字节,文件数"), "{csv}");
+    for path in [
+        &original,
+        &copy,
+        &hard_link,
+        &larger_saving_a,
+        &larger_saving_b,
+    ] {
+        assert!(csv.contains(&format!("\"{}\"", path.display())), "{csv}");
+    }
+    assert!(!csv.contains(same_name_a.to_str().unwrap()), "{csv}");
+    assert!(!csv.contains(same_name_b.to_str().unwrap()), "{csv}");
+    assert!(!csv.contains(ordinary.to_str().unwrap()), "{csv}");
+    assert!(
+        csv.find(larger_saving_a.to_str().unwrap()).unwrap()
+            < csv.find(original.to_str().unwrap()).unwrap(),
+        "CSV 应按可释放空间排序：{csv}"
+    );
 
     assert_eq!(fs::read(&same_name_a).unwrap(), b"content-alpha");
     assert_eq!(fs::read(&same_name_b).unwrap(), b"content-bravo");
@@ -93,4 +125,35 @@ fn duplicates_command_reports_content_and_hardlink_reclaimable_space() {
     assert_eq!(fs::read(&larger_saving_a).unwrap(), larger_saving_content);
     assert_eq!(fs::read(&larger_saving_b).unwrap(), larger_saving_content);
     assert_eq!(fs::read(&ordinary).unwrap(), b"single file");
+
+    let inside_scan_csv = root.join("inside.csv");
+    let inside_scan_export = Command::new(env!("CARGO_BIN_EXE_spacehound"))
+        .args([
+            "duplicates",
+            root.to_str().unwrap(),
+            "--output",
+            inside_scan_csv.to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    assert!(!inside_scan_export.status.success());
+    assert!(!inside_scan_csv.exists());
+
+    #[cfg(unix)]
+    {
+        let dangling_target = root.join("dangling-target.csv");
+        let dangling_link = temp.0.join("dangling-link.csv");
+        symlink(&dangling_target, &dangling_link).unwrap();
+        let symlink_export = Command::new(env!("CARGO_BIN_EXE_spacehound"))
+            .args([
+                "duplicates",
+                root.to_str().unwrap(),
+                "--output",
+                dangling_link.to_str().unwrap(),
+            ])
+            .output()
+            .unwrap();
+        assert!(!symlink_export.status.success());
+        assert!(!dangling_target.exists());
+    }
 }
