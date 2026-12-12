@@ -249,12 +249,14 @@ fn page(
                 root,
                 &report,
                 None,
-                Some(&format!("无法读取具名快照列表：{error}")),
-                &[],
-                query.get("old").map(String::as_str),
-                query.get("new").map(String::as_str),
-                None,
-                None,
+                PageOptions {
+                    notice: Some(&format!("无法读取具名快照列表：{error}")),
+                    named_snapshots: &[],
+                    selected_old: query.get("old").map(String::as_str),
+                    selected_new: query.get("new").map(String::as_str),
+                    growth_description: None,
+                    csv_url: None,
+                },
             )
         }
     };
@@ -266,12 +268,14 @@ fn page(
                 root,
                 &report,
                 None,
-                Some("具名快照比较需要同时选择之前和当前快照。"),
-                &named_snapshots,
-                old_name,
-                new_name,
-                None,
-                None,
+                PageOptions {
+                    notice: Some("具名快照比较需要同时选择之前和当前快照。"),
+                    named_snapshots: &named_snapshots,
+                    selected_old: old_name,
+                    selected_new: new_name,
+                    growth_description: None,
+                    csv_url: None,
+                },
             );
         };
         return match load_named_pair(root, old_name, new_name) {
@@ -281,23 +285,27 @@ fn page(
                         root,
                         &report,
                         Some(&growth),
-                        None,
-                        &named_snapshots,
-                        Some(old_name),
-                        Some(new_name),
-                        Some(&format!("与具名快照“{old_name}”和“{new_name}”比较。目录路径可点击并展开本次扫描中的对应位置。")),
-                        Some(&snapshot_compare_url(old_name, new_name)),
+                        PageOptions {
+                            notice: None,
+                            named_snapshots: &named_snapshots,
+                            selected_old: Some(old_name),
+                            selected_new: Some(new_name),
+                            growth_description: Some(&format!("与具名快照“{old_name}”和“{new_name}”比较。目录路径可点击并展开本次扫描中的对应位置。")),
+                            csv_url: Some(&snapshot_compare_url(old_name, new_name)),
+                        },
                     ),
                     Err(error) => render_page(
                         root,
                         &report,
                         None,
-                        Some(&format!("无法比较具名快照：{error}")),
-                        &named_snapshots,
-                        Some(old_name),
-                        Some(new_name),
-                        None,
-                        None,
+                        PageOptions {
+                            notice: Some(&format!("无法比较具名快照：{error}")),
+                            named_snapshots: &named_snapshots,
+                            selected_old: Some(old_name),
+                            selected_new: Some(new_name),
+                            growth_description: None,
+                            csv_url: None,
+                        },
                     ),
                 }
             }
@@ -305,23 +313,27 @@ fn page(
                 root,
                 &report,
                 None,
-                Some("只能比较此扫描目录中已保存的具名快照。"),
-                &named_snapshots,
-                Some(old_name),
-                Some(new_name),
-                None,
-                None,
+                PageOptions {
+                    notice: Some("只能比较此扫描目录中已保存的具名快照。"),
+                    named_snapshots: &named_snapshots,
+                    selected_old: Some(old_name),
+                    selected_new: Some(new_name),
+                    growth_description: None,
+                    csv_url: None,
+                },
             ),
             Err(error) => render_page(
                 root,
                 &report,
                 None,
-                Some(&format!("无法读取具名快照：{error}")),
-                &named_snapshots,
-                Some(old_name),
-                Some(new_name),
-                None,
-                None,
+                PageOptions {
+                    notice: Some(&format!("无法读取具名快照：{error}")),
+                    named_snapshots: &named_snapshots,
+                    selected_old: Some(old_name),
+                    selected_new: Some(new_name),
+                    growth_description: None,
+                    csv_url: None,
+                },
             ),
         };
     }
@@ -335,12 +347,14 @@ fn page(
                         root,
                         &report,
                         None,
-                        Some(&format!("无法比较快照：{error}")),
-                        &named_snapshots,
-                        None,
-                        None,
-                        None,
-                        None,
+                        PageOptions {
+                            notice: Some(&format!("无法比较快照：{error}")),
+                            named_snapshots: &named_snapshots,
+                            selected_old: None,
+                            selected_new: None,
+                            growth_description: None,
+                            csv_url: None,
+                        },
                     )
                 }
             }
@@ -351,12 +365,16 @@ fn page(
         root,
         &report,
         growth.as_ref(),
-        None,
-        &named_snapshots,
-        None,
-        None,
-        Some("与已加载快照比较；目录路径可点击并展开本次扫描中的对应位置。"),
-        Some("/changes.csv"),
+        PageOptions {
+            notice: None,
+            named_snapshots: &named_snapshots,
+            selected_old: None,
+            selected_new: None,
+            growth_description: Some(
+                "与已加载快照比较；目录路径可点击并展开本次扫描中的对应位置。",
+            ),
+            csv_url: Some("/changes.csv"),
+        },
     )
 }
 
@@ -569,16 +587,20 @@ fn open_directory(path: &Path) -> io::Result<()> {
     Command::new("xdg-open").arg(path).spawn().map(|_| ())
 }
 
+struct PageOptions<'a> {
+    notice: Option<&'a str>,
+    named_snapshots: &'a [NamedSnapshot],
+    selected_old: Option<&'a str>,
+    selected_new: Option<&'a str>,
+    growth_description: Option<&'a str>,
+    csv_url: Option<&'a str>,
+}
+
 fn render_page(
     root: &Path,
     report: &ScanReport,
     growth: Option<&GrowthReport>,
-    notice: Option<&str>,
-    named_snapshots: &[NamedSnapshot],
-    selected_old: Option<&str>,
-    selected_new: Option<&str>,
-    growth_description: Option<&str>,
-    csv_url: Option<&str>,
+    options: PageOptions<'_>,
 ) -> String {
     let mut html = String::from(
         r#"<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Spacehound 磁盘空间工作台</title><style>
@@ -603,10 +625,15 @@ fn render_page(
 </style>"#;
     let head_end = html.find("</head>").expect("网页模板包含 head 元素");
     html.insert_str(head_end, style);
-    if let Some(notice) = notice {
+    if let Some(notice) = options.notice {
         html.push_str(&format!("<p class=\"warning\">{}</p>", escape(notice)));
     }
-    render_snapshot_selector(&mut html, named_snapshots, selected_old, selected_new);
+    render_snapshot_selector(
+        &mut html,
+        options.named_snapshots,
+        options.selected_old,
+        options.selected_new,
+    );
     html.push_str("<div class=\"cards\">");
     let (duplicate_bytes, reclaimable_bytes) = duplicate_totals(report);
     html.push_str(&format!(
@@ -638,9 +665,10 @@ fn render_page(
             &mut html,
             growth,
             report,
-            growth_description
+            options
+                .growth_description
                 .unwrap_or("与已保存快照比较；目录路径可点击并展开本次扫描中的对应位置。"),
-            csv_url.unwrap_or("/changes.csv"),
+            options.csv_url.unwrap_or("/changes.csv"),
         );
     }
 
