@@ -174,6 +174,21 @@ enum Command {
         #[arg(short, long, value_name = "文件")]
         output: Option<PathBuf>,
     },
+    /// 汇总各文件类型占用，并查看其直属目录分布
+    #[command(
+        disable_help_flag = true,
+        help_template = "{before-help}{about-with-newline}用法：{usage}\n\n参数：\n{positionals}\n\n选项：\n{options}{after-help}"
+    )]
+    Types {
+        #[command(flatten)]
+        _help: HelpFlags,
+        /// 要扫描的目录
+        #[arg(value_name = "路径")]
+        path: PathBuf,
+        /// 将类型占用及直属目录分布导出为 CSV
+        #[arg(long, value_name = "文件")]
+        export: Option<PathBuf>,
+    },
     /// 启动本地 Web 检查界面
     #[command(
         disable_help_flag = true,
@@ -327,6 +342,18 @@ fn main() -> Result<(), Box<dyn Error>> {
                 }
             }
         }
+        Command::Types { path, export, .. } => {
+            let report = spacehound::scan(&path)?;
+            if let Some(export) = &export {
+                output_path_outside_root(&report.root, export, "类型占用表")?;
+            }
+            let usage = spacehound::filetype_usage::summarize(&report);
+            print_type_usage(&report, &usage);
+            if let Some(export) = export {
+                fs::write(&export, spacehound::filetype_usage::to_csv(&report))?;
+                println!("\n类型占用表已导出：{}", export.display());
+            }
+        }
         Command::Web {
             path,
             compare,
@@ -355,7 +382,7 @@ fn output_path_outside_root(root: &Path, output: &Path, description: &str) -> io
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
             format!(
-                "{description}文件必须保存在扫描目录之外，否则会被计入后续扫描。请用 --output 指定目录外路径。"
+                "{description}文件必须保存在扫描目录之外，否则会被计入后续扫描。请指定扫描目录之外的输出路径。"
             ),
         ));
     }
@@ -545,6 +572,72 @@ fn print_scan_report(report: &spacehound::ScanReport) {
             "运行 `spacehound duplicates {}` 查看详情。",
             report.root.display()
         );
+    }
+}
+
+fn print_type_usage(
+    report: &spacehound::ScanReport,
+    categories: &[spacehound::filetype_usage::CategoryUsage],
+) {
+    println!("文件类型空间汇总：{}", report.root.display());
+    println!(
+        "统计口径：扫描到的普通文件逻辑大小；总占用 {}（{} 字节）",
+        format_bytes(report.total_bytes),
+        report.total_bytes
+    );
+    if categories.is_empty() {
+        println!("没有扫描到文件。");
+        return;
+    }
+
+    println!("\n类型汇总（占比均以扫描总占用为基数）：");
+    for category in categories {
+        println!(
+            "\n{}：{} 个文件，{}（{} 字节），占 {:.2}%",
+            category.category.label(),
+            category.files,
+            format_bytes(category.bytes),
+            category.bytes,
+            category.percent
+        );
+        println!("  扩展名：");
+        if category.extensions.is_empty() {
+            println!("    （没有文件）");
+        } else {
+            for extension in &category.extensions {
+                println!(
+                    "    {:<14} {:>6} 个文件  {:>10}（{} 字节）  占总量 {:.2}%",
+                    extension.extension,
+                    extension.files,
+                    format_bytes(extension.bytes),
+                    extension.bytes,
+                    extension.percent
+                );
+            }
+        }
+
+        println!("  扫描根目录直属桶与直属目录分布：");
+        if category.directories.is_empty() {
+            println!("    （没有文件）");
+        } else {
+            for directory in &category.directories {
+                let category_percent = if category.bytes == 0 {
+                    0.0
+                } else {
+                    directory.bytes as f64 * 100.0 / category.bytes as f64
+                };
+                println!(
+                    "    {:<22} {:>6} 个文件  {:>10}（{} 字节）  占该类型 {:.2}% · 占总量 {:.2}%",
+                    directory.name,
+                    directory.files,
+                    format_bytes(directory.bytes),
+                    directory.bytes,
+                    category_percent,
+                    directory.percent
+                );
+                println!("      路径：{}", directory.path.display());
+            }
+        }
     }
 }
 

@@ -110,6 +110,107 @@ fn scan_and_web_report_file_type_space_from_the_same_file_set() {
     assert!(stdout.contains(".mkv"), "{stdout}");
     assert!(stdout.contains("[无扩展名]"), "{stdout}");
 
+    let csv_path = temp.0.with_extension("types.csv");
+    let types = Command::new(env!("CARGO_BIN_EXE_spacehound"))
+        .args([
+            "types",
+            temp.0.to_str().unwrap(),
+            "--export",
+            csv_path.to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        types.status.success(),
+        "{}",
+        String::from_utf8_lossy(&types.stderr)
+    );
+    let types_stdout = String::from_utf8(types.stdout).unwrap();
+    assert!(types_stdout.contains("视频"), "{types_stdout}");
+    assert!(types_stdout.contains("46"), "{types_stdout}");
+    let csv = fs::read_to_string(&csv_path).unwrap();
+    fs::remove_file(&csv_path).unwrap();
+    assert!(csv.starts_with('\u{feff}'), "CSV 缺少 UTF-8 BOM");
+    assert!(csv.contains("\r\n"), "CSV 使用 CRLF 换行");
+    let csv_rows = csv
+        .trim_start_matches('\u{feff}')
+        .lines()
+        .skip(1)
+        .map(|line| line.split(',').collect::<Vec<_>>())
+        .collect::<Vec<_>>();
+    let type_totals = csv_rows
+        .iter()
+        .filter(|row| row[0] == "类型总计")
+        .map(|row| {
+            (
+                row[1].to_owned(),
+                (
+                    row[4].parse::<u64>().unwrap(),
+                    row[5].parse::<u64>().unwrap(),
+                ),
+            )
+        })
+        .collect::<BTreeMap<_, _>>();
+    assert_eq!(type_totals.get("视频"), Some(&(2, 46)));
+    assert_eq!(
+        type_totals.values().map(|(_, bytes)| bytes).sum::<u64>(),
+        total_bytes
+    );
+
+    let extension_totals = csv_rows.iter().filter(|row| row[0] == "扩展名").fold(
+        BTreeMap::<String, (u64, u64)>::new(),
+        |mut totals, row| {
+            let total = totals.entry(row[1].to_owned()).or_default();
+            total.0 += row[4].parse::<u64>().unwrap();
+            total.1 += row[5].parse::<u64>().unwrap();
+            totals
+        },
+    );
+    assert_eq!(extension_totals, type_totals);
+    assert!(
+        csv_rows.iter().any(|row| row[0] == "扩展名"
+            && row[1] == "视频"
+            && row[2] == ".mp4"
+            && row[4] == "1"
+            && row[5] == "17"),
+        "大小写 MP4 扩展名未归一化：{csv}"
+    );
+    assert!(
+        csv_rows.iter().any(|row| row[0] == "扩展名"
+            && row[1] == "视频"
+            && row[2] == ".mkv"
+            && row[4] == "1"
+            && row[5] == "29"),
+        "大小写 MKV 扩展名未归一化：{csv}"
+    );
+    assert!(
+        csv_rows.iter().any(|row| row[0] == "扩展名"
+            && row[1] == "其他"
+            && row[2] == "[无扩展名]"
+            && row[4] == "1"
+            && row[5] == "11"),
+        "无扩展名文件未单独统计：{csv}"
+    );
+
+    let directory_totals = csv_rows.iter().filter(|row| row[0] == "目录分布").fold(
+        BTreeMap::<String, (u64, u64)>::new(),
+        |mut totals, row| {
+            let total = totals.entry(row[1].to_owned()).or_default();
+            total.0 += row[4].parse::<u64>().unwrap();
+            total.1 += row[5].parse::<u64>().unwrap();
+            totals
+        },
+    );
+    assert_eq!(directory_totals, type_totals);
+    assert!(
+        csv_rows.iter().any(|row| row[0] == "目录分布"
+            && row[1] == "视频"
+            && row[3] == "资料"
+            && row[4] == "2"
+            && row[5] == "46"),
+        "多级目录文件未归入互斥的直属目录桶：{csv}"
+    );
+
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let address = listener.local_addr().unwrap().to_string();
     drop(listener);
@@ -173,6 +274,46 @@ fn scan_and_web_report_file_type_space_from_the_same_file_set() {
         .find("data-category=\"视频\"")
         .expect("网页缺少视频分类");
     let video_section = &page[video_section_start..];
+    let distribution_start = video_section
+        .find("<div class=\"type-directory-distribution\">")
+        .expect("网页视频分类缺少目录分布");
+    let distribution_end = video_section[distribution_start..]
+        .find("</table>")
+        .map(|offset| distribution_start + offset + "</table>".len())
+        .expect("视频目录分布表格没有结束标记");
+    let distribution = &video_section[distribution_start..distribution_end];
+    assert!(
+        distribution.contains("合计 2 个文件、46 B（46 字节）"),
+        "视频目录分布总量与类型统计不一致：{distribution}"
+    );
+    let directory_rows = distribution
+        .split("<tr data-size=\"")
+        .skip(1)
+        .map(|row| {
+            let bytes = row.split_once('\"').unwrap().0.parse::<u64>().unwrap();
+            let target = row
+                .split("href=\"#")
+                .nth(1)
+                .and_then(|value| value.split('\"').next())
+                .expect("目录分布缺少可点击的目录锚点");
+            assert!(
+                row.contains(&format!("data-target=\"{target}\"")),
+                "目录行的链接目标标记不一致：{row}"
+            );
+            assert!(
+                page.contains(&format!("id=\"{target}\"")),
+                "目录分布链接目标不存在：{target}"
+            );
+            (row, bytes)
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        directory_rows.iter().map(|(_, bytes)| bytes).sum::<u64>(),
+        46
+    );
+    assert_eq!(directory_rows.len(), 1, "视频目录桶应互斥且只落在资料目录");
+    assert!(directory_rows[0].0.contains(">资料</a>"), "{distribution}");
+
     let max_path = largest_video.to_str().unwrap();
     let max_position = video_section
         .find(max_path)

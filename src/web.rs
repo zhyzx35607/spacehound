@@ -6,7 +6,8 @@ use std::process::Command;
 use std::time::Duration;
 
 use crate::{
-    filetype_map::{self, CategoryStat},
+    filetype_map,
+    filetype_usage::{self, CategoryUsage, DirectoryUsage},
     folder_treemap::{self, EntryKind, TreemapEntry},
     growth_compare::{self, GrowthReport},
     large_file_review::{cleaning_manifest, file_type, filter_files, Filters},
@@ -726,15 +727,15 @@ fn render_treemap_entry(html: &mut String, entry: &TreemapEntry, report: &ScanRe
 }
 
 fn render_file_types(html: &mut String, report: &ScanReport) {
-    html.push_str("<section><h2>文件类型占用</h2><p class=\"muted\">统计直接来自本次扫描结果。展开类型查看大文件，再展开扩展名查看该类文件；大小可切换升序和降序。</p>");
-    let categories = filetype_map::summarize(&report.files);
+    html.push_str("<section><h2>文件类型占用</h2><p class=\"muted\">统计直接来自本次扫描结果。展开类型查看目录分布、占用较大的文件和扩展名明细；目录分布按直属文件与各直属子目录互斥归类。</p>");
+    let categories = filetype_usage::summarize(report);
     for category in &categories {
         render_file_type_category(html, category, report);
     }
     html.push_str("</section>");
 }
 
-fn render_file_type_category(html: &mut String, category: &CategoryStat, report: &ScanReport) {
+fn render_file_type_category(html: &mut String, category: &CategoryUsage, report: &ScanReport) {
     let extensions = category
         .extensions
         .iter()
@@ -753,7 +754,7 @@ fn render_file_type_category(html: &mut String, category: &CategoryStat, report:
     });
 
     html.push_str(&format!(
-        "<details class=\"type-category\" data-category=\"{}\"><summary><strong>{}</strong><span>{} 个文件</span><span>{}（{} 字节）</span><span>占全部空间 {:.1}%</span></summary><p class=\"muted\">该类型占用最大的文件（最多显示 10 个）。</p>",
+        "<details class=\"type-category\" data-category=\"{}\"><summary><strong>{}</strong><span>{} 个文件</span><span>{}（{} 字节）</span><span>占全部空间 {:.1}%</span></summary>",
         escape(category.category.label()),
         category.category.label(),
         category.files,
@@ -761,6 +762,8 @@ fn render_file_type_category(html: &mut String, category: &CategoryStat, report:
         category.bytes,
         category.percent
     ));
+    render_type_directories(html, &category.directories, category, report);
+    html.push_str("<p class=\"muted\">该类型占用最大的文件（最多显示 10 个）。</p>");
     render_type_file_table(html, &files[..files.len().min(10)], report);
 
     for extension in &category.extensions {
@@ -787,6 +790,46 @@ fn render_file_type_category(html: &mut String, category: &CategoryStat, report:
         html.push_str("</details>");
     }
     html.push_str("</details>");
+}
+
+fn render_type_directories(
+    html: &mut String,
+    directories: &[DirectoryUsage],
+    category: &CategoryUsage,
+    report: &ScanReport,
+) {
+    html.push_str(&format!(
+        "<div class=\"type-directory-distribution\"><h3>目录分布</h3><p class=\"muted\">直属文件与直属子目录各占一项，合计 {} 个文件、{}（{} 字节）。点击目录可在目录空间树状图中定位。</p><table class=\"type-directory-table\"><thead><tr><th>目录</th><th>文件数</th><th>占用</th><th>占该类型空间</th></tr></thead><tbody>",
+        category.files,
+        human_bytes(category.bytes),
+        category.bytes
+    ));
+    for directory in directories {
+        let target = directory_anchor(&directory.path, report);
+        html.push_str(&format!(
+            "<tr data-size=\"{}\"><td class=\"path\"><a class=\"location-link\" href=\"#{}\" data-target=\"{}\">{}</a></td><td>{}</td><td>{}（{} 字节）</td><td>{:.1}%</td></tr>",
+            directory.bytes,
+            target,
+            target,
+            escape(&directory.name),
+            directory.files,
+            human_bytes(directory.bytes),
+            directory.bytes,
+            share(directory.bytes, category.bytes)
+        ));
+    }
+    if directories.is_empty() {
+        html.push_str("<tr><td colspan=\"4\" class=\"muted\">没有可显示的目录分布。</td></tr>");
+    }
+    html.push_str("</tbody></table></div>");
+}
+
+fn share(bytes: u64, total_bytes: u64) -> f64 {
+    if total_bytes == 0 {
+        0.0
+    } else {
+        bytes as f64 * 100.0 / total_bytes as f64
+    }
 }
 
 fn render_type_file_table(html: &mut String, files: &[&crate::FileEntry], report: &ScanReport) {

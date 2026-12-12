@@ -4,6 +4,7 @@ use std::io::{self, BufReader, Read};
 use std::path::{Path, PathBuf};
 
 pub mod filetype_map;
+pub mod filetype_usage;
 pub mod folder_treemap;
 pub mod growth_compare;
 pub mod large_file_review;

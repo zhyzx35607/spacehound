@@ -4,7 +4,7 @@ Spacehound 在本机扫描目录，帮助你查看空间占用、定位大文件
 
 ## 功能
 
-- 递归统计目录大小、文件类型和大文件，并按视频、图片、音频、压缩包等类别查看空间分布。
+- 递归统计目录大小、文件类型和大文件，并汇总视频、图片、音频、压缩包等类别的数量与空间占比。
 - 生成按占用排序的目录树状图，可在终端或本地网页中逐层检查目录和文件。
 - 先按大小筛选候选文件，再通过 BLAKE3 内容哈希确认重复文件。结果显示重复占用和保留一个副本后的可释放空间，硬链接不会被重复计入可释放空间。
 - 按最小大小、目录和扩展名筛选大文件，并将结果导出为 CSV 清单。
@@ -78,6 +78,22 @@ cargo run -- snapshot-delete ~/Downloads baseline
 cargo run -- scan ~/Downloads
 ```
 
+按扩展名和常见类别汇总扫描目录中的文件数量、逻辑大小及占比，并导出 CSV：
+
+```sh
+cargo run -- types examples/filetypes --export 类型占用.csv
+```
+
+安装命令后也可直接运行：
+
+```sh
+spacehound types ./examples/filetypes --export 类型占用.csv
+```
+
+统计只包括扫描到的普通文件，大小采用文件逻辑大小，不读取文件内容来判断类型。扩展名按大小写归一化（例如 `.JPG` 和 `.jpg` 合并）；视频、图片、音频、压缩包等常见类别按扩展名归类，无扩展名文件单独列出。CSV 汇总数量、字节数和占扫描文件总逻辑大小的比例。
+
+网页工作台也提供类型占比和目录分布视图。选择一种类型可查看它在各目录中的占用，再点击目录即可定位到现有目录视图。目录分布按文件直接所在的目录统计，祖先目录行不重复包含子目录文件，因此各目录行可直接相加并与该类型总量核对。
+
 查看按占用从大到小排列的目录树：
 
 ```sh
@@ -110,7 +126,7 @@ Spacehound 不执行删除或移动。请先核对路径和文件用途，再通
 
 ## 本地网页工作台
 
-启动网页工作台可浏览扫描结果、筛选大文件、展开目录、查看文件类型并导出清单：
+启动网页工作台可浏览扫描结果、筛选大文件、展开目录、查看文件类型占比与目录分布，并导出清单：
 
 ```sh
 cargo run -- web ~/Downloads
@@ -139,6 +155,7 @@ cargo run -- web examples/duplicates
 
 ```sh
 cargo run -- scan examples/filetypes
+cargo run -- types examples/filetypes --export 类型占用.csv
 cargo run -- treemap examples/filetypes
 cargo run -- web examples/filetypes
 ```
@@ -151,6 +168,7 @@ cargo run -- web examples/filetypes
 cargo run -- --help
 cargo run -- snapshot --help
 cargo run -- compare --help
+cargo run -- types --help
 cargo run -- large-files --help
 cargo run -- duplicates --help
 ```
