@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 pub mod duplicate_files;
+pub mod empty_folder_finder;
 pub mod file_age;
 pub mod filetype_map;
 pub mod filetype_usage;
