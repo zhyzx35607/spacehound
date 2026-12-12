@@ -1,0 +1,148 @@
+use std::fs;
+use std::path::PathBuf;
+use std::process::{Command, Output};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+struct TempDir(PathBuf);
+
+impl TempDir {
+    fn new() -> Self {
+        let id = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let temp_root = std::env::var_os("TMPDIR")
+            .map(PathBuf::from)
+            .unwrap_or_else(std::env::temp_dir);
+        let path = temp_root.join(format!("growth-compare-smoke-{}-{id}", std::process::id()));
+        fs::create_dir_all(&path).unwrap();
+        Self(path)
+    }
+}
+
+impl Drop for TempDir {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+fn cli(args: &[&str]) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_spacehound"))
+        .args(args)
+        .output()
+        .unwrap()
+}
+
+fn path_arg(path: &std::path::Path) -> &str {
+    path.to_str().unwrap()
+}
+
+#[test]
+fn snapshots_compare_exact_growth_resize_and_deletion_and_reject_different_roots() {
+    let temp = TempDir::new();
+    let root = temp.0.join("扫描目录");
+    let growth = root.join("增长");
+    let shrink = root.join("缩减");
+    let unchanged = root.join("保持");
+    fs::create_dir_all(&growth).unwrap();
+    fs::create_dir_all(&shrink).unwrap();
+    fs::create_dir_all(&unchanged).unwrap();
+
+    let resized = growth.join("扩写小文件.txt");
+    let added = growth.join("新增大文件.bin");
+    let removed = shrink.join("删除旧文件.dat");
+    fs::write(&resized, b"abc").unwrap();
+    fs::write(&removed, vec![b'r'; 11]).unwrap();
+    fs::write(unchanged.join("保持原样.dat"), vec![b'u'; 17]).unwrap();
+
+    let old_snapshot = temp.0.join("旧快照.snapshot");
+    let save_old = cli(&[
+        "snapshot",
+        path_arg(&root),
+        "--output",
+        path_arg(&old_snapshot),
+    ]);
+    assert!(
+        save_old.status.success(),
+        "{}",
+        String::from_utf8_lossy(&save_old.stderr)
+    );
+
+    fs::write(&added, vec![b'n'; 257]).unwrap();
+    fs::write(&resized, b"abcdefgh").unwrap();
+    fs::remove_file(&removed).unwrap();
+
+    let new_snapshot = temp.0.join("新快照.snapshot");
+    let save_new = cli(&[
+        "snapshot",
+        path_arg(&root),
+        "--output",
+        path_arg(&new_snapshot),
+    ]);
+    assert!(
+        save_new.status.success(),
+        "{}",
+        String::from_utf8_lossy(&save_new.stderr)
+    );
+
+    let changes_csv = temp.0.join("变化.csv");
+    let compared = cli(&[
+        "compare",
+        path_arg(&old_snapshot),
+        path_arg(&new_snapshot),
+        "--output",
+        path_arg(&changes_csv),
+    ]);
+    assert!(
+        compared.status.success(),
+        "{}",
+        String::from_utf8_lossy(&compared.stderr)
+    );
+    let stdout = String::from_utf8(compared.stdout).unwrap();
+    assert!(
+        stdout.contains("扫描目录净变化：+251 B · 当前总占用 282 B"),
+        "{stdout}"
+    );
+    assert!(stdout.contains("+262 B  当前      265 B"), "{stdout}");
+    assert!(stdout.contains("−11 B  当前        0 B"), "{stdout}");
+
+    let expected_csv = format!(
+        "变化类型,路径,之前大小字节,当前大小字节,变化字节\n新增,{},,257,257\n删除,{},11,,-11\n大小变化,{},3,8,5\n",
+        added.display(),
+        removed.display(),
+        resized.display()
+    );
+    assert_eq!(fs::read_to_string(&changes_csv).unwrap(), expected_csv);
+
+    let other_root = temp.0.join("另一个扫描目录");
+    fs::create_dir_all(&other_root).unwrap();
+    fs::write(other_root.join("不同根目录文件"), b"other").unwrap();
+    let other_snapshot = temp.0.join("其他根目录.snapshot");
+    let save_other = cli(&[
+        "snapshot",
+        path_arg(&other_root),
+        "--output",
+        path_arg(&other_snapshot),
+    ]);
+    assert!(
+        save_other.status.success(),
+        "{}",
+        String::from_utf8_lossy(&save_other.stderr)
+    );
+
+    let rejected_csv = temp.0.join("不应生成.csv");
+    let rejected = cli(&[
+        "compare",
+        path_arg(&old_snapshot),
+        path_arg(&other_snapshot),
+        "--output",
+        path_arg(&rejected_csv),
+    ]);
+    assert!(!rejected.status.success());
+    assert!(
+        String::from_utf8_lossy(&rejected.stderr).contains("两个快照的扫描路径不同，无法比较"),
+        "{}",
+        String::from_utf8_lossy(&rejected.stderr)
+    );
+    assert!(!rejected_csv.exists());
+}
