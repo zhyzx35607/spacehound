@@ -1,7 +1,7 @@
 use clap::{Parser, Subcommand};
 use std::error::Error;
 use std::fmt::Write as FmtWrite;
-use std::fs;
+use std::fs::{self, OpenOptions};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -315,9 +315,10 @@ fn main() -> Result<(), Box<dyn Error>> {
             };
             let files = spacehound::large_file_review::filter_files(&report, &filters);
             if let Some(output) = output {
-                fs::write(
-                    output_path_outside_root(&report.root, &output, "清理清单")?,
-                    spacehound::large_file_review::cleaning_manifest(&files),
+                write_cleaning_manifest(
+                    &report.root,
+                    &output,
+                    &spacehound::large_file_review::cleaning_manifest(&files),
                 )?;
                 println!(
                     "清理候选清单已写入：{}（{} 个文件；不会删除文件，请人工确认后再自行清理）",
@@ -387,6 +388,70 @@ fn output_path_outside_root(root: &Path, output: &Path, description: &str) -> io
         ));
     }
     Ok(resolved)
+}
+
+fn write_cleaning_manifest(root: &Path, output: &Path, manifest: &str) -> io::Result<PathBuf> {
+    let output = output_path_outside_root(root, output, "清理清单")?;
+    let parent = output.parent().unwrap_or_else(|| Path::new("."));
+    let timestamp = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|duration| duration.as_nanos())
+        .unwrap_or_default();
+    let temporary = parent.join(format!(
+        ".spacehound-cleaning-manifest-{}-{timestamp}.tmp",
+        std::process::id()
+    ));
+    let mut file = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&temporary)?;
+    if let Err(error) = file.write_all(manifest.as_bytes()) {
+        drop(file);
+        let _ = fs::remove_file(&temporary);
+        return Err(error);
+    }
+    drop(file);
+
+    #[cfg(windows)]
+    let rename_result = replace_manifest_output(&temporary, &output);
+    #[cfg(not(windows))]
+    let rename_result = fs::rename(&temporary, &output);
+
+    if let Err(error) = rename_result {
+        let _ = fs::remove_file(&temporary);
+        return Err(error);
+    }
+    Ok(output)
+}
+
+#[cfg(windows)]
+fn replace_manifest_output(temporary: &Path, output: &Path) -> io::Result<()> {
+    match fs::symlink_metadata(output) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => fs::rename(temporary, output),
+        Err(error) => Err(error),
+        Ok(metadata) if !metadata.is_file() => Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "清单输出路径必须是普通文件",
+        )),
+        Ok(_) => {
+            let backup = temporary.with_extension("previous");
+            fs::rename(output, &backup)?;
+            if let Err(replace_error) = fs::rename(temporary, output) {
+                return match fs::rename(&backup, output) {
+                    Ok(()) => Err(replace_error),
+                    Err(restore_error) => Err(io::Error::new(
+                        replace_error.kind(),
+                        format!(
+                            "替换清单失败，同时恢复旧清单失败。旧清单保存在 {}。错误分别为 {replace_error}，{restore_error}",
+                            backup.display()
+                        ),
+                    )),
+                };
+            }
+            let _ = fs::remove_file(&backup);
+            Ok(())
+        }
+    }
 }
 
 fn default_snapshot_path(root: &Path) -> PathBuf {

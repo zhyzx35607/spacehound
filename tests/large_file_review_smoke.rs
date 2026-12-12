@@ -130,6 +130,27 @@ fn cli_filters_and_exports_a_manifest_while_web_displays_selectable_large_files(
         "清单应按文件大小从大到小排列：{csv}"
     );
 
+    let hard_link_alias = temp.0.join("扫描文件的外部硬链接.csv");
+    fs::hard_link(&largest, &hard_link_alias).unwrap();
+    let overwrite_alias = Command::new(env!("CARGO_BIN_EXE_spacehound"))
+        .args([
+            "large-files",
+            root.to_str().unwrap(),
+            "--output",
+            hard_link_alias.to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        overwrite_alias.status.success(),
+        "{}",
+        String::from_utf8_lossy(&overwrite_alias.stderr)
+    );
+    assert!(fs::read_to_string(&hard_link_alias)
+        .unwrap()
+        .contains("路径"));
+    assert_eq!(fs::read(&largest).unwrap(), vec![b'a'; 20]);
+
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let address = listener.local_addr().unwrap().to_string();
     drop(listener);

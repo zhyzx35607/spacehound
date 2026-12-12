@@ -559,7 +559,7 @@ const link=document.createElement('a');
 link.href=url;
 link.download='spacehound-large-files.csv';
 link.click();
-URL.revokeObjectURL(url);
+setTimeout(()=>URL.revokeObjectURL(url),1000);
 notice.textContent=`已导出 ${selected.length} 项清理清单；文件未被删除。`;
 }catch{
 notice.textContent='清单导出失败，请重试。';
