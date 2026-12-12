@@ -494,7 +494,8 @@ const minSize=Number(minimum.value||0);
 const directoryTerm=directory?.value.trim().toLowerCase()||'';
 const wantedType=type?.value||'';
 rows().forEach(item=>{
-item.hidden=!item.dataset.search.includes(term)||Number(item.dataset.size)<minSize||!item.dataset.directory.includes(directoryTerm)||(wantedType&&item.dataset.type!==wantedType);
+const directoryMatches=!directoryTerm||item.dataset.directory.includes(directoryTerm);
+item.hidden=!item.dataset.search.includes(term)||Number(item.dataset.size)<minSize||!directoryMatches||(wantedType&&item.dataset.type!==wantedType);
 });
 updateCount();
 };
