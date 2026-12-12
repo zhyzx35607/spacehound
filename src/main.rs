@@ -70,6 +70,9 @@ enum Command {
         /// 要扫描的目录
         #[arg(value_name = "路径")]
         path: PathBuf,
+        /// 将重复组详情导出为 CSV 清单（不会删除文件）
+        #[arg(short, long, value_name = "文件")]
+        output: Option<PathBuf>,
     },
     /// 扫描目录并保存磁盘快照，供之后比较增长和缩减
     #[command(
@@ -206,9 +209,17 @@ fn main() -> Result<(), Box<dyn Error>> {
             let tree = spacehound::folder_treemap::build(&report);
             print_treemap(&tree.root, "", true);
         }
-        Command::Duplicates { path, .. } => {
+        Command::Duplicates { path, output, .. } => {
             let report = spacehound::scan(&path)?;
             print_duplicates(&report);
+            if let Some(output) = output {
+                let output_path = output_path_outside_root(&report.root, &output, "重复文件清单")?;
+                fs::write(
+                    output_path,
+                    spacehound::duplicate_files::csv_manifest(&report),
+                )?;
+                println!("\n重复文件清单已导出：{}（不会删除文件）", output.display());
+            }
         }
         Command::Snapshot {
             path, output, name, ..
@@ -338,8 +349,19 @@ fn main() -> Result<(), Box<dyn Error>> {
 }
 
 fn output_path_outside_root(root: &Path, output: &Path, description: &str) -> io::Result<PathBuf> {
-    let resolved = if output.exists() {
-        fs::canonicalize(output)?
+    let metadata = match fs::symlink_metadata(output) {
+        Ok(metadata) if metadata.file_type().is_symlink() => {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                format!("{description}输出路径不能是符号链接，请指定普通文件路径。"),
+            ));
+        }
+        Ok(_) => Some(fs::canonicalize(output)?),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+        Err(error) => return Err(error),
+    };
+    let resolved = if let Some(resolved) = metadata {
+        resolved
     } else {
         let parent = output
             .parent()
@@ -347,7 +369,10 @@ fn output_path_outside_root(root: &Path, output: &Path, description: &str) -> io
             .unwrap_or_else(|| Path::new("."));
         let parent = fs::canonicalize(parent)?;
         let name = output.file_name().ok_or_else(|| {
-            io::Error::new(io::ErrorKind::InvalidInput, "快照输出路径必须是文件路径")
+            io::Error::new(
+                io::ErrorKind::InvalidInput,
+                format!("{description}输出路径必须是文件路径"),
+            )
         })?;
         parent.join(name)
     };

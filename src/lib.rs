@@ -3,6 +3,7 @@ use std::fs::{self, File};
 use std::io::{self, BufReader, Read};
 use std::path::{Path, PathBuf};
 
+pub mod duplicate_files;
 pub mod filetype_map;
 pub mod folder_treemap;
 pub mod growth_compare;

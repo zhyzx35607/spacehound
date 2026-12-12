@@ -1,0 +1,44 @@
+use crate::{DuplicateGroup, ScanReport};
+
+/// Return duplicate groups ordered by reclaimable space, then occupied bytes.
+pub fn ordered_groups(report: &ScanReport) -> Vec<&DuplicateGroup> {
+    let mut groups = report.duplicate_groups.iter().collect::<Vec<_>>();
+    groups.sort_by(|left, right| {
+        right
+            .reclaimable_bytes
+            .cmp(&left.reclaimable_bytes)
+            .then_with(|| right.duplicate_bytes.cmp(&left.duplicate_bytes))
+            .then_with(|| {
+                left.files
+                    .first()
+                    .map(|file| &file.path)
+                    .cmp(&right.files.first().map(|file| &file.path))
+            })
+    });
+    groups
+}
+
+/// Build a CSV inventory of duplicate groups for manual review.
+pub fn csv_manifest(report: &ScanReport) -> String {
+    let mut csv = String::from(
+        "\u{feff}重复组,单个文件大小_字节,文件数,文件占用合计_字节,可释放空间_字节,文件路径\r\n",
+    );
+    for (index, group) in ordered_groups(report).into_iter().enumerate() {
+        for file in &group.files {
+            csv.push_str(&format!(
+                "{},{},{},{},{},{}\r\n",
+                index + 1,
+                group.size,
+                group.files.len(),
+                group.duplicate_bytes,
+                group.reclaimable_bytes,
+                csv_field(&file.path.display().to_string())
+            ));
+        }
+    }
+    csv
+}
+
+fn csv_field(value: &str) -> String {
+    format!("\"{}\"", value.replace('"', "\"\""))
+}
