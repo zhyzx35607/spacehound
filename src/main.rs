@@ -20,7 +20,7 @@ struct HelpFlags {
     disable_help_subcommand = true,
     disable_version_flag = true,
     about = "本地磁盘空间侦察与安全去重工作台",
-    long_about = "递归统计目录占用、定位大文件和重复内容。重复文件扫描只读取文件；网页用于浏览重复组、复制路径和导出 CSV，人工核对清单后再自行清理。",
+    long_about = "递归统计目录占用、定位大文件、重复内容和空目录。重复文件扫描只读取文件；空目录仅在逐项确认后尝试非递归删除。网页用于浏览重复组、复制路径和导出 CSV，人工核对清单后再自行清理。",
     help_template = "{before-help}{about-with-newline}用法：{usage}\n\n子命令：\n{subcommands}\n\n选项：\n{options}{after-help}"
 )]
 struct Args {
@@ -45,6 +45,24 @@ enum Command {
         /// 要扫描的目录
         #[arg(value_name = "路径")]
         path: PathBuf,
+    },
+    /// 查找空目录，可导出清单或逐项确认后删除
+    #[command(
+        disable_help_flag = true,
+        help_template = "{before-help}{about-with-newline}用法：{usage}\n\n参数：\n{positionals}\n\n选项：\n{options}{after-help}"
+    )]
+    EmptyFolders {
+        #[command(flatten)]
+        _help: HelpFlags,
+        /// 要扫描的目录
+        #[arg(value_name = "路径")]
+        path: PathBuf,
+        /// 将空目录清单导出为 CSV 文件
+        #[arg(long, value_name = "文件")]
+        output: Option<PathBuf>,
+        /// 逐项询问后仅删除仍为空的目录
+        #[arg(long)]
+        delete: bool,
     },
     /// 扫描目录并按占用从大到小显示目录树
     #[command(
@@ -248,6 +266,53 @@ fn main() -> Result<(), Box<dyn Error>> {
         Command::Scan { path, .. } => {
             let report = spacehound::scan(&path)?;
             print_scan_report(&report);
+            let empty_folders = spacehound::empty_folder_finder::find_empty_folders(&report.root)?;
+            print_empty_folders(&empty_folders);
+        }
+        Command::EmptyFolders {
+            path,
+            output,
+            delete,
+            ..
+        } => {
+            let root = fs::canonicalize(&path)?;
+            let folders =
+                spacehound::empty_folder_finder::find_empty_folders(&root).map_err(|error| {
+                    io::Error::new(
+                        error.kind(),
+                        format!("扫描空目录失败（{}）：{error}", root.display()),
+                    )
+                })?;
+            print_empty_folders(&folders);
+            if let Some(output) = output {
+                let output = output_path_outside_root(&root, &output, "空目录清单")?;
+                spacehound::empty_folder_finder::write_csv(&output, &folders).map_err(|error| {
+                    io::Error::new(
+                        error.kind(),
+                        format!("无法写入空目录 CSV（{}）：{error}", output.display()),
+                    )
+                })?;
+                println!("空目录清单已导出：{}", output.display());
+            }
+            if delete {
+                let mut failed = false;
+                for folder in folders {
+                    if !confirm_empty_folder_removal(&folder)? {
+                        println!("已跳过：{}", folder.display());
+                        continue;
+                    }
+                    match spacehound::empty_folder_finder::remove_empty_folder(&folder) {
+                        Ok(()) => println!("已删除空目录：{}", folder.display()),
+                        Err(error) => {
+                            eprintln!("删除空目录失败（{}）：{error}", folder.display());
+                            failed = true;
+                        }
+                    }
+                }
+                if failed {
+                    return Err(io::Error::other("部分空目录删除失败；请检查上方错误信息。").into());
+                }
+            }
         }
         Command::Treemap { path, .. } => {
             let report = spacehound::scan(&path)?;
@@ -730,6 +795,27 @@ fn format_timestamp(timestamp: u64) -> String {
     } else {
         format!("Unix 时间 {timestamp}")
     }
+}
+
+fn print_empty_folders(folders: &[PathBuf]) {
+    println!("\n空目录：");
+    if folders.is_empty() {
+        println!("  （没有找到空目录）");
+    } else {
+        println!("  找到 {} 个：", folders.len());
+        for folder in folders {
+            println!("  {}", folder.display());
+        }
+    }
+}
+
+fn confirm_empty_folder_removal(folder: &Path) -> io::Result<bool> {
+    print!("确认删除空目录 {}？[y/N] ", folder.display());
+    io::stdout().flush()?;
+
+    let mut response = String::new();
+    io::stdin().read_line(&mut response)?;
+    Ok(response.trim().eq_ignore_ascii_case("y") || response.trim().eq_ignore_ascii_case("yes"))
 }
 
 fn signed_bytes(bytes: i128) -> String {
