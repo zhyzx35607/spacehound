@@ -257,3 +257,80 @@ fn real_web_server_renders_duplicate_paths_and_downloads_csv() {
     assert_eq!(fs::read(&same_name_b).unwrap(), b"different contents B");
     assert_eq!(fs::read(&ordinary).unwrap(), b"ordinary file");
 }
+
+#[test]
+fn named_snapshot_added_file_in_removed_directory_has_no_treemap_link() {
+    let temp = TempDir::new();
+    let root = temp.0.join("scan");
+    fs::create_dir(&root).unwrap();
+    fs::write(root.join("baseline.txt"), b"baseline").unwrap();
+
+    let snapshot = Command::new(env!("CARGO_BIN_EXE_spacehound"))
+        .args(["snapshot", root.to_str().unwrap(), "--name", "old"])
+        .output()
+        .unwrap();
+    assert!(
+        snapshot.status.success(),
+        "{}",
+        String::from_utf8_lossy(&snapshot.stderr)
+    );
+
+    let removed_directory = root.join("removed");
+    fs::create_dir(&removed_directory).unwrap();
+    let added_file = removed_directory.join("added.txt");
+    fs::write(&added_file, b"historically added").unwrap();
+    let snapshot = Command::new(env!("CARGO_BIN_EXE_spacehound"))
+        .args(["snapshot", root.to_str().unwrap(), "--name", "new"])
+        .output()
+        .unwrap();
+    assert!(
+        snapshot.status.success(),
+        "{}",
+        String::from_utf8_lossy(&snapshot.stderr)
+    );
+    fs::remove_dir_all(&removed_directory).unwrap();
+
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap().to_string();
+    drop(listener);
+    let mut server = Server(
+        Command::new(env!("CARGO_BIN_EXE_spacehound"))
+            .args(["web", root.to_str().unwrap(), "--bind", &address])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap(),
+    );
+
+    let mut page = None;
+    for _ in 0..60 {
+        if server.0.try_wait().unwrap().is_some() {
+            panic!("内嵌网页服务意外退出");
+        }
+        match TcpStream::connect(&address) {
+            Ok(mut stream) => {
+                let _ = stream.set_read_timeout(Some(Duration::from_secs(3)));
+                stream
+                    .write_all(b"GET /?old=old&new=new HTTP/1.1\r\nConnection: close\r\n\r\n")
+                    .unwrap();
+                let mut response = String::new();
+                stream.read_to_string(&mut response).unwrap();
+                page = Some(response);
+                break;
+            }
+            Err(_) => thread::sleep(Duration::from_millis(50)),
+        }
+    }
+    let page = page.expect("内嵌网页服务未能启动");
+    assert!(page.starts_with("HTTP/1.1 200 OK"), "{page}");
+    let missing_directory_message = "<span class=\"muted\">（当前目录已不存在，无法展开）</span>";
+    assert!(page.contains(added_file.to_str().unwrap()), "{page}");
+    assert!(page.contains(missing_directory_message), "{page}");
+    assert!(
+        !page.contains(&format!(
+            "<td class=\"path\">{}</td><td><a class=\"location-link\"",
+            added_file.display()
+        )),
+        "removed directory should not link to the treemap root: {page}"
+    );
+}
