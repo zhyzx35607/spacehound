@@ -164,6 +164,9 @@ fn real_web_server_renders_duplicate_paths_and_downloads_csv() {
     assert_eq!(page.matches("function bindFilter(").count(), 1, "{page}");
     assert!(page.contains("bindFilter('large-filter','large-min-size','.large-row')"));
     assert!(page.contains("bindFilter('dupe-filter','min-size','.group')"));
+    assert!(page.contains(
+        "const directoryMatches=!directoryTerm||item.dataset.directory.includes(directoryTerm);"
+    ));
     assert!(
         page.contains("left.dataset[key]"),
         "网页应支持按所选指标切换排序"
