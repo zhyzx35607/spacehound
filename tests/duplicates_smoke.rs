@@ -12,9 +12,8 @@ impl TempDir {
             .duration_since(UNIX_EPOCH)
             .unwrap()
             .as_nanos();
-        let path = std::env::current_dir()
-            .unwrap()
-            .join(format!(".duplicates-smoke-{}-{id}", std::process::id()));
+        let path =
+            std::env::temp_dir().join(format!("duplicates-smoke-{}-{id}", std::process::id()));
         fs::create_dir_all(&path).unwrap();
         Self(path)
     }

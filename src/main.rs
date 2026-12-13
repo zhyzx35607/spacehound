@@ -51,8 +51,15 @@ enum Command {
         #[command(flatten)]
         _help: HelpFlags,
         /// 要扫描的目录
-        #[arg(value_name = "路径")]
-        path: PathBuf,
+        #[arg(
+            value_name = "路径",
+            required_unless_present = "path_option",
+            conflicts_with = "path_option"
+        )]
+        path: Option<PathBuf>,
+        /// 要扫描的目录（也可使用位置参数）
+        #[arg(long = "path", value_name = "路径")]
+        path_option: Option<PathBuf>,
         /// 将扫描结果保存为快照文件（.json 为 JSON，其他扩展名沿用二进制格式）
         #[arg(short, long, value_name = "文件")]
         output: Option<PathBuf>,
@@ -277,7 +284,13 @@ enum Command {
 fn main() -> Result<(), Box<dyn Error>> {
     let args = Args::parse();
     match args.command {
-        Command::Scan { path, output, .. } => {
+        Command::Scan {
+            path,
+            path_option,
+            output,
+            ..
+        } => {
+            let path = path.or(path_option).expect("clap requires a scan path");
             let report = spacehound::scan(&path)?;
             print_scan_report(&report);
             if let Some(output) = output {
