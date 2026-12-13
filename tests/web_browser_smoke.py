@@ -2,11 +2,13 @@
 import csv
 import io
 import json
+import os
 import socket
 import subprocess
 import tempfile
 import time
 from pathlib import Path
+from urllib.parse import quote
 
 from playwright.sync_api import sync_playwright
 
@@ -86,6 +88,13 @@ def create_fixture(root: Path) -> dict[str, Path]:
     }
     for name, path in files.items():
         path.write_bytes(contents[name])
+    files["large_hard_link"] = directories[1] / "huge-one-hardlink.bin"
+    files["large_hard_link"].hardlink_to(files["large_one"])
+    files["large_identical_copy"] = directories[0] / "huge-one-independent-copy.bin"
+    files["large_identical_copy"].write_bytes(contents["large_one"])
+    if os.name != "nt":
+        files["large_symbolic_link"] = directories[0] / "huge-one-symbolic-link.bin"
+        files["large_symbolic_link"].symlink_to(files["large_one"])
     return files
 
 
@@ -115,6 +124,8 @@ def run_browser_test() -> None:
         fixture_root = Path(temp_dir) / "扫描样例"
         fixture_root.mkdir()
         files = create_fixture(fixture_root)
+        files["large_outside_link"] = Path(temp_dir) / "扫描目录外-硬链接.bin"
+        files["large_outside_link"].hardlink_to(files["large_one"])
         comparison_dir = fixture_root / "浏览器比较"
         comparison_dir.mkdir()
         resized_growth = comparison_dir / "扩容文件.bin"
@@ -321,6 +332,7 @@ def run_browser_test() -> None:
 
                     page.locator("#large-min-size").fill("100")
                     page.locator("#large-directory").fill("甲目录")
+                    page.locator("#large-filter").fill("huge-one.bin")
                     visible_large_rows = page.locator(".large-row:not([hidden])")
                     assert visible_large_rows.count() == 1
                     assert visible_large_rows.locator(".large-select").input_value() == str(
@@ -344,12 +356,73 @@ def run_browser_test() -> None:
                     assert "已导出 1 项清理清单" in page.locator(
                         "#large-selection-notice"
                     ).inner_text()
+
+                    large_one_path = str(files["large_one"])
+                    large_one_row = page.locator(".large-row").filter(
+                        has=page.locator(
+                            f'.large-select[value="{large_one_path}"]'
+                        )
+                    )
+                    hardlink_link = large_one_row.get_by_role(
+                        "link", name="查看硬链接"
+                    )
+                    hardlink_href = hardlink_link.get_attribute("href")
+                    assert hardlink_href is not None
+                    with page.expect_navigation(wait_until="domcontentloaded"):
+                        hardlink_link.click()
+                    detail_text = page.locator("body").inner_text()
+                    assert "硬链接路径" in detail_text
+                    assert str(files["large_one"]) in detail_text
+                    assert str(files["large_hard_link"]) in detail_text
+                    assert "系统链接数（可能包含扫描目录外的路径）：3" in detail_text
+                    assert "扫描目录内匹配的路径" in detail_text
+                    matching_paths = page.locator(".path-list").inner_text()
+                    assert str(files["large_one"]) in matching_paths
+                    assert str(files["large_hard_link"]) in matching_paths
+                    assert str(files["large_outside_link"]) not in detail_text
+                    if "large_symbolic_link" in files:
+                        assert str(files["large_symbolic_link"]) not in detail_text
+                    assert str(files["large_identical_copy"]) not in detail_text
+                    assert "系统链接数中未在扫描目录内定位的数量：1" in detail_text
+                    assert "扫描不会跟随符号链接" in detail_text
+                    assert "内容相同但属于独立文件的副本不属于硬链接" in detail_text
+                    assert "删除所选路径只会删除这个路径名" in detail_text
+                    assert "其他硬链接仍可访问同一文件数据" in detail_text
+                    assert "数据空间通常要等最后一个硬链接删除且文件不再打开后才释放" in detail_text
+                    screenshot_path = os.environ.get("SPACEHOUND_HARDLINK_SCREENSHOT")
+                    if screenshot_path:
+                        page.screenshot(path=screenshot_path, full_page=True)
+
+                    files["large_one"].unlink()
+                    assert files["large_hard_link"].read_bytes() == b"1" * 250
+                    assert files["large_outside_link"].read_bytes() == b"1" * 250
+                    page.goto(
+                        f"http://{address}/hardlinks?path={quote(str(files['large_hard_link']), safe='')}"
+                    )
+                    remaining_detail_text = page.locator("body").inner_text()
+                    assert str(files["large_hard_link"]) in remaining_detail_text
+                    assert str(files["large_one"]) not in remaining_detail_text
+                    assert str(files["large_outside_link"]) not in remaining_detail_text
+                    assert "系统链接数（可能包含扫描目录外的路径）：2" in remaining_detail_text
+                    assert "系统链接数中未在扫描目录内定位的数量：1" in remaining_detail_text
+                    files["large_outside_link"].unlink()
+                    assert files["large_hard_link"].read_bytes() == b"1" * 250
+                    page.goto(
+                        f"http://{address}/hardlinks?path={quote(str(files['large_hard_link']), safe='')}"
+                    )
+                    last_link_detail_text = page.locator("body").inner_text()
+                    assert str(files["large_hard_link"]) in last_link_detail_text
+                    assert "系统链接数（可能包含扫描目录外的路径）：1" in last_link_detail_text
+                    assert "系统链接数中未在扫描目录内定位的数量：0" in last_link_detail_text
+                    assert "数据空间通常要等最后一个硬链接删除且文件不再打开后才释放" in last_link_detail_text
                     assert not page_errors, f"browser page errors: {page_errors}"
                     assert not console_errors, f"browser console errors: {console_errors}"
                     assert not http_errors, f"HTTP 5xx responses: {http_errors}"
                     browser.close()
 
-                assert files["large_one"].read_bytes() == b"1" * 250
+                assert not files["large_one"].exists()
+                assert files["large_hard_link"].read_bytes() == b"1" * 250
+                assert not files["large_outside_link"].exists()
             finally:
                 if process.poll() is None:
                     process.terminate()
@@ -364,5 +437,6 @@ if __name__ == "__main__":
     run_browser_test()
     print(
         "Playwright Chromium: CLI/browser comparison parity, all change directions, "
-        "CSV/JSON exports, sorting, filtering, selection, and browser errors passed"
+        "CSV/JSON exports, sorting, filtering, selection, hard-link inspection and "
+        "deletion behavior passed"
     )
