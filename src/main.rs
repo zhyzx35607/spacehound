@@ -110,6 +110,22 @@ enum Command {
         #[arg(short, long, value_name = "文件")]
         output: Option<PathBuf>,
     },
+    /// 查找指定文件在目录中的硬链接路径
+    #[command(
+        disable_help_flag = true,
+        override_usage = "spacehound links <文件路径> --root <查找目录>",
+        help_template = "{before-help}{about-with-newline}用法：{usage}\n\n参数：\n{positionals}\n\n选项：\n{options}{after-help}"
+    )]
+    Links {
+        #[command(flatten)]
+        _help: HelpFlags,
+        /// 要检查硬链接的文件
+        #[arg(value_name = "文件路径")]
+        file: PathBuf,
+        /// 递归查找硬链接的目录
+        #[arg(long, value_name = "查找目录")]
+        root: PathBuf,
+    },
     /// 扫描目录并保存磁盘快照，供之后比较增长和缩减
     #[command(
         disable_help_flag = true,
@@ -367,6 +383,19 @@ fn main() -> Result<(), Box<dyn Error>> {
                 )?;
                 println!("\n重复文件清单已导出：{}（不会删除文件）", output.display());
             }
+        }
+        Command::Links { file, root, .. } => {
+            let report = spacehound::hardlink_inspect::inspect(&file, &root).map_err(|error| {
+                io::Error::new(
+                    error.kind(),
+                    format!(
+                        "硬链接检查失败（文件：{}；查找目录：{}）：{error}",
+                        file.display(),
+                        root.display()
+                    ),
+                )
+            })?;
+            print_hardlink_inspection(&report);
         }
         Command::Snapshot {
             path, output, name, ..
@@ -1672,6 +1701,55 @@ fn print_duplicates(report: &spacehound::ScanReport) {
         "\n可用 `spacehound candidates {}` 生成供人工检查的清单；本命令不会修改或删除文件。",
         report.root.display()
     );
+}
+
+fn print_hardlink_inspection(report: &spacehound::hardlink_inspect::HardlinkInspection) {
+    println!("硬链接检查：{}", report.target.display());
+    println!("查找目录：{}", report.root.display());
+    println!(
+        "文件大小：{}（{} 字节）",
+        format_bytes(report.logical_size),
+        report.logical_size
+    );
+    match report.system_link_count {
+        Some(link_count) => println!("文件系统报告的硬链接总数：{link_count}"),
+        None => println!("文件系统报告的硬链接总数：未知"),
+    }
+
+    println!(
+        "查找目录内找到 {} 个同一文件路径：",
+        report.matching_paths.len()
+    );
+    if report.matching_paths.is_empty() {
+        println!("  （没有找到）");
+    } else {
+        for path in &report.matching_paths {
+            println!("  {}", path.display());
+        }
+    }
+
+    match report.links_not_found_under_root {
+        Some(0) if !report.search_may_be_incomplete => {
+            println!("文件系统报告的硬链接均已在查找目录内找到。")
+        }
+        Some(0) => println!("按系统链接数计算，未定位的硬链接路径为 0；但扫描可能不完整。"),
+        Some(count) if report.search_may_be_incomplete => {
+            println!("文件系统报告有至少 {count} 个硬链接路径未在本次扫描中定位；扫描可能不完整。")
+        }
+        Some(count) => println!("文件系统报告有 {count} 个硬链接未在查找目录内找到。"),
+        None => println!("无法计算未在查找目录内找到的硬链接数。"),
+    }
+
+    if report.search_may_be_incomplete {
+        println!("警告：扫描可能不完整，未找到的路径也可能位于无法完整扫描的位置。");
+        for directory in &report.incomplete_directories {
+            println!("  未完整扫描的目录：{}", directory.display());
+        }
+        for path in &report.identity_unavailable_paths {
+            println!("  无法识别文件系统身份：{}", path.display());
+        }
+    }
+    println!("此检查不会修改文件，也不估算可释放空间。");
 }
 
 fn candidate_manifest(report: &spacehound::ScanReport) -> String {

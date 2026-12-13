@@ -49,6 +49,18 @@ fn get(address: &str, route: &str) -> String {
     response
 }
 
+fn encode_query_component(value: &str) -> String {
+    let mut encoded = String::new();
+    for byte in value.bytes() {
+        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'.' | b'_' | b'~') {
+            encoded.push(byte as char);
+        } else {
+            encoded.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    encoded
+}
+
 #[test]
 fn real_web_server_renders_duplicate_paths_and_downloads_csv() {
     let temp = TempDir::new();
@@ -137,6 +149,13 @@ fn real_web_server_renders_duplicate_paths_and_downloads_csv() {
     assert!(page.contains(first.to_str().unwrap()), "{page}");
     assert!(page.contains(second.to_str().unwrap()), "{page}");
     assert!(page.contains(hard_link.to_str().unwrap()), "{page}");
+    assert!(
+        page.contains(&format!(
+            "href=\"/hardlinks?path={}\">查看硬链接</a>",
+            encode_query_component(&first.to_string_lossy())
+        )),
+        "扫描文件结果应提供硬链接检查入口：{page}"
+    );
     assert!(page.contains(another_first.to_str().unwrap()), "{page}");
     assert!(page.contains(another_second.to_str().unwrap()), "{page}");
     assert!(page.contains("value=\"reclaimable\">可释放空间"), "{page}");
@@ -204,6 +223,52 @@ fn real_web_server_renders_duplicate_paths_and_downloads_csv() {
         "{duplicate_view}"
     );
 
+    let hardlink_detail = get(
+        &address,
+        &format!(
+            "/hardlinks?path={}",
+            encode_query_component(&first.to_string_lossy())
+        ),
+    );
+    assert!(
+        hardlink_detail.starts_with("HTTP/1.1 200 OK"),
+        "{hardlink_detail}"
+    );
+    assert!(
+        hardlink_detail.contains("<h1>硬链接路径</h1>"),
+        "{hardlink_detail}"
+    );
+    assert!(
+        hardlink_detail.contains(first.to_str().unwrap()),
+        "{hardlink_detail}"
+    );
+    assert!(
+        hardlink_detail.contains(hard_link.to_str().unwrap()),
+        "{hardlink_detail}"
+    );
+    assert!(hardlink_detail.contains("系统链接数（可能包含扫描目录外的路径）：2"));
+    assert!(
+        hardlink_detail.contains("扫描不会跟随符号链接")
+            && hardlink_detail.contains("内容相同但属于独立文件的副本不属于硬链接"),
+        "{hardlink_detail}"
+    );
+    assert!(hardlink_detail.contains("删除所选路径只会删除这个路径名"));
+    assert!(hardlink_detail.contains("其他硬链接仍可访问同一文件数据"));
+
+    let outside_file = temp.0.join("outside-scan.txt");
+    fs::write(&outside_file, b"outside the scan root").unwrap();
+    let outside_response = get(
+        &address,
+        &format!(
+            "/hardlinks?path={}",
+            encode_query_component(&outside_file.to_string_lossy())
+        ),
+    );
+    assert!(
+        outside_response.starts_with("HTTP/1.1 404 Not Found"),
+        "{outside_response}"
+    );
+
     let csv = get(&address, "/duplicates.csv");
     assert!(csv.starts_with("HTTP/1.1 200 OK"), "{csv}");
     assert!(
@@ -254,6 +319,90 @@ fn real_web_server_renders_duplicate_paths_and_downloads_csv() {
     assert_eq!(fs::read(&same_name_a).unwrap(), b"different contents A");
     assert_eq!(fs::read(&same_name_b).unwrap(), b"different contents B");
     assert_eq!(fs::read(&ordinary).unwrap(), b"ordinary file");
+
+    fs::remove_file(&first).unwrap();
+    assert_eq!(fs::read(&hard_link).unwrap(), content);
+    let remaining_link_detail = get(
+        &address,
+        &format!(
+            "/hardlinks?path={}",
+            encode_query_component(&hard_link.to_string_lossy())
+        ),
+    );
+    assert!(remaining_link_detail.starts_with("HTTP/1.1 200 OK"));
+    assert!(remaining_link_detail.contains(hard_link.to_str().unwrap()));
+    assert!(!remaining_link_detail.contains(first.to_str().unwrap()));
+    assert!(remaining_link_detail.contains("系统链接数（可能包含扫描目录外的路径）：1"));
+}
+
+#[cfg(unix)]
+#[test]
+fn hardlink_detail_warns_when_a_root_subdirectory_cannot_be_read() {
+    use std::os::unix::fs::PermissionsExt;
+    use std::os::unix::process::CommandExt;
+
+    let temp = TempDir::new();
+    fs::set_permissions(&temp.0, fs::Permissions::from_mode(0o755)).unwrap();
+    let root = temp.0.join("scan");
+    fs::create_dir(&root).unwrap();
+    fs::set_permissions(&root, fs::Permissions::from_mode(0o755)).unwrap();
+    let target = root.join("visible.txt");
+    fs::write(&target, b"visible target").unwrap();
+    let restricted = root.join("restricted");
+    fs::create_dir(&restricted).unwrap();
+    fs::hard_link(&target, restricted.join("hidden-hard-link.txt")).unwrap();
+    fs::set_permissions(&restricted, fs::Permissions::from_mode(0o000)).unwrap();
+
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap().to_string();
+    drop(listener);
+    let current_uid = Command::new("id").arg("-u").output().unwrap();
+    let current_uid = String::from_utf8(current_uid.stdout).unwrap();
+    let mut command = Command::new(env!("CARGO_BIN_EXE_spacehound"));
+    command
+        .args(["web", root.to_str().unwrap(), "--bind", &address])
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    if current_uid.trim() == "0" {
+        command.uid(65534);
+    }
+    let mut server = Server(command.spawn().unwrap());
+
+    let mut detail = None;
+    for _ in 0..60 {
+        if server.0.try_wait().unwrap().is_some() {
+            panic!("权限受限的网页服务意外退出");
+        }
+        match TcpStream::connect(&address) {
+            Ok(mut stream) => {
+                let _ = stream.set_read_timeout(Some(Duration::from_secs(3)));
+                write!(
+                    stream,
+                    "GET /hardlinks?path={} HTTP/1.1\r\nHost: {address}\r\nConnection: close\r\n\r\n",
+                    encode_query_component(&target.to_string_lossy())
+                )
+                .unwrap();
+                let mut response = String::new();
+                stream.read_to_string(&mut response).unwrap();
+                detail = Some(response);
+                break;
+            }
+            Err(_) => thread::sleep(Duration::from_millis(50)),
+        }
+    }
+    let detail = detail.expect("权限受限的网页服务未能启动");
+    assert!(detail.starts_with("HTTP/1.1 200 OK"), "{detail}");
+    assert!(detail.contains("搜索结果可能不完整"), "{detail}");
+    assert!(detail.contains("系统链接数（可能包含扫描目录外的路径）：2"));
+    assert!(detail.contains("尚未定位的系统链接数：1"), "{detail}");
+    assert!(
+        detail.contains("也可能是扫描目录内未能找到的路径"),
+        "{detail}"
+    );
+    assert!(
+        detail.contains("无法完整读取的目录或目录项：1 处"),
+        "{detail}"
+    );
 }
 
 #[test]

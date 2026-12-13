@@ -11,6 +11,7 @@ use crate::{
     filetype_usage::{self, CategoryUsage, DirectoryUsage},
     folder_treemap::{self, EntryKind, TreemapEntry},
     growth_compare::{self, GrowthReport},
+    hardlink_inspect::{self, HardlinkInspection},
     large_file_review::{cleaning_manifest, file_type, filter_files, Filters},
     scan,
     snapshots::{NamedSnapshot, Snapshot},
@@ -122,6 +123,7 @@ fn handle_connection(
                 "",
             )
         }
+        ("GET", "/hardlinks") => hardlink_detail(&mut stream, &query, root),
         ("GET", "/file-age.csv") => {
             let filters = match file_age_filters(&query) {
                 Ok(filters) => filters,
@@ -293,6 +295,146 @@ fn handle_connection(
             "",
         ),
     }
+}
+
+fn hardlink_detail(
+    stream: &mut TcpStream,
+    query: &std::collections::HashMap<String, String>,
+    root: &Path,
+) -> io::Result<()> {
+    let Some(target) = query.get("path").map(Path::new) else {
+        return respond(
+            stream,
+            "400 Bad Request",
+            "缺少有效的文件路径。".to_owned(),
+            "text/plain; charset=utf-8",
+            "",
+        );
+    };
+    let Ok(metadata) = std::fs::symlink_metadata(target) else {
+        return respond(
+            stream,
+            "404 Not Found",
+            "找不到扫描目录中的文件。".to_owned(),
+            "text/plain; charset=utf-8",
+            "",
+        );
+    };
+    if !metadata.file_type().is_file() {
+        return respond(
+            stream,
+            "404 Not Found",
+            "找不到扫描目录中的文件。".to_owned(),
+            "text/plain; charset=utf-8",
+            "",
+        );
+    }
+    let Ok(canonical_target) = target.canonicalize() else {
+        return respond(
+            stream,
+            "404 Not Found",
+            "找不到扫描目录中的文件。".to_owned(),
+            "text/plain; charset=utf-8",
+            "",
+        );
+    };
+    if !canonical_target.starts_with(root) {
+        return respond(
+            stream,
+            "404 Not Found",
+            "找不到扫描目录中的文件。".to_owned(),
+            "text/plain; charset=utf-8",
+            "",
+        );
+    }
+
+    match hardlink_inspect::inspect(&canonical_target, root) {
+        Ok(inspection) => respond(
+            stream,
+            "200 OK",
+            render_hardlink_inspection(&inspection),
+            "text/html; charset=utf-8",
+            "",
+        ),
+        Err(error) if error.kind() == io::ErrorKind::InvalidInput => respond(
+            stream,
+            "404 Not Found",
+            "找不到扫描目录中的普通文件。".to_owned(),
+            "text/plain; charset=utf-8",
+            "",
+        ),
+        Err(error) => respond(
+            stream,
+            "500 Internal Server Error",
+            format!("无法检查硬链接：{}", escape(&error.to_string())),
+            "text/plain; charset=utf-8",
+            "",
+        ),
+    }
+}
+
+fn render_hardlink_inspection(inspection: &HardlinkInspection) -> String {
+    let target = inspection.target.display().to_string();
+    let mut html = String::from(
+        "<!doctype html><html lang=\"zh-CN\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>硬链接路径 · Spacehound</title><style>body{margin:0;background:#f3f5f7;color:#202a33;font:15px/1.55 system-ui,-apple-system,\"Segoe UI\",sans-serif}main{max-width:900px;margin:28px auto;padding:0 20px}section{background:#fff;border:1px solid #dce2e7;border-radius:9px;padding:18px;margin:16px 0}h1{font-size:24px}.muted{color:#687782}.path{font:13px/1.6 ui-monospace,monospace;overflow-wrap:anywhere}.warning{border-left:4px solid #bd7432;background:#fff9f2;padding:12px}.path-list{padding-left:22px}.path-list li{margin:8px 0}.back{color:#176b87}</style></head><body><main>",
+    );
+    html.push_str("<p><a class=\"back\" href=\"/\">返回工作台</a></p><h1>硬链接路径</h1><p class=\"muted\">硬链接是多个路径指向同一文件对象。以下结果列出在扫描目录内确认指向所选文件的路径。扫描不会跟随符号链接；内容相同但属于独立文件的副本不属于硬链接，也不会列在此处。</p><section><h2>所选文件</h2><p class=\"path\">");
+    html.push_str(&escape(&target));
+    html.push_str("</p><p>逻辑大小：");
+    html.push_str(&format!(
+        "{}（{} 字节）",
+        human_bytes(inspection.logical_size),
+        inspection.logical_size
+    ));
+    html.push_str("</p><p>系统链接数（可能包含扫描目录外的路径）：");
+    match inspection.system_link_count {
+        Some(count) => html.push_str(&count.to_string()),
+        None => html.push_str("此平台未提供"),
+    }
+    html.push_str("</p><p class=\"muted\">当系统链接数大于 1 时，删除所选路径只会删除这个路径名，其他硬链接仍可访问同一文件数据。数据空间通常要等最后一个硬链接删除且文件不再打开后才释放。</p></section><section><h2>扫描目录内匹配的路径</h2>");
+    if inspection.matching_paths.is_empty() {
+        html.push_str("<p class=\"muted\">没有找到可确认匹配的路径。</p>");
+    } else {
+        html.push_str("<ul class=\"path-list\">");
+        for path in &inspection.matching_paths {
+            html.push_str("<li class=\"path\">");
+            html.push_str(&escape(&path.display().to_string()));
+            if path == &inspection.target {
+                html.push_str(" <strong>（所选文件）</strong>");
+            }
+            html.push_str("</li>");
+        }
+        html.push_str("</ul>");
+    }
+    if let Some(count) = inspection.links_not_found_under_root {
+        if inspection.search_may_be_incomplete {
+            html.push_str(&format!(
+                "<p>尚未定位的系统链接数：{count}。它们可能位于扫描目录外；由于搜索结果不完整，也可能是扫描目录内未能找到的路径。</p>"
+            ));
+        } else {
+            html.push_str(&format!(
+                "<p>系统链接数中未在扫描目录内定位的数量：{count}，可能位于扫描目录外。</p>"
+            ));
+        }
+    }
+    if inspection.search_may_be_incomplete {
+        html.push_str("<div class=\"warning\" role=\"status\"><strong>搜索结果可能不完整。</strong><p>部分目录无法完整读取，或部分文件无法取得身份信息，因此扫描目录内仍可能存在未列出的硬链接路径。</p>");
+        if !inspection.incomplete_directories.is_empty() {
+            html.push_str(&format!(
+                "<p>无法完整读取的目录或目录项：{} 处。</p>",
+                inspection.incomplete_directories.len()
+            ));
+        }
+        if !inspection.identity_unavailable_paths.is_empty() {
+            html.push_str(&format!(
+                "<p>无法取得文件身份的路径：{} 个。</p>",
+                inspection.identity_unavailable_paths.len()
+            ));
+        }
+        html.push_str("</div>");
+    }
+    html.push_str("</section></main></body></html>");
+    html
 }
 
 fn respond(
@@ -1069,7 +1211,7 @@ fn render_page(
             .to_string();
         let kind = file_type(&file.path);
         html.push_str(&format!(
-            "<tr class=\"large-row\" data-search=\"{}\" data-directory=\"{}\" data-size=\"{}\" data-type=\"{}\"><td><input class=\"large-select\" type=\"checkbox\" aria-label=\"选择此文件\" value=\"{}\"></td><td class=\"file\">{}</td><td>{}（{} 字节）</td><td>{}</td><td class=\"path\">{}</td></tr>",
+            "<tr class=\"large-row\" data-search=\"{}\" data-directory=\"{}\" data-size=\"{}\" data-type=\"{}\"><td><input class=\"large-select\" type=\"checkbox\" aria-label=\"选择此文件\" value=\"{}\"></td><td class=\"file\">{}</td><td>{}（{} 字节）</td><td>{}</td><td class=\"path\">{}<br><a href=\"/hardlinks?path={}\">查看硬链接</a></td></tr>",
             escape(&path.to_lowercase()),
             escape(&directory.to_lowercase()),
             file.size,
@@ -1079,7 +1221,8 @@ fn render_page(
             human_bytes(file.size),
             file.size,
             escape(&kind),
-            escape(&path)
+            escape(&path),
+            percent_encode_component(&path)
         ));
     }
     if large_files.is_empty() {

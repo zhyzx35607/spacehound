@@ -11,6 +11,7 @@ pub mod filetype_map;
 pub mod filetype_usage;
 pub mod folder_treemap;
 pub mod growth_compare;
+pub mod hardlink_inspect;
 pub mod large_file_review;
 pub mod snapshots;
 pub mod web;
@@ -52,35 +53,27 @@ pub struct ScanReport {
     pub duplicate_groups: Vec<DuplicateGroup>,
 }
 
+pub(crate) struct FileInventory {
+    pub root: PathBuf,
+    pub files: Vec<FileEntry>,
+    pub directories: Vec<PathBuf>,
+    pub incomplete_directories: Vec<PathBuf>,
+    pub dir_sizes: BTreeMap<PathBuf, u64>,
+}
+
 /// Recursively scans a directory without following symbolic links.
 ///
 /// File sizes are collected first, then files of equal size are hashed with
 /// BLAKE3 so that duplicate detection only reads possible candidates.
 pub fn scan(root: impl AsRef<Path>) -> io::Result<ScanReport> {
-    let root = fs::canonicalize(root)?;
-    if !fs::metadata(&root)?.is_dir() {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidInput,
-            format!("扫描路径不是目录: {}", root.display()),
-        ));
-    }
-
-    let mut files = Vec::new();
-    let mut directories = Vec::new();
-    let mut incomplete_directories = Vec::new();
-    let mut dir_sizes = BTreeMap::new();
-    let snapshot_store = crate::snapshots::store_dir(&root)
-        .ok()
-        .filter(|directory| directory.starts_with(&root));
-    walk(
-        &root,
-        snapshot_store.as_deref(),
-        &mut files,
-        &mut directories,
-        &mut incomplete_directories,
-        &mut dir_sizes,
-    )?;
-
+    let inventory = scan_inventory(root)?;
+    let FileInventory {
+        root,
+        mut files,
+        mut directories,
+        mut incomplete_directories,
+        dir_sizes,
+    } = inventory;
     files.sort_by(|a, b| a.path.cmp(&b.path));
     directories.sort();
     incomplete_directories.sort();
@@ -117,6 +110,40 @@ pub fn scan(root: impl AsRef<Path>) -> io::Result<ScanReport> {
         type_stats,
         largest_files,
         duplicate_groups,
+    })
+}
+
+pub(crate) fn scan_inventory(root: impl AsRef<Path>) -> io::Result<FileInventory> {
+    let root = fs::canonicalize(root)?;
+    if !fs::metadata(&root)?.is_dir() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            format!("扫描路径不是目录: {}", root.display()),
+        ));
+    }
+
+    let mut files = Vec::new();
+    let mut directories = Vec::new();
+    let mut incomplete_directories = Vec::new();
+    let mut dir_sizes = BTreeMap::new();
+    let snapshot_store = crate::snapshots::store_dir(&root)
+        .ok()
+        .filter(|directory| directory.starts_with(&root));
+    walk(
+        &root,
+        snapshot_store.as_deref(),
+        &mut files,
+        &mut directories,
+        &mut incomplete_directories,
+        &mut dir_sizes,
+    )?;
+
+    Ok(FileInventory {
+        root,
+        files,
+        directories,
+        incomplete_directories,
+        dir_sizes,
     })
 }
 
