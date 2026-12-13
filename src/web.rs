@@ -1230,7 +1230,10 @@ fn render_page(
     }
     html.push_str("</tbody></table></div></section>");
 
-    html.push_str("<section id=\"duplicate-groups\"><h2>重复文件</h2><p class=\"muted\">按文件大小预筛选，再以内容哈希确认。重复占用按组内所有路径的文件大小合计；可释放空间按保留一份并排除扫描目录内的硬链接重复占用估算。</p>");
+    html.push_str(&format!(
+        "<section id=\"duplicate-groups\"><h2>重复文件</h2><p class=\"muted\">扫描范围：<span class=\"file\">{}</span>，递归扫描普通文件，不跟随目录内的符号链接（根路径若为符号链接则先解析目标）。按文件大小预筛选，再以内容哈希确认。文件大小为逻辑长度；可释放空间按逻辑大小、保留一份副本并排除已识别的硬链接重复路径估算，不等同实际物理磁盘块回收量。</p>",
+        escape(&report.root.display().to_string())
+    ));
     html.push_str("<div class=\"controls\"><a class=\"button\" href=\"/duplicates.csv\">下载重复文件 CSV</a><label for=\"dupe-sort\">排序依据</label><select id=\"dupe-sort\"><option value=\"reclaimable\">可释放空间</option><option value=\"occupied\">重复文件占用</option></select><button id=\"dupe-sort-direction\" type=\"button\" data-order=\"desc\">从多到少 ↓</button><label for=\"dupe-filter\">路径筛选</label><input id=\"dupe-filter\" type=\"search\" placeholder=\"输入文件名或路径\"><label for=\"min-size\">最小文件大小</label><input id=\"min-size\" type=\"number\" min=\"0\" value=\"0\" style=\"width:130px\"><span class=\"muted\">字节</span></div><p class=\"copy-notice\" aria-live=\"polite\"></p>");
     let duplicate_groups = crate::duplicate_files::ordered_groups(report);
     if duplicate_groups.is_empty() {
@@ -2025,10 +2028,16 @@ fn render_duplicate_group(html: &mut String, index: usize, group: &DuplicateGrou
     ));
     for file in &group.files {
         let path = file.path.display().to_string();
+        let relation = group
+            .identity_for_path(&file.path)
+            .map(|identity| identity.relation_label())
+            .unwrap_or_else(|| "文件身份未知，无法确认硬链接关系".to_owned());
         html.push_str(&format!(
-            "<div class=\"group-file\"><span class=\"file path\">{}</span><span class=\"muted\">{}</span><button type=\"button\" data-copy-path=\"{}\">复制路径</button></div>",
+            "<div class=\"group-file\"><span class=\"file path\">{}</span><span class=\"muted\">{}</span><span class=\"muted\">{}</span><a href=\"/hardlinks?path={}\">查看硬链接关系</a><button type=\"button\" data-copy-path=\"{}\">复制路径</button></div>",
             escape(&path),
             human_bytes(file.size),
+            escape(&relation),
+            percent_encode_component(&path),
             escape(&path)
         ));
     }

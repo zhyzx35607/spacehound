@@ -1679,6 +1679,18 @@ fn print_duplicates(report: &spacehound::ScanReport) {
         format_bytes(duplicate_occupied),
         format_bytes(reclaimable)
     );
+    println!(
+        "扫描范围：从根目录递归扫描普通文件；不跟随目录内的符号链接（若根路径本身是符号链接，则扫描其目标）。"
+    );
+    println!(
+        "估算口径：文件大小为逻辑长度，可释放空间为估算值，不等同实际物理磁盘块回收量；本命令只报告，不会修改或删除文件。"
+    );
+    if !report.incomplete_directories.is_empty() {
+        println!(
+            "注意：{} 个目录未能完整读取，硬链接关系和可释放空间估算可能不完整。",
+            report.incomplete_directories.len()
+        );
+    }
     if report.duplicate_groups.is_empty() {
         println!("没有发现内容完全相同的重复文件。");
         return;
@@ -1694,7 +1706,11 @@ fn print_duplicates(report: &spacehound::ScanReport) {
             format_bytes(group.reclaimable_bytes)
         );
         for file in &group.files {
-            println!("  {}", file.path.display());
+            let relation = group
+                .identity_for_path(&file.path)
+                .map(|identity| identity.relation_label())
+                .unwrap_or_else(|| "文件身份未知，无法确认硬链接关系".to_owned());
+            println!("  {} · {}", file.path.display(), relation);
         }
     }
     println!(

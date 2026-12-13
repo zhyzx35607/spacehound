@@ -21,17 +21,22 @@ pub fn ordered_groups(report: &ScanReport) -> Vec<&DuplicateGroup> {
 /// Build a CSV inventory of duplicate groups for manual review.
 pub fn csv_manifest(report: &ScanReport) -> String {
     let mut csv = String::from(
-        "\u{feff}重复组,单个文件大小_字节,文件数,文件占用合计_字节,可释放空间_字节,文件路径\r\n",
+        "\u{feff}重复组,单个文件大小_字节,文件数,文件占用合计_字节,可释放空间_字节,硬链接关系,文件路径\r\n",
     );
     for (index, group) in ordered_groups(report).into_iter().enumerate() {
         for file in &group.files {
+            let relation = group
+                .identity_for_path(&file.path)
+                .map(|identity| identity.relation_label())
+                .unwrap_or_else(|| "文件身份未知，无法确认硬链接关系".to_owned());
             csv.push_str(&format!(
-                "{},{},{},{},{},{}\r\n",
+                "{},{},{},{},{},{},{}\r\n",
                 index + 1,
                 group.size,
                 group.files.len(),
                 group.duplicate_bytes,
                 group.reclaimable_bytes,
+                csv_field(&relation),
                 csv_field(&file.path.display().to_string())
             ));
         }
