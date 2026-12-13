@@ -1,5 +1,5 @@
 use clap::{Parser, Subcommand, ValueEnum};
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 use std::error::Error;
 use std::fmt::Write as FmtWrite;
 use std::fs::{self, OpenOptions};
@@ -1277,8 +1277,8 @@ fn growth_comparison_table(report: &spacehound::growth_compare::GrowthReport) ->
     } else {
         let _ = writeln!(
             output,
-            "  {:<8}  {:>16}  {:>16}  {:>14}  {}",
-            "变化类型", "之前大小（字节）", "当前大小（字节）", "变化（字节）", "路径"
+            "  {:<8}  {:>16}  {:>16}  {:>14}  路径",
+            "变化类型", "之前大小（字节）", "当前大小（字节）", "变化（字节）"
         );
         for change in &report.file_changes {
             let kind = match (change.previous_size, change.current_size) {

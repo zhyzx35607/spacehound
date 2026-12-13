@@ -931,6 +931,15 @@ struct PageOptions<'a> {
     age_now: SystemTime,
 }
 
+struct GrowthRenderOptions<'a> {
+    description: &'a str,
+    csv_url: &'a str,
+    json_url: &'a str,
+    filters: &'a GrowthFilters,
+    selected_old: Option<&'a str>,
+    selected_new: Option<&'a str>,
+}
+
 fn render_page(
     root: &Path,
     report: &ScanReport,
@@ -999,28 +1008,33 @@ fn render_page(
     render_file_age(&mut html, report, options.age_filters, options.age_now);
 
     if let Some(growth) = filtered_growth.as_ref() {
+        let description = options
+            .growth_description
+            .unwrap_or("与已保存快照比较；目录路径可点击并展开本次扫描中的对应位置。");
+        let csv_url = changes_export_url(
+            "csv",
+            options.selected_old,
+            options.selected_new,
+            options.growth_filters,
+        );
+        let json_url = changes_export_url(
+            "json",
+            options.selected_old,
+            options.selected_new,
+            options.growth_filters,
+        );
         render_growth(
             &mut html,
             growth,
             report,
-            options
-                .growth_description
-                .unwrap_or("与已保存快照比较；目录路径可点击并展开本次扫描中的对应位置。"),
-            &changes_export_url(
-                "csv",
-                options.selected_old,
-                options.selected_new,
-                options.growth_filters,
-            ),
-            &changes_export_url(
-                "json",
-                options.selected_old,
-                options.selected_new,
-                options.growth_filters,
-            ),
-            options.growth_filters,
-            options.selected_old,
-            options.selected_new,
+            GrowthRenderOptions {
+                description,
+                csv_url: &csv_url,
+                json_url: &json_url,
+                filters: options.growth_filters,
+                selected_old: options.selected_old,
+                selected_new: options.selected_new,
+            },
         );
     }
 
@@ -1612,12 +1626,7 @@ fn render_growth(
     html: &mut String,
     growth: &GrowthReport,
     report: &ScanReport,
-    description: &str,
-    csv_url: &str,
-    json_url: &str,
-    filters: &GrowthFilters,
-    selected_old: Option<&str>,
-    selected_new: Option<&str>,
+    options: GrowthRenderOptions<'_>,
 ) {
     let total = growth
         .directories
@@ -1625,18 +1634,18 @@ fn render_growth(
         .find(|change| change.path == growth.root);
     html.push_str(&format!(
         "<section><h2>增长与缩减</h2><p class=\"muted\">{}</p><p><a class=\"button\" href=\"{}\">下载变化清单 CSV</a> <a class=\"button\" href=\"{}\">下载变化清单 JSON</a></p>",
-        escape(description),
-        escape(csv_url),
-        escape(json_url)
+        escape(options.description),
+        escape(options.csv_url),
+        escape(options.json_url)
     ));
     html.push_str("<form method=\"get\" action=\"/\" class=\"controls\">");
-    if let Some(old_name) = selected_old {
+    if let Some(old_name) = options.selected_old {
         html.push_str(&format!(
             "<input type=\"hidden\" name=\"old\" value=\"{}\">",
             escape(old_name)
         ));
     }
-    if let Some(new_name) = selected_new {
+    if let Some(new_name) = options.selected_new {
         html.push_str(&format!(
             "<input type=\"hidden\" name=\"new\" value=\"{}\">",
             escape(new_name)
@@ -1644,10 +1653,10 @@ fn render_growth(
     }
     html.push_str(&format!(
         "<label for=\"change-path\">文件路径筛选</label><input id=\"change-path\" name=\"change_path\" type=\"search\" value=\"{}\" placeholder=\"输入文件名或路径\"><label for=\"change-direction\">变化方向</label><select id=\"change-direction\" name=\"change_direction\"><option value=\"all\"{}>全部变化</option><option value=\"growth\"{}>增长</option><option value=\"shrink\"{}>缩减</option></select><button type=\"submit\">筛选变化</button></form>",
-        escape(&filters.path),
-        if filters.direction == GrowthDirection::All { " selected" } else { "" },
-        if filters.direction == GrowthDirection::Growth { " selected" } else { "" },
-        if filters.direction == GrowthDirection::Shrink { " selected" } else { "" }
+        escape(&options.filters.path),
+        if options.filters.direction == GrowthDirection::All { " selected" } else { "" },
+        if options.filters.direction == GrowthDirection::Growth { " selected" } else { "" },
+        if options.filters.direction == GrowthDirection::Shrink { " selected" } else { "" }
     ));
     if let Some(total) = total {
         html.push_str(&format!(
