@@ -236,6 +236,7 @@ mod tests {
             directories,
             incomplete_directories: Vec::new(),
             dir_sizes: BTreeMap::new(),
+            allocated_dir_sizes: BTreeMap::new(),
             total_bytes: 26,
             type_stats: BTreeMap::new(),
             largest_files: Vec::new(),

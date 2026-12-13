@@ -242,3 +242,120 @@ fn cli_filters_and_exports_a_manifest_while_web_displays_selectable_large_files(
         assert_eq!(fs::read(path).unwrap(), vec![byte; size]);
     }
 }
+
+#[cfg(unix)]
+#[test]
+fn allocated_sort_displays_metadata_and_orders_sparse_files_by_allocated_size() {
+    use std::io::{Seek, SeekFrom};
+    use std::os::unix::fs::MetadataExt;
+
+    let temp = TempDir::new();
+    let root = temp.0.join("allocated-size-scan");
+    fs::create_dir_all(&root).unwrap();
+
+    let sparse_path = root.join("sparse.bin");
+    let sparse_length = 32 * 1024 * 1024_u64;
+    let mut sparse_file = fs::File::create(&sparse_path).unwrap();
+    sparse_file.set_len(sparse_length).unwrap();
+    sparse_file
+        .seek(SeekFrom::Start(sparse_length - 1))
+        .unwrap();
+    sparse_file.write_all(b"s").unwrap();
+    drop(sparse_file);
+
+    let dense_path = root.join("dense.bin");
+    let dense_length = 4 * 1024 * 1024;
+    let mut state = 0x1234_5678_u32;
+    let dense_content = (0..dense_length)
+        .map(|_| {
+            state ^= state << 13;
+            state ^= state >> 17;
+            state ^= state << 5;
+            state as u8
+        })
+        .collect::<Vec<_>>();
+    fs::write(&dense_path, dense_content).unwrap();
+
+    let sparse_allocated = fs::metadata(&sparse_path).unwrap().blocks() * 512;
+    let dense_allocated = fs::metadata(&dense_path).unwrap().blocks() * 512;
+    assert!(
+        dense_allocated > sparse_allocated,
+        "test filesystem did not distinguish allocated blocks: dense={dense_allocated}, sparse={sparse_allocated}"
+    );
+
+    let mut expected = vec![
+        (&sparse_path, sparse_allocated),
+        (&dense_path, dense_allocated),
+    ];
+    expected.sort_by(|(left_path, left_size), (right_path, right_size)| {
+        right_size
+            .cmp(left_size)
+            .then_with(|| left_path.cmp(right_path))
+    });
+
+    let output = Command::new(env!("CARGO_BIN_EXE_spacehound"))
+        .args([
+            "large-files",
+            root.to_str().unwrap(),
+            "--sort-by",
+            "allocated",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    assert!(stdout.contains("实际分配空间从大到小"), "{stdout}");
+    assert!(stdout.contains("分配大小"), "{stdout}");
+
+    let rows = stdout
+        .lines()
+        .filter(|line| {
+            line.contains(sparse_path.to_str().unwrap())
+                || line.contains(dense_path.to_str().unwrap())
+        })
+        .collect::<Vec<_>>();
+    let actual_paths = rows
+        .iter()
+        .map(|row| {
+            if row.contains(sparse_path.to_str().unwrap()) {
+                &sparse_path
+            } else {
+                &dense_path
+            }
+        })
+        .collect::<Vec<_>>();
+    let expected_paths = expected.iter().map(|(path, _)| *path).collect::<Vec<_>>();
+    assert_eq!(actual_paths, expected_paths, "{stdout}");
+
+    for (path, allocated) in expected {
+        let row = rows
+            .iter()
+            .find(|row| row.contains(path.to_str().unwrap()))
+            .unwrap();
+        assert!(
+            row.contains(&format_allocated_bytes(allocated)),
+            "expected allocation metadata for {} in row {row}",
+            path.display()
+        );
+    }
+}
+
+#[cfg(unix)]
+fn format_allocated_bytes(bytes: u64) -> String {
+    const UNITS: [&str; 5] = ["B", "KiB", "MiB", "GiB", "TiB"];
+    let mut value = bytes as f64;
+    let mut unit = 0;
+    while value >= 1024.0 && unit < UNITS.len() - 1 {
+        value /= 1024.0;
+        unit += 1;
+    }
+    if unit == 0 {
+        format!("{bytes} B")
+    } else {
+        format!("{value:.1} {}", UNITS[unit])
+    }
+}

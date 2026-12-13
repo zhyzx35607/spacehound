@@ -329,6 +329,7 @@ mod tests {
             directories: Vec::new(),
             incomplete_directories: Vec::new(),
             dir_sizes: BTreeMap::new(),
+            allocated_dir_sizes: BTreeMap::new(),
             total_bytes: 0,
             type_stats: BTreeMap::<String, TypeStat>::new(),
             largest_files: Vec::new(),

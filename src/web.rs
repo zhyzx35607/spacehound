@@ -1321,7 +1321,7 @@ fn render_page(
         .iter()
         .map(|file| file_type(&file.path))
         .collect::<std::collections::BTreeSet<_>>();
-    html.push_str("<section><h2>大文件筛选</h2><p class=\"muted\">按所选大小依据从高到低显示本次扫描的全部文件。文件大小是逻辑长度；实际占用是文件系统报告的分配空间，可能因稀疏文件、压缩及分配单位而不同，也不等同于删除后可释放的空间。平台未提供实际占用数据时显示“不可用”；该模式下不设置最小值时仍会显示这些文件，设置最小值后无法判定的文件会被排除。筛选后勾选候选项，可导出清理清单供你核对；导出不会删除文件。</p><div class=\"controls\"><label for=\"large-size-mode\">大小依据</label><select id=\"large-size-mode\"><option value=\"logical\">文件大小（逻辑）</option><option value=\"allocated\">实际占用</option></select><label id=\"large-min-size-label\" for=\"large-min-size\">最小文件大小</label><input id=\"large-min-size\" type=\"number\" min=\"0\" step=\"1\" value=\"0\" style=\"width:130px\"><span class=\"muted\">字节</span><label for=\"large-directory\">目录筛选</label><input id=\"large-directory\" type=\"search\" placeholder=\"输入目录名或路径\"><label for=\"large-type\">文件类型</label><select id=\"large-type\"><option value=\"\">全部类型</option>");
+    html.push_str("<section><h2>大文件筛选</h2><p class=\"muted\">按所选大小依据从高到低显示本次扫描的全部文件。文件大小是逻辑长度；实际占用是文件系统报告的分配空间，可能因稀疏文件、压缩及分配单位而不同，也不等同于删除后可释放的空间。平台未提供实际占用数据时显示“不可用”，排序时置于末尾；实际占用模式下，最小值为 0 时仍会显示，设置大于 0 的最小值后无法判定的文件会被排除。筛选后勾选候选项，可导出清理清单供你核对；清单 CSV 的“大小_字节”列始终是逻辑文件大小，与筛选依据无关。导出不会删除文件。</p><div class=\"controls\"><label for=\"large-size-mode\">大小依据</label><select id=\"large-size-mode\"><option value=\"logical\">文件大小（逻辑）</option><option value=\"allocated\">实际占用</option></select><label id=\"large-min-size-label\" for=\"large-min-size\">最小文件大小</label><input id=\"large-min-size\" type=\"number\" min=\"0\" step=\"1\" value=\"0\" style=\"width:130px\"><span class=\"muted\">字节</span><label for=\"large-directory\">目录筛选</label><input id=\"large-directory\" type=\"search\" placeholder=\"输入目录名或路径\"><label for=\"large-type\">文件类型</label><select id=\"large-type\"><option value=\"\">全部类型</option>");
     for kind in file_types {
         html.push_str(&format!(
             "<option value=\"{}\">{}</option>",
@@ -2472,7 +2472,7 @@ fn escape(value: &str) -> String {
 }
 
 fn human_bytes(bytes: u64) -> String {
-    const UNITS: [&str; 5] = ["B", "KB", "MB", "GB", "TB"];
+    const UNITS: [&str; 5] = ["B", "KiB", "MiB", "GiB", "TiB"];
     let mut amount = bytes as f64;
     let mut unit = 0;
     while amount >= 1024.0 && unit < UNITS.len() - 1 {

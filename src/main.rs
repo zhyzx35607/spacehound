@@ -1608,6 +1608,27 @@ fn print_scan_report(report: &spacehound::ScanReport) {
         }
     }
 
+    println!("\n目录实际分配空间排行（子树内按文件身份去重；不代表删除后可释放空间）：");
+    let mut allocated_directories: Vec<_> = report.allocated_dir_sizes.iter().collect();
+    allocated_directories.sort_by(
+        |(path_a, size_a), (path_b, size_b)| match (size_a, size_b) {
+            (Some(size_a), Some(size_b)) => size_b.cmp(size_a).then_with(|| path_a.cmp(path_b)),
+            (Some(_), None) => std::cmp::Ordering::Less,
+            (None, Some(_)) => std::cmp::Ordering::Greater,
+            (None, None) => path_a.cmp(path_b),
+        },
+    );
+    if allocated_directories.is_empty() {
+        println!("  （没有可统计的子目录）");
+    } else {
+        for (path, size) in allocated_directories.into_iter().take(10) {
+            let display_size = size
+                .map(format_bytes)
+                .unwrap_or_else(|| "不可用".to_owned());
+            println!("  {:>10}  {}", display_size, path.display());
+        }
+    }
+
     println!("\n大文件排行：");
     if report.largest_files.is_empty() {
         println!("  （没有文件）");

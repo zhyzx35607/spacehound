@@ -212,30 +212,39 @@ cargo run -- large-files ~/Videos --min-size 104857600 --directory 电影 --type
 
 ### 查看文件实际分配空间
 
-文件逻辑大小是文件长度；实际分配空间是操作系统和文件系统报告的已分配块或分配大小。稀疏文件、压缩文件，以及支持去重或写时复制的文件系统，都可能使两者差异很大。下面的 Linux/macOS 示例创建逻辑大小为 1 GiB 的稀疏文件和逻辑大小为 8 MiB 的普通文件，并按实际分配空间查看结果：
+文件逻辑大小是文件长度；实际分配空间是操作系统和文件系统报告的已分配块或分配大小。稀疏文件、压缩文件，以及支持去重或写时复制的文件系统，都可能使两者差异很大。下面的 Linux/macOS 示例创建逻辑大小为 1 GiB 的稀疏文件，以及写入 8 MiB 随机数据的普通文件，并按实际分配空间查看结果：
 
 ```sh
-demo_dir=$(mktemp -d)
-trap 'rm -rf "$demo_dir"' EXIT
+tmp=$(mktemp -d "${TMPDIR:-/tmp}/spacehound-allocated-size.XXXXXX")
+trap 'find "$tmp" -depth -delete' EXIT
+demo_dir="$tmp/数据"
+mkdir "$demo_dir"
 truncate -s 1073741824 "$demo_dir/稀疏文件.bin"
 dd if=/dev/urandom of="$demo_dir/普通文件.bin" bs=1048576 count=8
 cargo run -- large-files "$demo_dir" --sort-by allocated
 ```
 
-列表按文件系统报告的实际分配空间从大到小排序。常见文件系统上，1 GiB 稀疏文件通常只占少量空间，8 MiB 普通文件通常占用接近 8 MiB；实际结果和分配粒度因文件系统而异。示例目录会在当前 shell 退出时自动清理。
+列表按文件系统报告的实际分配空间从大到小排序。常见文件系统上，1 GiB 稀疏文件通常只占少量空间，写入数据的 8 MiB 文件通常占用接近 8 MiB；实际结果和分配粒度因文件系统而异。示例目录会在当前 shell 退出时自动清理。
 
-Unix（包括 Linux 和 macOS）扫描时以系统报告的块数乘以 512 字节取得分配空间；Windows 扫描时读取系统提供的分配大小。若平台或文件系统没有提供该元数据，网页会显示“不可用”。网页工作台“大文件筛选”可切换逻辑大小和实际占用，并按所选大小从高到低排序；实际占用筛选的最小值为 0 时仍显示未知文件，设为正数时会排除未知文件。CLI 的 `large-files --sort-by allocated` 排序目前仅支持 Unix；Windows 虽可读取分配大小，但该 CLI 排序选项会报告不支持。
+Unix（包括 Linux 和 macOS）扫描时以系统报告的块数乘以 512 字节取得分配空间；Windows 扫描时读取系统提供的分配大小。网页工作台“大文件筛选”可在这些平台上切换逻辑大小和实际占用，并按所选大小从高到低排序；平台或文件系统未提供该元数据时会显示“不可用”。实际占用筛选的最小值为 0 时仍显示未知文件，设为正数时会排除未知文件。CLI 的 `large-files --sort-by allocated` 排序仅支持 Unix；Windows 虽可读取分配大小，但该 CLI 排序选项会报告不支持。
 
 分配空间是系统报告值，不等于删除后实际可回收的磁盘空间；硬链接、共享块、压缩、快照和写时复制等都会影响删除后释放的空间，不能仅凭此值估算某个文件删除后会释放多少空间。
 
-如需在 Linux 上验证 CLI 排序与网页筛选，请在仓库根目录执行以下命令。需要 Rust/Cargo、GNU `stat`、Python 3（含 `venv`）和可运行 Chromium 的系统依赖；命令会在临时虚拟环境安装 Playwright 及 Chromium，并构建 release 版程序：
+如需在 Linux 上验证 CLI 排序与网页筛选，请在仓库根目录执行以下命令。冒烟脚本仅支持 Linux，需要 Rust/Cargo、GNU `stat`、Python 3（含 `venv` 和已安装的 Playwright 包），以及与该 Playwright 版本匹配、已缓存的 Chromium。命令会将临时虚拟环境、构建产物和截图放在 `$TMPDIR`（未设置时使用 `/tmp`），并复用现有的 Playwright 浏览器缓存；不会下载或安装浏览器。
 
 ```sh
-python3 -m venv /tmp/spacehound-allocated-size-venv
-/tmp/spacehound-allocated-size-venv/bin/python -m pip install playwright
-/tmp/spacehound-allocated-size-venv/bin/python -m playwright install chromium
+(
+set -eu
+tmp=$(mktemp -d "${TMPDIR:-/tmp}/spacehound-allocated-size.XXXXXX")
+trap 'find "$tmp" -depth -delete' EXIT
+tmp=$(cd "$tmp" && pwd -P)
+python3 -m venv --system-site-packages "$tmp/venv"
+export CARGO_TARGET_DIR="$tmp/cargo-target"
 cargo build --release --locked --bin spacehound
-/tmp/spacehound-allocated-size-venv/bin/python scripts/smoke_allocated_size.py
+"$tmp/venv/bin/python" scripts/smoke_allocated_size.py \
+  --binary "$CARGO_TARGET_DIR/release/spacehound" \
+  --screenshot "$tmp/allocated-size.png"
+)
 ```
 
 ### 空目录检查与删除
