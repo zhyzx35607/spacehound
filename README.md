@@ -18,12 +18,13 @@ Spacehound 在本机扫描目录，帮助你查看空间占用、定位大文件
 
 ## 安装与运行
 
-需要安装 Rust stable 工具链以及 `rustfmt`、`clippy` 组件。冷环境首次构建时，Cargo 会下载锁定依赖；在仓库根目录可按以下顺序检查并构建：
+先安装 Git、rustup 和系统的 C 编译工具链。在 Linux 或 macOS 终端中运行以下命令，安装稳定版 Rust 和检查组件，下载锁定的依赖并构建：
 
 ```sh
 git clone https://github.com/zhyzx35607/spacehound.git
 cd spacehound
 rustup toolchain install stable --component rustfmt --component clippy
+rustup override set stable
 cargo fetch --locked
 cargo fmt --check
 cargo clippy --all-targets --all-features -- -D warnings
@@ -31,11 +32,19 @@ cargo test --all --locked
 cargo build --release --locked --bin spacehound
 ```
 
-构建完成后即可扫描目录。也可用 `--path` 明确指定扫描路径：
+### 用临时目录验证扫描
+
+下面的命令创建两份大小已知的文件，不需要先准备下载目录或个人数据：
 
 ```sh
-cargo run --locked -- scan --path ~/Downloads
+tmp=$(mktemp -d)
+mkdir "$tmp/资料"
+printf 'small-file' > "$tmp/readme.txt"
+printf 'large-file-for-scan-smoke' > "$tmp/资料/large.bin"
+cargo run --locked -- scan --path "$tmp"
 ```
+
+预期输出为 `总占用 35 B · 2 个文件 · 2 个目录`。目录数包括扫描根目录和 `资料`。目录排行中，根目录为 35 B，`资料` 为 25 B；大文件排行首项是 25 B 的 `资料/large.bin`。运行 `cargo run --locked -- web "$tmp"` 可在浏览器中核对同一批文件；打开终端显示的地址，按 `Ctrl+C` 停止服务。
 
 也可以安装为命令：
 
@@ -119,7 +128,7 @@ cargo run --locked -- scan --path ~/Downloads
 cargo run --locked -- scan ~/Downloads
 ```
 
-输出先给出扫描根目录、文件数、目录数和总占用，再列出占用最高的子目录及大文件路径。大小按扫描到的普通文件逻辑大小计算；目录排行中的父目录包含其子目录占用，不要将父子目录行重复相加。大文件排行中的每一项都带可定位的完整路径。无法读取的位置会在相关结果中标记为未完整扫描，避免把漏读内容误认为不存在。扫描只读取文件，不会清理或移动内容。
+输出先给出扫描根目录、总占用、文件数和目录数，再按占用从大到小分别列出最多 10 个目录和 10 个文件的完整路径。目录统计包含扫描根目录。大小按普通文件的逻辑大小计算；父目录已包含子目录占用，不要将父子目录行重复相加。扫描只读取文件，不会清理或移动内容。
 
 按扩展名和常见类别汇总扫描目录中的文件数量、逻辑大小及占比，并导出 CSV：
 
