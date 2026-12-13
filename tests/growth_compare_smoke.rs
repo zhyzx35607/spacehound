@@ -73,17 +73,13 @@ fn snapshots_compare_exact_growth_resize_and_deletion_and_reject_different_roots
     fs::remove_file(&removed).unwrap();
 
     let new_snapshot = temp.0.join("新快照.snapshot");
-    let save_new = cli(&[
-        "snapshot",
-        path_arg(&root),
-        "--output",
-        path_arg(&new_snapshot),
-    ]);
+    let save_new = cli(&["scan", path_arg(&root), "--output", path_arg(&new_snapshot)]);
     assert!(
         save_new.status.success(),
         "{}",
         String::from_utf8_lossy(&save_new.stderr)
     );
+    assert!(new_snapshot.is_file());
 
     let changes_csv = temp.0.join("变化.csv");
     let compared = cli(&[
@@ -113,6 +109,77 @@ fn snapshots_compare_exact_growth_resize_and_deletion_and_reject_different_roots
         resized.display()
     );
     assert_eq!(fs::read_to_string(&changes_csv).unwrap(), expected_csv);
+
+    let table_output = temp.0.join("比较结果.txt");
+    let table = cli(&[
+        "compare",
+        path_arg(&old_snapshot),
+        path_arg(&new_snapshot),
+        "--format",
+        "table",
+        "--output",
+        path_arg(&table_output),
+    ]);
+    assert!(
+        table.status.success(),
+        "{}",
+        String::from_utf8_lossy(&table.stderr)
+    );
+    let table = fs::read_to_string(table_output).unwrap();
+    assert!(table.starts_with("磁盘变化比较："), "{table}");
+    assert!(
+        table.contains("扫描目录净变化：+251 B · 当前总占用 282 B"),
+        "{table}"
+    );
+    assert!(table.contains(&added.display().to_string()), "{table}");
+
+    let json_output = temp.0.join("比较结果.json");
+    let json = cli(&[
+        "compare",
+        path_arg(&old_snapshot),
+        path_arg(&new_snapshot),
+        "--format",
+        "json",
+        "--output",
+        path_arg(&json_output),
+    ]);
+    assert!(
+        json.status.success(),
+        "{}",
+        String::from_utf8_lossy(&json.stderr)
+    );
+    let json = fs::read_to_string(json_output).unwrap();
+    assert!(json.starts_with("{\n"), "{json}");
+    assert!(json.contains("\"old_total_bytes\": 31"), "{json}");
+    assert!(json.contains("\"current_total_bytes\": 282"), "{json}");
+    assert!(json.contains("\"total_delta\": 251"), "{json}");
+    assert!(
+        json.contains(&format!(
+            "\"path\": {}",
+            json_string(&added.display().to_string())
+        )),
+        "{json}"
+    );
+
+    let explicit_csv_output = temp.0.join("比较结果-explicit.csv");
+    let explicit_csv = cli(&[
+        "compare",
+        path_arg(&old_snapshot),
+        path_arg(&new_snapshot),
+        "--format",
+        "csv",
+        "--output",
+        path_arg(&explicit_csv_output),
+    ]);
+    assert!(
+        explicit_csv.status.success(),
+        "{}",
+        String::from_utf8_lossy(&explicit_csv.stderr)
+    );
+    assert_eq!(
+        fs::read_to_string(explicit_csv_output).unwrap(),
+        expected_csv
+    );
 
     let other_root = temp.0.join("另一个扫描目录");
     fs::create_dir_all(&other_root).unwrap();
@@ -145,4 +212,20 @@ fn snapshots_compare_exact_growth_resize_and_deletion_and_reject_different_roots
         String::from_utf8_lossy(&rejected.stderr)
     );
     assert!(!rejected_csv.exists());
+}
+
+fn json_string(value: &str) -> String {
+    let mut encoded = String::from("\"");
+    for character in value.chars() {
+        match character {
+            '"' => encoded.push_str("\\\""),
+            '\\' => encoded.push_str("\\\\"),
+            '\n' => encoded.push_str("\\n"),
+            '\r' => encoded.push_str("\\r"),
+            '\t' => encoded.push_str("\\t"),
+            character => encoded.push(character),
+        }
+    }
+    encoded.push('"');
+    encoded
 }

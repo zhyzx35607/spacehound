@@ -1,15 +1,23 @@
-use clap::{Parser, Subcommand};
+use clap::{Parser, Subcommand, ValueEnum};
+use std::collections::{BTreeMap, HashSet};
 use std::error::Error;
 use std::fmt::Write as FmtWrite;
 use std::fs::{self, OpenOptions};
-use std::io::{self, Write};
+use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 #[derive(Debug, clap::Args)]
 struct HelpFlags {
     #[arg(short = 'h', long, action = clap::ArgAction::Help, help = "显示帮助信息")]
     _help: Option<bool>,
+}
+
+#[derive(Clone, Copy, Debug, ValueEnum)]
+enum CompareFormat {
+    Table,
+    Json,
+    Csv,
 }
 
 #[derive(Debug, Parser)]
@@ -45,6 +53,9 @@ enum Command {
         /// 要扫描的目录
         #[arg(value_name = "路径")]
         path: PathBuf,
+        /// 将扫描结果保存为快照文件（.json 为 JSON，其他扩展名沿用二进制格式）
+        #[arg(short, long, value_name = "文件")]
+        output: Option<PathBuf>,
     },
     /// 查找空目录，可导出清单或逐项确认后删除
     #[command(
@@ -151,7 +162,10 @@ enum Command {
         /// 较新的当前快照
         #[arg(value_name = "新快照")]
         new_snapshot: PathBuf,
-        /// 将变化清单导出为 CSV
+        /// 比较结果格式
+        #[arg(long, value_enum, value_name = "格式")]
+        format: Option<CompareFormat>,
+        /// 将比较结果写入文件；未指定格式时导出 CSV
         #[arg(short, long, value_name = "文件")]
         output: Option<PathBuf>,
     },
@@ -263,9 +277,19 @@ enum Command {
 fn main() -> Result<(), Box<dyn Error>> {
     let args = Args::parse();
     match args.command {
-        Command::Scan { path, .. } => {
+        Command::Scan { path, output, .. } => {
             let report = spacehound::scan(&path)?;
             print_scan_report(&report);
+            if let Some(output) = output {
+                let output = output_path_outside_root(&report.root, &output, "快照")?;
+                if output.extension().and_then(|extension| extension.to_str()) == Some("json") {
+                    let snapshot = spacehound::snapshots::Snapshot::from_report(&report);
+                    fs::write(&output, snapshot_json(&snapshot)?)?;
+                } else {
+                    spacehound::snapshots::save(&report, &output)?;
+                }
+                println!("\n快照已保存：{}", output.display());
+            }
             let empty_folders = spacehound::empty_folder_finder::find_empty_folders(&report.root)?;
             print_empty_folders(&empty_folders);
         }
@@ -379,19 +403,34 @@ fn main() -> Result<(), Box<dyn Error>> {
         Command::Compare {
             old_snapshot,
             new_snapshot,
+            format,
             output,
             ..
         } => {
-            let old = spacehound::snapshots::load(&old_snapshot)?;
-            let new = spacehound::snapshots::load(&new_snapshot)?;
+            let old = load_snapshot(&old_snapshot)?;
+            let new = load_snapshot(&new_snapshot)?;
             let comparison = spacehound::growth_compare::compare(&old, &new)?;
-            print_growth_comparison(&comparison);
-            if let Some(output) = output {
-                fs::write(
-                    &output,
-                    spacehound::growth_compare::changes_csv(&comparison),
-                )?;
-                println!("\n变化清单已导出：{}", output.display());
+            if let Some(format) = format {
+                let rendered = match format {
+                    CompareFormat::Table => growth_comparison_table(&comparison),
+                    CompareFormat::Json => growth_comparison_json(&comparison),
+                    CompareFormat::Csv => spacehound::growth_compare::changes_csv(&comparison),
+                };
+                if let Some(output) = output {
+                    fs::write(&output, rendered)?;
+                    println!("比较结果已写入：{}", output.display());
+                } else {
+                    print!("{rendered}");
+                }
+            } else {
+                print_growth_comparison(&comparison);
+                if let Some(output) = output {
+                    fs::write(
+                        &output,
+                        spacehound::growth_compare::changes_csv(&comparison),
+                    )?;
+                    println!("\n变化清单已导出：{}", output.display());
+                }
             }
         }
         Command::Candidates { path, output, .. } => {
@@ -575,6 +614,470 @@ fn output_path_outside_root(root: &Path, output: &Path, description: &str) -> io
     Ok(resolved)
 }
 
+fn snapshot_json(snapshot: &spacehound::snapshots::Snapshot) -> io::Result<String> {
+    let root = snapshot.root.to_str().ok_or_else(|| {
+        io::Error::new(io::ErrorKind::InvalidInput, "JSON 快照不支持非 UTF-8 路径")
+    })?;
+    let mut output = String::new();
+    let _ = writeln!(output, "{{");
+    let _ = writeln!(output, "  \"root\": {},", json_string(root));
+    let _ = writeln!(output, "  \"captured_at\": {},", snapshot.captured_at);
+    let _ = writeln!(output, "  \"directories\": [");
+    for (index, path) in snapshot.directories.iter().enumerate() {
+        let path = path.to_str().ok_or_else(|| {
+            io::Error::new(io::ErrorKind::InvalidInput, "JSON 快照不支持非 UTF-8 路径")
+        })?;
+        let comma = if index + 1 == snapshot.directories.len() {
+            ""
+        } else {
+            ","
+        };
+        let _ = writeln!(output, "    {}{}", json_string(path), comma);
+    }
+    let _ = writeln!(output, "  ],");
+    let _ = writeln!(output, "  \"incomplete_directories\": [");
+    for (index, path) in snapshot.incomplete_directories.iter().enumerate() {
+        let path = path.to_str().ok_or_else(|| {
+            io::Error::new(io::ErrorKind::InvalidInput, "JSON 快照不支持非 UTF-8 路径")
+        })?;
+        let comma = if index + 1 == snapshot.incomplete_directories.len() {
+            ""
+        } else {
+            ","
+        };
+        let _ = writeln!(output, "    {}{}", json_string(path), comma);
+    }
+    let _ = writeln!(output, "  ],");
+    let _ = writeln!(output, "  \"files\": [");
+    for (index, file) in snapshot.files.iter().enumerate() {
+        let path = file.path.to_str().ok_or_else(|| {
+            io::Error::new(io::ErrorKind::InvalidInput, "JSON 快照不支持非 UTF-8 路径")
+        })?;
+        let comma = if index + 1 == snapshot.files.len() {
+            ""
+        } else {
+            ","
+        };
+        let _ = writeln!(
+            output,
+            "    {{\"path\": {}, \"size\": {}, \"modified_unix_nanos\": {}}}{}",
+            json_string(path),
+            file.size,
+            system_time_unix_nanos(file.modified),
+            comma
+        );
+    }
+    let _ = writeln!(output, "  ]");
+    let _ = writeln!(output, "}}");
+    Ok(output)
+}
+
+fn load_snapshot(path: &Path) -> io::Result<spacehound::snapshots::Snapshot> {
+    let mut file = fs::File::open(path)?;
+    let mut first = [0_u8; 1];
+    let is_json = loop {
+        if file.read(&mut first)? == 0 {
+            break false;
+        }
+        if !first[0].is_ascii_whitespace() {
+            break first[0] == b'{';
+        }
+    };
+    if is_json {
+        let contents = fs::read_to_string(path)?;
+        parse_snapshot_json(&contents)
+    } else {
+        spacehound::snapshots::load(path)
+    }
+}
+
+fn parse_snapshot_json(contents: &str) -> io::Result<spacehound::snapshots::Snapshot> {
+    let value = JsonParser::new(contents).parse()?;
+    let mut object = json_object(value, "快照 JSON 根节点必须是对象")?;
+    let root = PathBuf::from(json_string_field(&mut object, "root")?);
+    if !root.is_absolute() {
+        return Err(invalid_json_snapshot("快照扫描根目录必须是绝对路径"));
+    }
+    let captured_at = json_u64_field(&mut object, "captured_at")?;
+    let directories = json_path_array_field(&mut object, "directories")?;
+    let incomplete_directories = json_path_array_field(&mut object, "incomplete_directories")?;
+    let files = json_array_field(&mut object, "files")?
+        .into_iter()
+        .map(|value| {
+            let mut file = json_object(value, "快照文件条目必须是对象")?;
+            let path = PathBuf::from(json_string_field(&mut file, "path")?);
+            let size = json_u64_field(&mut file, "size")?;
+            let modified =
+                system_time_from_unix_nanos(json_i128_field(&mut file, "modified_unix_nanos")?)?;
+            if !path.is_absolute() || !path.starts_with(&root) {
+                return Err(invalid_json_snapshot("快照文件路径不在扫描根目录内"));
+            }
+            Ok(spacehound::FileEntry {
+                path,
+                size,
+                modified,
+            })
+        })
+        .collect::<io::Result<Vec<_>>>()?;
+
+    for paths in [&directories, &incomplete_directories] {
+        let mut seen = HashSet::new();
+        for path in paths {
+            if !path.is_absolute() || !path.starts_with(&root) {
+                return Err(invalid_json_snapshot("快照目录路径不在扫描根目录内"));
+            }
+            if !seen.insert(path) {
+                return Err(invalid_json_snapshot("快照包含重复目录路径"));
+            }
+        }
+    }
+    let mut seen_files = HashSet::new();
+    if files.iter().any(|file| !seen_files.insert(&file.path)) {
+        return Err(invalid_json_snapshot("快照包含重复文件路径"));
+    }
+
+    Ok(spacehound::snapshots::Snapshot {
+        root,
+        captured_at,
+        files,
+        directories,
+        incomplete_directories,
+    })
+}
+
+fn system_time_unix_nanos(time: SystemTime) -> i128 {
+    const NANOS_PER_SECOND: i128 = 1_000_000_000;
+    match time.duration_since(UNIX_EPOCH) {
+        Ok(duration) => {
+            i128::from(duration.as_secs()) * NANOS_PER_SECOND + i128::from(duration.subsec_nanos())
+        }
+        Err(error) => {
+            let duration = error.duration();
+            -(i128::from(duration.as_secs()) * NANOS_PER_SECOND
+                + i128::from(duration.subsec_nanos()))
+        }
+    }
+}
+
+fn system_time_from_unix_nanos(nanoseconds: i128) -> io::Result<SystemTime> {
+    let absolute = nanoseconds.unsigned_abs();
+    let seconds = u64::try_from(absolute / 1_000_000_000)
+        .map_err(|_| invalid_json_snapshot("快照包含超出支持范围的修改时间"))?;
+    let nanos = (absolute % 1_000_000_000) as u32;
+    let duration = Duration::new(seconds, nanos);
+    if nanoseconds >= 0 {
+        UNIX_EPOCH
+            .checked_add(duration)
+            .ok_or_else(|| invalid_json_snapshot("快照包含超出支持范围的修改时间"))
+    } else {
+        UNIX_EPOCH
+            .checked_sub(duration)
+            .ok_or_else(|| invalid_json_snapshot("快照包含超出支持范围的修改时间"))
+    }
+}
+
+fn invalid_json_snapshot(message: &str) -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidData, message)
+}
+
+enum JsonValue {
+    Null,
+    Bool,
+    Number(String),
+    String(String),
+    Array(Vec<JsonValue>),
+    Object(BTreeMap<String, JsonValue>),
+}
+
+struct JsonParser<'a> {
+    input: &'a str,
+    cursor: usize,
+}
+
+impl<'a> JsonParser<'a> {
+    fn new(input: &'a str) -> Self {
+        Self { input, cursor: 0 }
+    }
+
+    fn parse(mut self) -> io::Result<JsonValue> {
+        self.skip_whitespace();
+        let value = self.parse_value(0)?;
+        self.skip_whitespace();
+        if self.cursor != self.input.len() {
+            return Err(invalid_json_snapshot("快照 JSON 末尾包含无效数据"));
+        }
+        Ok(value)
+    }
+
+    fn parse_value(&mut self, depth: usize) -> io::Result<JsonValue> {
+        if depth > 128 {
+            return Err(invalid_json_snapshot("快照 JSON 嵌套层级过深"));
+        }
+        self.skip_whitespace();
+        match self.peek_char() {
+            Some('{') => self.parse_object(depth + 1),
+            Some('[') => self.parse_array(depth + 1),
+            Some('"') => self.parse_string().map(JsonValue::String),
+            Some('t') => {
+                self.consume_keyword("true")?;
+                Ok(JsonValue::Bool)
+            }
+            Some('f') => {
+                self.consume_keyword("false")?;
+                Ok(JsonValue::Bool)
+            }
+            Some('n') => {
+                self.consume_keyword("null")?;
+                Ok(JsonValue::Null)
+            }
+            Some('-' | '0'..='9') => self.parse_number().map(JsonValue::Number),
+            _ => Err(invalid_json_snapshot("快照包含无效 JSON 值")),
+        }
+    }
+
+    fn parse_object(&mut self, depth: usize) -> io::Result<JsonValue> {
+        self.expect_char('{')?;
+        self.skip_whitespace();
+        let mut object = BTreeMap::new();
+        if self.consume_char('}') {
+            return Ok(JsonValue::Object(object));
+        }
+        loop {
+            self.skip_whitespace();
+            if self.peek_char() != Some('"') {
+                return Err(invalid_json_snapshot("快照 JSON 对象键必须是字符串"));
+            }
+            let key = self.parse_string()?;
+            self.skip_whitespace();
+            self.expect_char(':')?;
+            let value = self.parse_value(depth)?;
+            if object.insert(key, value).is_some() {
+                return Err(invalid_json_snapshot("快照 JSON 对象包含重复字段"));
+            }
+            self.skip_whitespace();
+            if self.consume_char('}') {
+                break;
+            }
+            self.expect_char(',')?;
+        }
+        Ok(JsonValue::Object(object))
+    }
+
+    fn parse_array(&mut self, depth: usize) -> io::Result<JsonValue> {
+        self.expect_char('[')?;
+        self.skip_whitespace();
+        let mut values = Vec::new();
+        if self.consume_char(']') {
+            return Ok(JsonValue::Array(values));
+        }
+        loop {
+            values.push(self.parse_value(depth)?);
+            self.skip_whitespace();
+            if self.consume_char(']') {
+                break;
+            }
+            self.expect_char(',')?;
+        }
+        Ok(JsonValue::Array(values))
+    }
+
+    fn parse_string(&mut self) -> io::Result<String> {
+        self.expect_char('"')?;
+        let mut value = String::new();
+        loop {
+            let Some(character) = self.next_char() else {
+                return Err(invalid_json_snapshot("快照 JSON 字符串未闭合"));
+            };
+            match character {
+                '"' => return Ok(value),
+                '\\' => match self.next_char() {
+                    Some('"') => value.push('"'),
+                    Some('\\') => value.push('\\'),
+                    Some('/') => value.push('/'),
+                    Some('b') => value.push('\u{08}'),
+                    Some('f') => value.push('\u{0c}'),
+                    Some('n') => value.push('\n'),
+                    Some('r') => value.push('\r'),
+                    Some('t') => value.push('\t'),
+                    Some('u') => value.push(self.parse_unicode_escape()?),
+                    _ => return Err(invalid_json_snapshot("快照 JSON 字符串包含无效转义")),
+                },
+                character if character <= '\u{1f}' => {
+                    return Err(invalid_json_snapshot("快照 JSON 字符串包含控制字符"));
+                }
+                character => value.push(character),
+            }
+        }
+    }
+
+    fn parse_unicode_escape(&mut self) -> io::Result<char> {
+        let codepoint = self.parse_hex_quad()?;
+        let scalar = if (0xd800..=0xdbff).contains(&codepoint) {
+            if !self.consume_char('\\') || !self.consume_char('u') {
+                return Err(invalid_json_snapshot("快照 JSON 包含无效 Unicode 转义"));
+            }
+            let low = self.parse_hex_quad()?;
+            if !(0xdc00..=0xdfff).contains(&low) {
+                return Err(invalid_json_snapshot("快照 JSON 包含无效 Unicode 转义"));
+            }
+            0x10000 + ((codepoint - 0xd800) << 10) + (low - 0xdc00)
+        } else if (0xdc00..=0xdfff).contains(&codepoint) {
+            return Err(invalid_json_snapshot("快照 JSON 包含无效 Unicode 转义"));
+        } else {
+            codepoint
+        };
+        char::from_u32(scalar)
+            .ok_or_else(|| invalid_json_snapshot("快照 JSON 包含无效 Unicode 转义"))
+    }
+
+    fn parse_hex_quad(&mut self) -> io::Result<u32> {
+        let mut value = 0_u32;
+        for _ in 0..4 {
+            let digit = self
+                .next_char()
+                .and_then(|character| character.to_digit(16))
+                .ok_or_else(|| invalid_json_snapshot("快照 JSON 包含无效 Unicode 转义"))?;
+            value = value * 16 + digit;
+        }
+        Ok(value)
+    }
+
+    fn parse_number(&mut self) -> io::Result<String> {
+        let start = self.cursor;
+        self.consume_char('-');
+        match self.peek_char() {
+            Some('0') => {
+                self.next_char();
+            }
+            Some('1'..='9') => {
+                self.next_char();
+                while matches!(self.peek_char(), Some('0'..='9')) {
+                    self.next_char();
+                }
+            }
+            _ => return Err(invalid_json_snapshot("快照包含无效 JSON 数字")),
+        }
+        if self.consume_char('.') {
+            if !matches!(self.peek_char(), Some('0'..='9')) {
+                return Err(invalid_json_snapshot("快照包含无效 JSON 数字"));
+            }
+            while matches!(self.peek_char(), Some('0'..='9')) {
+                self.next_char();
+            }
+        }
+        if matches!(self.peek_char(), Some('e' | 'E')) {
+            self.next_char();
+            if matches!(self.peek_char(), Some('+' | '-')) {
+                self.next_char();
+            }
+            if !matches!(self.peek_char(), Some('0'..='9')) {
+                return Err(invalid_json_snapshot("快照包含无效 JSON 数字"));
+            }
+            while matches!(self.peek_char(), Some('0'..='9')) {
+                self.next_char();
+            }
+        }
+        Ok(self.input[start..self.cursor].to_owned())
+    }
+
+    fn consume_keyword(&mut self, keyword: &str) -> io::Result<()> {
+        if self.input[self.cursor..].starts_with(keyword) {
+            self.cursor += keyword.len();
+            Ok(())
+        } else {
+            Err(invalid_json_snapshot("快照包含无效 JSON 值"))
+        }
+    }
+
+    fn expect_char(&mut self, expected: char) -> io::Result<()> {
+        if self.consume_char(expected) {
+            Ok(())
+        } else {
+            Err(invalid_json_snapshot("快照 JSON 结构无效"))
+        }
+    }
+
+    fn consume_char(&mut self, expected: char) -> bool {
+        if self.peek_char() == Some(expected) {
+            self.next_char();
+            true
+        } else {
+            false
+        }
+    }
+
+    fn skip_whitespace(&mut self) {
+        while matches!(self.peek_char(), Some(' ' | '\n' | '\r' | '\t')) {
+            self.next_char();
+        }
+    }
+
+    fn peek_char(&self) -> Option<char> {
+        self.input[self.cursor..].chars().next()
+    }
+
+    fn next_char(&mut self) -> Option<char> {
+        let character = self.peek_char()?;
+        self.cursor += character.len_utf8();
+        Some(character)
+    }
+}
+
+fn json_object(value: JsonValue, message: &str) -> io::Result<BTreeMap<String, JsonValue>> {
+    match value {
+        JsonValue::Object(object) => Ok(object),
+        _ => Err(invalid_json_snapshot(message)),
+    }
+}
+
+fn json_array_field(
+    object: &mut BTreeMap<String, JsonValue>,
+    key: &str,
+) -> io::Result<Vec<JsonValue>> {
+    match object.remove(key) {
+        Some(JsonValue::Array(values)) => Ok(values),
+        _ => Err(invalid_json_snapshot("快照 JSON 缺少有效数组字段")),
+    }
+}
+
+fn json_path_array_field(
+    object: &mut BTreeMap<String, JsonValue>,
+    key: &str,
+) -> io::Result<Vec<PathBuf>> {
+    json_array_field(object, key)?
+        .into_iter()
+        .map(|value| match value {
+            JsonValue::String(path) => Ok(PathBuf::from(path)),
+            _ => Err(invalid_json_snapshot("快照目录路径必须是字符串")),
+        })
+        .collect()
+}
+
+fn json_string_field(object: &mut BTreeMap<String, JsonValue>, key: &str) -> io::Result<String> {
+    match object.remove(key) {
+        Some(JsonValue::String(value)) => Ok(value),
+        _ => Err(invalid_json_snapshot("快照 JSON 缺少有效字符串字段")),
+    }
+}
+
+fn json_u64_field(object: &mut BTreeMap<String, JsonValue>, key: &str) -> io::Result<u64> {
+    match object.remove(key) {
+        Some(JsonValue::Number(value)) => value
+            .parse()
+            .map_err(|_| invalid_json_snapshot("快照 JSON 包含无效整数")),
+        _ => Err(invalid_json_snapshot("快照 JSON 缺少有效整数字段")),
+    }
+}
+
+fn json_i128_field(object: &mut BTreeMap<String, JsonValue>, key: &str) -> io::Result<i128> {
+    match object.remove(key) {
+        Some(JsonValue::Number(value)) => value
+            .parse()
+            .map_err(|_| invalid_json_snapshot("快照 JSON 包含无效整数")),
+        _ => Err(invalid_json_snapshot("快照 JSON 缺少有效整数字段")),
+    }
+}
+
 fn parse_file_age_filters(
     min_size: u64,
     directory: Option<PathBuf>,
@@ -709,30 +1212,37 @@ fn default_snapshot_path(root: &Path) -> PathBuf {
 }
 
 fn print_growth_comparison(report: &spacehound::growth_compare::GrowthReport) {
-    println!("磁盘变化比较：{}", report.root.display());
+    print!("{}", growth_comparison_table(report));
+}
+
+fn growth_comparison_table(report: &spacehound::growth_compare::GrowthReport) -> String {
+    let mut output = String::new();
+    let _ = writeln!(output, "磁盘变化比较：{}", report.root.display());
     if let Some(root_change) = report
         .directories
         .iter()
         .find(|change| change.path == report.root)
     {
-        println!(
+        let _ = writeln!(
+            output,
             "扫描目录净变化：{} · 当前总占用 {}",
             signed_bytes(root_change.delta),
             format_bytes(root_change.current_size)
         );
     }
 
-    println!("\n增长最多的目录：");
+    let _ = writeln!(output, "\n增长最多的目录：");
     let growth = report
         .directories
         .iter()
         .filter(|change| change.path != report.root && change.delta > 0)
         .collect::<Vec<_>>();
     if growth.is_empty() {
-        println!("  （没有增长的子目录）");
+        let _ = writeln!(output, "  （没有增长的子目录）");
     } else {
         for change in growth {
-            println!(
+            let _ = writeln!(
+                output,
                 "  {:>10}  当前 {:>10}  {}",
                 signed_bytes(change.delta),
                 format_bytes(change.current_size),
@@ -741,17 +1251,18 @@ fn print_growth_comparison(report: &spacehound::growth_compare::GrowthReport) {
         }
     }
 
-    println!("\n缩减最多的目录：");
+    let _ = writeln!(output, "\n缩减最多的目录：");
     let shrink = report
         .directories
         .iter()
         .filter(|change| change.path != report.root && change.delta < 0)
         .collect::<Vec<_>>();
     if shrink.is_empty() {
-        println!("  （没有缩减的子目录）");
+        let _ = writeln!(output, "  （没有缩减的子目录）");
     } else {
         for change in shrink {
-            println!(
+            let _ = writeln!(
+                output,
                 "  {:>10}  当前 {:>10}  {}",
                 signed_bytes(change.delta),
                 format_bytes(change.current_size),
@@ -760,33 +1271,151 @@ fn print_growth_comparison(report: &spacehound::growth_compare::GrowthReport) {
         }
     }
 
-    println!("\n文件变化：");
+    let _ = writeln!(output, "\n文件变化：");
     if report.file_changes.is_empty() {
-        println!("  （没有文件新增、删除或大小变化）");
+        let _ = writeln!(output, "  （没有文件新增、删除或大小变化）");
     } else {
+        let _ = writeln!(
+            output,
+            "  {:<8}  {:>16}  {:>16}  {:>14}  路径",
+            "变化类型", "之前大小（字节）", "当前大小（字节）", "变化（字节）"
+        );
         for change in &report.file_changes {
-            let (kind, old_size, new_size) = match (change.previous_size, change.current_size) {
-                (None, Some(size)) => ("新增", "—".to_owned(), format_bytes(size)),
-                (Some(size), None) => ("删除", format_bytes(size), "—".to_owned()),
-                (Some(old), Some(new)) => ("大小变化", format_bytes(old), format_bytes(new)),
+            let kind = match (change.previous_size, change.current_size) {
+                (None, Some(_)) => "新增",
+                (Some(_), None) => "删除",
+                (Some(_), Some(_)) => "大小变化",
                 (None, None) => continue,
             };
-            println!(
-                "  {:<8}  {} → {}  {}",
+            let previous_size = change
+                .previous_size
+                .map_or_else(|| "—".to_owned(), |size| size.to_string());
+            let current_size = change
+                .current_size
+                .map_or_else(|| "—".to_owned(), |size| size.to_string());
+            let _ = writeln!(
+                output,
+                "  {:<8}  {:>16}  {:>16}  {:>+14}  {}",
                 kind,
-                old_size,
-                new_size,
+                previous_size,
+                current_size,
+                change.delta,
                 change.path.display()
             );
         }
     }
 
     if !report.incomplete_directories.is_empty() {
-        println!("\n未完整扫描的目录（这些位置不推断文件已删除）：");
+        let _ = writeln!(output, "\n未完整扫描的目录（这些位置不推断文件已删除）：");
         for path in &report.incomplete_directories {
-            println!("  {}", path.display());
+            let _ = writeln!(output, "  {}", path.display());
         }
     }
+
+    output
+}
+
+fn growth_comparison_json(report: &spacehound::growth_compare::GrowthReport) -> String {
+    let mut output = String::new();
+    let _ = writeln!(output, "{{");
+    let _ = writeln!(
+        output,
+        "  \"root\": {},",
+        json_string(&report.root.display().to_string())
+    );
+    let _ = writeln!(output, "  \"old_total_bytes\": {},", report.old_total_bytes);
+    let _ = writeln!(
+        output,
+        "  \"current_total_bytes\": {},",
+        report.current_total_bytes
+    );
+    let _ = writeln!(output, "  \"total_delta\": {},", report.total_delta);
+    let _ = writeln!(output, "  \"directories\": [");
+    for (index, change) in report.directories.iter().enumerate() {
+        let comma = if index + 1 == report.directories.len() {
+            ""
+        } else {
+            ","
+        };
+        let _ = writeln!(
+            output,
+            "    {{\"path\": {}, \"previous_size\": {}, \"current_size\": {}, \"delta\": {}}}{}",
+            json_string(&change.path.display().to_string()),
+            change.previous_size,
+            change.current_size,
+            change.delta,
+            comma
+        );
+    }
+    let _ = writeln!(output, "  ],");
+    let _ = writeln!(output, "  \"file_changes\": [");
+    for (index, change) in report.file_changes.iter().enumerate() {
+        let kind = match (change.previous_size, change.current_size) {
+            (None, Some(_)) => "新增",
+            (Some(_), None) => "删除",
+            (Some(_), Some(_)) => "大小变化",
+            (None, None) => continue,
+        };
+        let comma = if index + 1 == report.file_changes.len() {
+            ""
+        } else {
+            ","
+        };
+        let _ = writeln!(
+            output,
+            "    {{\"type\": {}, \"path\": {}, \"previous_size\": {}, \"current_size\": {}, \"delta\": {}}}{}",
+            json_string(kind),
+            json_string(&change.path.display().to_string()),
+            json_optional_u64(change.previous_size),
+            json_optional_u64(change.current_size),
+            change.delta,
+            comma
+        );
+    }
+    let _ = writeln!(output, "  ],");
+    let _ = writeln!(output, "  \"incomplete_directories\": [");
+    for (index, path) in report.incomplete_directories.iter().enumerate() {
+        let comma = if index + 1 == report.incomplete_directories.len() {
+            ""
+        } else {
+            ","
+        };
+        let _ = writeln!(
+            output,
+            "    {}{}",
+            json_string(&path.display().to_string()),
+            comma
+        );
+    }
+    let _ = writeln!(output, "  ]");
+    let _ = writeln!(output, "}}");
+    output
+}
+
+fn json_optional_u64(value: Option<u64>) -> String {
+    value.map_or_else(|| "null".to_owned(), |size| size.to_string())
+}
+
+fn json_string(value: &str) -> String {
+    let mut escaped = String::with_capacity(value.len() + 2);
+    escaped.push('"');
+    for character in value.chars() {
+        match character {
+            '"' => escaped.push_str("\\\""),
+            '\\' => escaped.push_str("\\\\"),
+            '\u{08}' => escaped.push_str("\\b"),
+            '\u{0c}' => escaped.push_str("\\f"),
+            '\n' => escaped.push_str("\\n"),
+            '\r' => escaped.push_str("\\r"),
+            '\t' => escaped.push_str("\\t"),
+            character if character <= '\u{1f}' => {
+                let _ = write!(escaped, "\\u{:04x}", character as u32);
+            }
+            character => escaped.push(character),
+        }
+    }
+    escaped.push('"');
+    escaped
 }
 
 fn format_timestamp(timestamp: u64) -> String {
