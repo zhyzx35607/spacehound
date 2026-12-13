@@ -223,7 +223,8 @@ fn handle_connection(
                     return respond(
                         &mut stream,
                         "400 Bad Request",
-                        "只能比较此扫描目录中已保存的具名快照，或将当前选择为本次实时扫描。".to_owned(),
+                        "只能比较此扫描目录中已保存的具名快照，或将当前选择为本次实时扫描。"
+                            .to_owned(),
                         "text/plain; charset=utf-8",
                         "",
                     );
@@ -546,17 +547,19 @@ fn page(
             Ok(Some((previous, current))) => render_comparison_page(
                 root,
                 &report,
-                &previous,
-                &current,
-                &named_snapshots,
-                Some(old_name),
-                Some(new_name),
-                &format!("与具名快照“{old_name}”和“{new_name}”比较。"),
-                "无法比较具名快照",
-                query,
-                age_filters,
-                growth_filters,
-                age_now,
+                ComparisonPageOptions {
+                    previous: &previous,
+                    current: &current,
+                    named_snapshots: &named_snapshots,
+                    selected_old: Some(old_name),
+                    selected_new: Some(new_name),
+                    description: &format!("与具名快照“{old_name}”和“{new_name}”比较。"),
+                    error_label: "无法比较具名快照",
+                    query,
+                    age_filters,
+                    growth_filters,
+                    age_now,
+                },
             ),
             Ok(None) => render_page(
                 root,
@@ -597,17 +600,19 @@ fn page(
         return render_comparison_page(
             root,
             &report,
-            previous,
-            &current,
-            &named_snapshots,
-            None,
-            None,
-            "与已加载快照比较。",
-            "无法比较快照",
-            query,
-            age_filters,
-            growth_filters,
-            age_now,
+            ComparisonPageOptions {
+                previous,
+                current: &current,
+                named_snapshots: &named_snapshots,
+                selected_old: None,
+                selected_new: None,
+                description: "与已加载快照比较。",
+                error_label: "无法比较快照",
+                query,
+                age_filters,
+                growth_filters,
+                age_now,
+            },
         );
     }
     render_page(
@@ -628,22 +633,26 @@ fn page(
     )
 }
 
+struct ComparisonPageOptions<'a> {
+    previous: &'a Snapshot,
+    current: &'a Snapshot,
+    named_snapshots: &'a [NamedSnapshot],
+    selected_old: Option<&'a str>,
+    selected_new: Option<&'a str>,
+    description: &'a str,
+    error_label: &'a str,
+    query: &'a std::collections::HashMap<String, String>,
+    age_filters: &'a FileAgeFilters,
+    growth_filters: &'a GrowthFilters,
+    age_now: SystemTime,
+}
+
 fn render_comparison_page(
     root: &Path,
     report: &ScanReport,
-    previous: &Snapshot,
-    current: &Snapshot,
-    named_snapshots: &[NamedSnapshot],
-    selected_old: Option<&str>,
-    selected_new: Option<&str>,
-    description: &str,
-    comparison_error_label: &str,
-    query: &std::collections::HashMap<String, String>,
-    age_filters: &FileAgeFilters,
-    growth_filters: &GrowthFilters,
-    age_now: SystemTime,
+    options: ComparisonPageOptions<'_>,
 ) -> String {
-    let growth = match growth_compare::compare(previous, current) {
+    let growth = match growth_compare::compare(options.previous, options.current) {
         Ok(growth) => growth,
         Err(error) => {
             return render_page(
@@ -651,20 +660,20 @@ fn render_comparison_page(
                 report,
                 None,
                 PageOptions {
-                    notice: Some(&format!("{comparison_error_label}：{error}")),
-                    named_snapshots,
-                    selected_old,
-                    selected_new,
+                    notice: Some(&format!("{}：{error}", options.error_label)),
+                    named_snapshots: options.named_snapshots,
+                    selected_old: options.selected_old,
+                    selected_new: options.selected_new,
                     selected_change_dir: None,
                     growth_description: None,
-                    growth_filters,
-                    age_filters,
-                    age_now,
+                    growth_filters: options.growth_filters,
+                    age_filters: options.age_filters,
+                    age_now: options.age_now,
                 },
             )
         }
     };
-    let (selected_change_dir, notice) = match query.get("change_dir") {
+    let (selected_change_dir, notice) = match options.query.get("change_dir") {
         Some(value) => {
             let path = Path::new(value);
             if path.starts_with(root)
@@ -683,14 +692,14 @@ fn render_comparison_page(
         Some(&growth),
         PageOptions {
             notice,
-            named_snapshots,
-            selected_old,
-            selected_new,
+            named_snapshots: options.named_snapshots,
+            selected_old: options.selected_old,
+            selected_new: options.selected_new,
             selected_change_dir,
-            growth_description: Some(description),
-            growth_filters,
-            age_filters,
-            age_now,
+            growth_description: Some(options.description),
+            growth_filters: options.growth_filters,
+            age_filters: options.age_filters,
+            age_now: options.age_now,
         },
     )
 }
@@ -2336,7 +2345,8 @@ fn changes_json(growth: &GrowthReport) -> String {
             json.push(',');
         }
         json.push_str(&format!(
-            "{{\"path\":{},\"previous_size\":{},\"current_size\":{},\"delta\":{}}}",
+            "{{\"type\":{},\"path\":{},\"previous_size\":{},\"current_size\":{},\"delta\":{}}}",
+            json_string(change.status),
             json_string(&change.path.display().to_string()),
             change.previous_size,
             change.current_size,
