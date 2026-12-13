@@ -8,7 +8,7 @@ import subprocess
 import tempfile
 import time
 from pathlib import Path
-from urllib.parse import quote
+from urllib.parse import parse_qs, quote, urlsplit
 
 from playwright.sync_api import sync_playwright
 
@@ -144,6 +144,10 @@ def run_browser_test() -> None:
         resized_growth.write_bytes(b"G" * 29)
         resized_shrink.write_bytes(b"S" * 7)
         deleted_shrink.unlink()
+        nested_growth_root = fixture_root / "浏览器新增目录"
+        nested_growth_file = nested_growth_root / "一级" / "二级" / "深层新增.bin"
+        nested_growth_file.parent.mkdir(parents=True)
+        nested_growth_file.write_bytes(b"n" * 41)
         new_snapshot = create_named_snapshot(fixture_root, "browser-new")
 
         duplicate_result = subprocess.run(
@@ -176,13 +180,14 @@ def run_browser_test() -> None:
         cli_json = json.loads(compare_cli(old_snapshot, new_snapshot, "json"))
         cli_csv = compare_cli(old_snapshot, new_snapshot, "csv")
         cli_table = compare_cli(old_snapshot, new_snapshot, "table")
-        assert cli_json["total_delta"] == 20
-        assert cli_json["current_total_bytes"] - cli_json["old_total_bytes"] == 20
+        assert cli_json["total_delta"] == 61
+        assert cli_json["current_total_bytes"] - cli_json["old_total_bytes"] == 61
         assert {change["path"] for change in cli_json["file_changes"]} == {
             str(added_growth),
             str(resized_growth),
             str(resized_shrink),
             str(deleted_shrink),
+            str(nested_growth_file),
         }
         assert "+37" in cli_table
         assert "-19" in cli_table
@@ -411,6 +416,60 @@ def run_browser_test() -> None:
                         for path in (resized_shrink, deleted_shrink)
                         for row in file_change_rows
                     )
+
+                    page.locator("#change-path").fill(nested_growth_file.name)
+                    with page.expect_navigation(wait_until="domcontentloaded"):
+                        page.locator("#change-path").locator(
+                            "xpath=ancestor::form"
+                        ).locator("button[type=submit]").click()
+                    assert page.locator("#change-path").input_value() == nested_growth_file.name
+                    assert any(
+                        str(nested_growth_file) in row
+                        for row in growth_section.locator("table tbody tr").all_text_contents()
+                    )
+
+                    growth_directory_rows = growth_section.locator(
+                        ".change-grid > section"
+                    ).first.locator("table.growth-directory-table tbody tr").all()
+                    nested_growth_rows = [
+                        row
+                        for row in growth_directory_rows
+                        if row.locator("td.path > a.location-link").inner_text()
+                        == str(nested_growth_root)
+                    ]
+                    assert len(nested_growth_rows) == 1
+                    nested_growth_row = nested_growth_rows[0]
+                    with page.expect_navigation(wait_until="domcontentloaded"):
+                        nested_growth_row.get_by_role("link", name="变化详情").click()
+                    contribution = page.locator(".contribution-detail")
+                    assert str(nested_growth_root) in contribution.inner_text()
+                    first_level_row = contribution.locator("tbody tr").filter(
+                        has_text=str(nested_growth_root / "一级")
+                    )
+                    with page.expect_navigation(wait_until="domcontentloaded"):
+                        first_level_row.get_by_role("link", name="展开变化").click()
+                    contribution = page.locator(".contribution-detail")
+                    second_level_row = contribution.locator("tbody tr").filter(
+                        has_text=str(nested_growth_root / "一级" / "二级")
+                    )
+                    with page.expect_navigation(wait_until="domcontentloaded"):
+                        second_level_row.get_by_role("link", name="展开变化").click()
+                    contribution = page.locator(".contribution-detail")
+                    assert str(nested_growth_file) in contribution.inner_text()
+                    with page.expect_navigation(wait_until="domcontentloaded"):
+                        contribution.get_by_role("link", name="返回增长结果").click()
+                    restored_url = urlsplit(page.url)
+                    restored_query = parse_qs(restored_url.query)
+                    assert restored_url.fragment == "growth-results"
+                    assert restored_query["old"] == ["browser-old"]
+                    assert restored_query["new"] == ["browser-new"]
+                    assert restored_query["change_path"] == [nested_growth_file.name]
+                    assert restored_query["change_direction"] == ["growth"]
+                    assert page.locator("#snapshot-old").input_value() == "browser-old"
+                    assert page.locator("#snapshot-new").input_value() == "browser-new"
+                    assert page.locator("#change-path").input_value() == nested_growth_file.name
+                    assert page.locator("#change-direction").input_value() == "growth"
+                    print("网页变化详情完成两级下钻，并返回原快照、筛选及增长结果位置。")
 
                     tree_list = page.locator(
                         "#folder-treemap > .treemap-level > .treemap-list"

@@ -171,7 +171,7 @@ enum Command {
         #[arg(value_name = "名称")]
         name: String,
     },
-    /// 比较同一路径的两份快照，可导出新增、删除和大小变化文件
+    /// 比较同一扫描路径的两份快照，或将基线快照与当前目录比较
     #[command(
         disable_help_flag = true,
         help_template = "{before-help}{about-with-newline}用法：{usage}\n\n参数：\n{positionals}\n\n选项：\n{options}{after-help}"
@@ -182,13 +182,13 @@ enum Command {
         /// 较早的基线快照
         #[arg(value_name = "旧快照")]
         old_snapshot: PathBuf,
-        /// 较新的当前快照
-        #[arg(value_name = "新快照")]
+        /// 较新的快照或要扫描的当前目录
+        #[arg(value_name = "新快照或目录")]
         new_snapshot: PathBuf,
         /// 比较结果格式
         #[arg(long, value_enum, value_name = "格式")]
         format: Option<CompareFormat>,
-        /// 将比较结果写入文件；未指定格式时导出 CSV
+        /// 将比较结果写入文件；未指定格式时同时导出文件变化 CSV
         #[arg(short, long, value_name = "文件")]
         output: Option<PathBuf>,
     },
@@ -450,8 +450,22 @@ fn main() -> Result<(), Box<dyn Error>> {
             ..
         } => {
             let old = load_snapshot(&old_snapshot)?;
-            let new = load_snapshot(&new_snapshot)?;
+            let scanning_current_directory = new_snapshot.is_dir();
+            let new = if scanning_current_directory {
+                let report = spacehound::scan(&new_snapshot)?;
+                spacehound::snapshots::Snapshot::from_report(&report)
+            } else {
+                load_snapshot(&new_snapshot)?
+            };
             let comparison = spacehound::growth_compare::compare(&old, &new)?;
+            let output = match output {
+                Some(path) if scanning_current_directory => Some(output_path_outside_root(
+                    &comparison.root,
+                    &path,
+                    "比较结果",
+                )?),
+                output => output,
+            };
             if let Some(format) = format {
                 let rendered = match format {
                     CompareFormat::Table => growth_comparison_table(&comparison),
@@ -1260,19 +1274,15 @@ fn print_growth_comparison(report: &spacehound::growth_compare::GrowthReport) {
 fn growth_comparison_table(report: &spacehound::growth_compare::GrowthReport) -> String {
     let mut output = String::new();
     let _ = writeln!(output, "磁盘变化比较：{}", report.root.display());
-    if let Some(root_change) = report
-        .directories
-        .iter()
-        .find(|change| change.path == report.root)
-    {
-        let _ = writeln!(
-            output,
-            "扫描目录净变化：{} · 当前总占用 {}",
-            signed_bytes(root_change.delta),
-            format_bytes(root_change.current_size)
-        );
-    }
+    let _ = writeln!(
+        output,
+        "扫描目录净变化：{} · 当前总占用 {} · 之前总占用 {} · 共同可比较范围",
+        signed_bytes(report.total_delta),
+        format_bytes(report.current_total_bytes),
+        format_bytes(report.old_total_bytes)
+    );
 
+    let _ = writeln!(output, "\n目录大小包含全部后代，父目录和子目录不可相加。");
     let _ = writeln!(output, "\n增长最多的目录：");
     let growth = report
         .directories
@@ -1285,10 +1295,12 @@ fn growth_comparison_table(report: &spacehound::growth_compare::GrowthReport) ->
         for change in growth {
             let _ = writeln!(
                 output,
-                "  {:>10}  当前 {:>10}  {}",
+                "  {:>10}  当前 {:>10}  {}  之前 {:>10}  状态 {}",
                 signed_bytes(change.delta),
                 format_bytes(change.current_size),
-                change.path.display()
+                change.path.display(),
+                format_bytes(change.previous_size),
+                change.status
             );
         }
     }
@@ -1305,10 +1317,12 @@ fn growth_comparison_table(report: &spacehound::growth_compare::GrowthReport) ->
         for change in shrink {
             let _ = writeln!(
                 output,
-                "  {:>10}  当前 {:>10}  {}",
+                "  {:>10}  当前 {:>10}  {}  之前 {:>10}  状态 {}",
                 signed_bytes(change.delta),
                 format_bytes(change.current_size),
-                change.path.display()
+                change.path.display(),
+                format_bytes(change.previous_size),
+                change.status
             );
         }
     }
@@ -1348,7 +1362,10 @@ fn growth_comparison_table(report: &spacehound::growth_compare::GrowthReport) ->
     }
 
     if !report.incomplete_directories.is_empty() {
-        let _ = writeln!(output, "\n未完整扫描的目录（这些位置不推断文件已删除）：");
+        let _ = writeln!(
+            output,
+            "\n未完整扫描的目录（相关文件和目录变化未纳入净变化）："
+        );
         for path in &report.incomplete_directories {
             let _ = writeln!(output, "  {}", path.display());
         }
@@ -1381,7 +1398,8 @@ fn growth_comparison_json(report: &spacehound::growth_compare::GrowthReport) -> 
         };
         let _ = writeln!(
             output,
-            "    {{\"path\": {}, \"previous_size\": {}, \"current_size\": {}, \"delta\": {}}}{}",
+            "    {{\"type\": {}, \"path\": {}, \"previous_size\": {}, \"current_size\": {}, \"delta\": {}}}{}",
+            json_string(change.status),
             json_string(&change.path.display().to_string()),
             change.previous_size,
             change.current_size,

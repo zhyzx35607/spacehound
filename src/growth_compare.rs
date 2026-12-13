@@ -7,6 +7,8 @@ use std::path::{Path, PathBuf};
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct DirectoryChange {
     pub path: PathBuf,
+    /// Based on whether the directory exists in each snapshot.
+    pub status: &'static str,
     pub previous_size: u64,
     pub current_size: u64,
     pub delta: i128,
@@ -85,11 +87,19 @@ pub fn compare(old: &Snapshot, new: &Snapshot) -> io::Result<GrowthReport> {
         .into_iter()
         .filter(|path| !directory_is_affected(path, &uncertain))
         .filter_map(|path| {
-            let previous_size = previous_sizes.get(&path).copied().unwrap_or(0);
-            let current_size = current_sizes.get(&path).copied().unwrap_or(0);
+            let previous_size = previous_sizes.get(&path).copied();
+            let current_size = current_sizes.get(&path).copied();
+            let status = match (previous_size, current_size) {
+                (None, Some(_)) => "新增",
+                (Some(_), None) => "删除",
+                _ => "修改",
+            };
+            let previous_size = previous_size.unwrap_or(0);
+            let current_size = current_size.unwrap_or(0);
             let delta = i128::from(current_size) - i128::from(previous_size);
             (delta != 0).then_some(DirectoryChange {
                 path,
+                status,
                 previous_size,
                 current_size,
                 delta,
@@ -379,6 +389,41 @@ mod tests {
                 (Path::new("/scan/a"), 15, 25),
                 (Path::new("/scan/b"), -20, 0),
                 (Path::new("/scan"), -5, 25),
+            ]
+        );
+    }
+
+    #[test]
+    fn directory_status_uses_presence_even_when_size_is_zero() {
+        let mut old = snapshot(vec![
+            entry("/scan/emptied/file", 8),
+            entry("/scan/deleted/file", 12),
+        ]);
+        old.directories.push(PathBuf::from("/scan/filled"));
+        let mut new = snapshot(vec![
+            entry("/scan/filled/file", 9),
+            entry("/scan/added/file", 11),
+        ]);
+        new.directories.push(PathBuf::from("/scan/emptied"));
+
+        let report = compare(&old, &new).unwrap();
+
+        assert_eq!(
+            report
+                .directories
+                .iter()
+                .map(|change| (
+                    change.path.as_path(),
+                    change.status,
+                    change.previous_size,
+                    change.current_size,
+                ))
+                .collect::<Vec<_>>(),
+            vec![
+                (Path::new("/scan/added"), "新增", 0, 11),
+                (Path::new("/scan/filled"), "修改", 0, 9),
+                (Path::new("/scan/deleted"), "删除", 12, 0),
+                (Path::new("/scan/emptied"), "修改", 8, 0),
             ]
         );
     }
