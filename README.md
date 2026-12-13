@@ -43,6 +43,14 @@ cargo clippy --all-targets --all-features -- -D warnings && cargo test --all-tar
 
 脚本会输出扫描摘要、目录和文件占用，并在末尾报告核对通过；无需准备个人文件或下载样例数据。
 
+### 复制运行扫描示例
+
+在仓库根目录运行以下命令，扫描仓库附带的样例目录：
+
+```sh
+cargo run --locked -- scan examples/filetypes
+```
+
 也可以安装为命令：
 
 ```sh

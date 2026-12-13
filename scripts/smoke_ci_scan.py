@@ -5,6 +5,16 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 
+def format_bytes(size):
+    units = ("B", "KiB", "MiB", "GiB", "TiB")
+    value = float(size)
+    unit = 0
+    while value >= 1024 and unit < len(units) - 1:
+        value /= 1024
+        unit += 1
+    return f"{size} B" if unit == 0 else f"{value:.1f} {units[unit]}"
+
+
 def main():
     with TemporaryDirectory(prefix="spacehound-ci-scan-") as temporary_directory:
         root = Path(temporary_directory).resolve()
@@ -14,6 +24,8 @@ def main():
         large_file = subdirectory / "large.bin"
         small_file.write_bytes(b"small-file")
         large_file.write_bytes(b"large-file-for-scan-smoke")
+        subdirectory_allocated = large_file.stat().st_blocks * 512
+        root_allocated = subdirectory_allocated + small_file.stat().st_blocks * 512
 
         result = subprocess.run(
             [
@@ -39,6 +51,8 @@ def main():
             "总占用 35 B · 2 个文件 · 2 个目录",
             f"  {'35 B':>10}  {root}",
             f"  {'25 B':>10}  {subdirectory}",
+            f"  {format_bytes(root_allocated):>10}  {root}",
+            f"  {format_bytes(subdirectory_allocated):>10}  {subdirectory}",
             f"  {'25 B':>10}  {large_file}",
             f"  {'10 B':>10}  {small_file}",
         )
