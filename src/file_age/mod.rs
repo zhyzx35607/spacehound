@@ -317,6 +317,7 @@ mod tests {
         FileEntry {
             path: PathBuf::from(name),
             size,
+            allocated_size: None,
             modified,
         }
     }

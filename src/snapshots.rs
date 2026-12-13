@@ -185,6 +185,7 @@ pub fn load(path: impl AsRef<Path>) -> io::Result<Snapshot> {
         files.push(FileEntry {
             path: root.join(relative),
             size: u64::from_le_bytes(size),
+            allocated_size: None,
             modified,
         });
     }

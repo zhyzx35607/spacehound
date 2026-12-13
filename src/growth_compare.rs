@@ -130,6 +130,7 @@ pub fn compare(old: &Snapshot, new: &Snapshot) -> io::Result<GrowthReport> {
             None => added_files.push(FileEntry {
                 path: path.clone(),
                 size: *current_size,
+                allocated_size: None,
                 modified: std::time::UNIX_EPOCH,
             }),
             Some(previous_size) if previous_size != current_size => {
@@ -148,6 +149,7 @@ pub fn compare(old: &Snapshot, new: &Snapshot) -> io::Result<GrowthReport> {
             removed_files.push(FileEntry {
                 path: path.clone(),
                 size: *previous_size,
+                allocated_size: None,
                 modified: std::time::UNIX_EPOCH,
             });
         }
@@ -341,6 +343,7 @@ mod tests {
         FileEntry {
             path: PathBuf::from(path),
             size,
+            allocated_size: None,
             modified: std::time::UNIX_EPOCH,
         }
     }

@@ -225,6 +225,7 @@ mod tests {
         .map(|(path, size)| FileEntry {
             path: PathBuf::from(path),
             size,
+            allocated_size: None,
             modified: std::time::UNIX_EPOCH,
         })
         .collect::<Vec<_>>();
@@ -287,6 +288,7 @@ mod tests {
         report.files.push(FileEntry {
             path: path.join("照片.JPG"),
             size: 2,
+            allocated_size: None,
             modified: std::time::UNIX_EPOCH,
         });
         let csv = to_csv(&report);

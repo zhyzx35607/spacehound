@@ -265,6 +265,7 @@ mod tests {
         .map(|(path, size)| FileEntry {
             path: PathBuf::from(path),
             size,
+            allocated_size: None,
             modified: std::time::UNIX_EPOCH,
         })
         .collect::<Vec<_>>();

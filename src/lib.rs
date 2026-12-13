@@ -20,7 +20,26 @@ pub mod web;
 pub struct FileEntry {
     pub path: PathBuf,
     pub size: u64,
+    pub allocated_size: Option<u64>,
     pub modified: SystemTime,
+}
+
+pub(crate) fn allocated_size(metadata: &fs::Metadata) -> Option<u64> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        Some(metadata.blocks().saturating_mul(512))
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        Some(metadata.allocation_size())
+    }
+    #[cfg(not(any(unix, windows)))]
+    {
+        let _ = metadata;
+        None
+    }
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -259,6 +278,7 @@ fn walk(
             files.push(FileEntry {
                 path,
                 size: file_size,
+                allocated_size: allocated_size(&metadata),
                 modified,
             });
             size = size.saturating_add(file_size);

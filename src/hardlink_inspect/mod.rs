@@ -54,6 +54,8 @@ pub struct HardlinkInspection {
     pub target: PathBuf,
     /// The target file's logical size in bytes.
     pub logical_size: u64,
+    /// Filesystem-reported allocated size in bytes, when available.
+    pub allocated_size: Option<u64>,
     /// The filesystem's link count, including links outside the scan root.
     /// This is `None` when the platform exposes identity but not link count.
     pub system_link_count: Option<u64>,
@@ -147,6 +149,7 @@ pub fn inspect(target: impl AsRef<Path>, root: impl AsRef<Path>) -> io::Result<H
         root,
         target,
         logical_size: target_metadata.len(),
+        allocated_size: crate::allocated_size(&target_metadata),
         system_link_count,
         matching_paths,
         links_not_found_under_root,

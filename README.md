@@ -210,6 +210,34 @@ cargo run -- large-files ~/Videos --min-size 104857600 --directory 电影 --type
 
 扩展名不区分大小写，可写成 `.mp4` 或 `mp4`。目录可使用扫描目录下的相对路径或完整路径。省略 `--output` 时，结果显示在终端。
 
+### 查看文件实际分配空间
+
+文件逻辑大小是文件长度；实际分配空间是操作系统和文件系统报告的已分配块或分配大小。稀疏文件、压缩文件，以及支持去重或写时复制的文件系统，都可能使两者差异很大。下面的 Linux/macOS 示例创建逻辑大小为 1 GiB 的稀疏文件和逻辑大小为 8 MiB 的普通文件，并按实际分配空间查看结果：
+
+```sh
+demo_dir=$(mktemp -d)
+trap 'rm -rf "$demo_dir"' EXIT
+truncate -s 1073741824 "$demo_dir/稀疏文件.bin"
+dd if=/dev/urandom of="$demo_dir/普通文件.bin" bs=1048576 count=8
+cargo run -- large-files "$demo_dir" --sort-by allocated
+```
+
+列表按文件系统报告的实际分配空间从大到小排序。常见文件系统上，1 GiB 稀疏文件通常只占少量空间，8 MiB 普通文件通常占用接近 8 MiB；实际结果和分配粒度因文件系统而异。示例目录会在当前 shell 退出时自动清理。
+
+Unix（包括 Linux 和 macOS）扫描时以系统报告的块数乘以 512 字节取得分配空间；Windows 扫描时读取系统提供的分配大小。若平台或文件系统没有提供该元数据，网页会显示“不可用”。网页工作台“大文件筛选”可切换逻辑大小和实际占用，并按所选大小从高到低排序；实际占用筛选的最小值为 0 时仍显示未知文件，设为正数时会排除未知文件。CLI 的 `large-files --sort-by allocated` 排序目前仅支持 Unix；Windows 虽可读取分配大小，但该 CLI 排序选项会报告不支持。
+
+分配空间是系统报告值，不等于删除后实际可回收的磁盘空间；硬链接、共享块、压缩、快照和写时复制等都会影响删除后释放的空间，不能仅凭此值估算某个文件删除后会释放多少空间。
+
+如需在 Linux 上验证 CLI 排序与网页筛选，请在仓库根目录执行以下命令。需要 Rust/Cargo、GNU `stat`、Python 3（含 `venv`）和可运行 Chromium 的系统依赖；命令会在临时虚拟环境安装 Playwright 及 Chromium，并构建 release 版程序：
+
+```sh
+python3 -m venv /tmp/spacehound-allocated-size-venv
+/tmp/spacehound-allocated-size-venv/bin/python -m pip install playwright
+/tmp/spacehound-allocated-size-venv/bin/python -m playwright install chromium
+cargo build --release --locked --bin spacehound
+/tmp/spacehound-allocated-size-venv/bin/python scripts/smoke_allocated_size.py
+```
+
 ### 空目录检查与删除
 
 `empty-folders` 会递归检查指定目录下的子目录（扫描根目录本身不列入结果），列出目录树中不含普通文件的目录。只包含其他空目录的上级目录也会列出，因此结果可能同时包含父目录和子目录。默认只列出结果，不修改文件系统。可将清单导出为 CSV：

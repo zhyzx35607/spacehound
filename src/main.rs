@@ -20,6 +20,12 @@ enum CompareFormat {
     Csv,
 }
 
+#[derive(Clone, Copy, Debug, ValueEnum)]
+enum LargeFilesSortBy {
+    Size,
+    Allocated,
+}
+
 #[derive(Debug, Parser)]
 #[command(
     name = "spacehound",
@@ -219,7 +225,7 @@ enum Command {
         /// 要扫描的目录
         #[arg(value_name = "路径")]
         path: PathBuf,
-        /// 只显示不小于此大小的文件（字节）
+        /// 只显示逻辑大小不小于此值的文件（字节）
         #[arg(long, default_value_t = 0, value_name = "字节")]
         min_size: u64,
         /// 只显示此目录及其子目录中的文件；可用相对扫描目录的路径
@@ -228,6 +234,14 @@ enum Command {
         /// 只显示此扩展名的文件，例如 txt 或 .pdf；无扩展名可用 [无扩展名]
         #[arg(long = "type", value_name = "扩展名")]
         file_type: Option<String>,
+        /// 排序依据：size 为逻辑大小（默认），allocated 为系统提供的实际分配空间；未知值排在末尾
+        #[arg(
+            long = "sort-by",
+            value_enum,
+            default_value = "size",
+            value_name = "方式"
+        )]
+        sort_by: LargeFilesSortBy,
         /// 将匹配结果导出为清理清单 CSV（不会删除文件）
         #[arg(short, long, value_name = "文件")]
         output: Option<PathBuf>,
@@ -505,6 +519,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             min_size,
             directory,
             file_type,
+            sort_by,
             output,
             ..
         } => {
@@ -514,7 +529,14 @@ fn main() -> Result<(), Box<dyn Error>> {
                 directory,
                 file_type,
             };
-            let files = spacehound::large_file_review::filter_files(&report, &filters);
+            let mut files = spacehound::large_file_review::filter_files(&report, &filters);
+            let sort_label = match sort_by {
+                LargeFilesSortBy::Size => "大小从大到小",
+                LargeFilesSortBy::Allocated => {
+                    sort_large_files_by_allocated_size(&mut files);
+                    "实际分配空间从大到小"
+                }
+            };
             if let Some(output) = output {
                 write_cleaning_manifest(
                     &report.root,
@@ -522,25 +544,50 @@ fn main() -> Result<(), Box<dyn Error>> {
                     &spacehound::large_file_review::cleaning_manifest(&files),
                 )?;
                 println!(
-                    "清理候选清单已写入：{}（{} 个文件；不会删除文件，请人工确认后再自行清理）",
+                    "清理候选清单已写入：{}（{} 个文件；按{}排序；CSV 大小_字节字段及 --min-size 筛选均采用逻辑大小，排序仅改变行序；不会删除文件，请人工确认后再自行清理）",
                     output.display(),
                     files.len(),
+                    sort_label,
                 );
             } else if files.is_empty() {
                 println!("没有符合筛选条件的大文件。");
             } else {
                 println!(
-                    "{} 个符合条件的文件（按大小从大到小；不会删除文件）：",
-                    files.len()
+                    "{} 个符合条件的文件（按{}；不会删除文件）：",
+                    files.len(),
+                    sort_label
                 );
-                println!("{:>12}  {:<14}  文件路径", "大小", "类型");
-                for file in files {
-                    println!(
-                        "{:>12}  {:<14}  {}",
-                        format_bytes(file.size),
-                        spacehound::large_file_review::file_type(&file.path),
-                        file.path.display()
-                    );
+                match sort_by {
+                    LargeFilesSortBy::Size => {
+                        println!("{:>12}  {:<14}  文件路径", "大小", "类型");
+                        for file in files {
+                            println!(
+                                "{:>12}  {:<14}  {}",
+                                format_bytes(file.size),
+                                spacehound::large_file_review::file_type(&file.path),
+                                file.path.display()
+                            );
+                        }
+                    }
+                    LargeFilesSortBy::Allocated => {
+                        println!(
+                            "{:>12}  {:>12}  {:<14}  文件路径",
+                            "逻辑大小", "分配大小", "类型"
+                        );
+                        for file in files {
+                            let allocated_size = file
+                                .allocated_size
+                                .map(format_bytes)
+                                .unwrap_or_else(|| "不可用".to_owned());
+                            println!(
+                                "{:>12}  {:>12}  {:<14}  {}",
+                                format_bytes(file.size),
+                                allocated_size,
+                                spacehound::large_file_review::file_type(&file.path),
+                                file.path.display()
+                            );
+                        }
+                    }
                 }
             }
         }
@@ -629,6 +676,15 @@ fn main() -> Result<(), Box<dyn Error>> {
         } => spacehound::web::serve_with_compare(&path, &bind, compare.as_deref())?,
     }
     Ok(())
+}
+
+fn sort_large_files_by_allocated_size(files: &mut [spacehound::FileEntry]) {
+    files.sort_by(|left, right| {
+        right
+            .allocated_size
+            .cmp(&left.allocated_size)
+            .then_with(|| left.path.cmp(&right.path))
+    });
 }
 
 fn output_path_outside_root(root: &Path, output: &Path, description: &str) -> io::Result<PathBuf> {
@@ -771,6 +827,7 @@ fn parse_snapshot_json(contents: &str) -> io::Result<spacehound::snapshots::Snap
             Ok(spacehound::FileEntry {
                 path,
                 size,
+                allocated_size: None,
                 modified,
             })
         })
@@ -1833,5 +1890,49 @@ fn format_bytes(bytes: u64) -> String {
         format!("{bytes} B")
     } else {
         format!("{value:.1} {}", UNITS[unit])
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::sort_large_files_by_allocated_size;
+    use spacehound::FileEntry;
+    use std::path::PathBuf;
+    use std::time::SystemTime;
+
+    fn file(path: &str, allocated_size: Option<u64>) -> FileEntry {
+        FileEntry {
+            path: PathBuf::from(path),
+            size: 0,
+            allocated_size,
+            modified: SystemTime::UNIX_EPOCH,
+        }
+    }
+
+    #[test]
+    fn allocated_sort_uses_cached_size_then_path_and_puts_unknown_last() {
+        let mut files = vec![
+            file("zeta", Some(1024)),
+            file("beta", Some(2048)),
+            file("unknown-z", None),
+            file("alpha", Some(2048)),
+            file("unknown-a", None),
+        ];
+
+        sort_large_files_by_allocated_size(&mut files);
+
+        assert_eq!(
+            files
+                .iter()
+                .map(|file| file.path.as_path())
+                .collect::<Vec<_>>(),
+            [
+                Path::new("alpha"),
+                Path::new("beta"),
+                Path::new("zeta"),
+                Path::new("unknown-a"),
+                Path::new("unknown-z")
+            ]
+        );
     }
 }
