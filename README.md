@@ -35,13 +35,19 @@ cargo build --release --locked --bin spacehound
 
 ### 一键检查并实测扫描
 
-在仓库根目录复制运行以下命令，可依次执行严格 Clippy 检查、全部目标测试，并通过真实 CLI 扫描临时目录，核对两个文件的路径和占用。扫描样例会自动清理：
+在仓库根目录复制运行以下命令，可依次执行严格 Clippy 检查、全部目标测试，并通过真实 CLI 扫描临时目录，核对文件路径、逻辑大小和实际分配占用。扫描样例会自动清理：
 
 ```sh
 cargo clippy --all-targets --all-features -- -D warnings && cargo test --all-targets && python3 scripts/smoke_ci_scan.py
 ```
 
-脚本会输出扫描摘要、目录和文件占用，并在末尾报告核对通过；无需准备个人文件或下载样例数据。
+扫描脚本会输出真实扫描结果，并在末尾报告核对通过；无需准备个人文件或下载样例数据。完整复现 GitHub Actions 的主要命令可运行：
+
+```sh
+cargo fmt --check && cargo clippy --all-targets --all-features -- -D warnings && cargo test --all --locked && cargo build --locked --bin spacehound && python3 scripts/smoke_ci_scan.py
+```
+
+GitHub Actions 还会单独实跑 `examples/duplicates` 硬链接样例，核对重复文件结果以及样例文件内容未被修改。
 
 ### 复制运行扫描示例
 
