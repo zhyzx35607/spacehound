@@ -33,35 +33,15 @@ cargo test --all --locked
 cargo build --release --locked --bin spacehound
 ```
 
-### 用临时目录验证扫描
+### 一键检查并实测扫描
 
-在仓库根目录运行以下命令（需要已安装 Rust 和 Cargo）。首次运行会构建程序；命令创建两份大小已知的文件，不需要先准备下载目录或个人数据，并会自动核对扫描摘要和大文件排行：
+在仓库根目录复制运行以下命令，可依次执行严格 Clippy 检查、全部目标测试，并通过真实 CLI 扫描临时目录，核对两个文件的路径和占用。扫描样例会自动清理：
 
 ```sh
-(
-set -eu
-tmp=$(mktemp -d)
-trap 'find "$tmp" -depth -delete' EXIT
-tmp=$(cd "$tmp" && pwd -P)
-mkdir "$tmp/资料"
-printf 'small-file' > "$tmp/readme.txt"
-printf 'large-file-for-scan-smoke' > "$tmp/资料/large.bin"
-output=$(cargo run --locked --quiet -- scan "$tmp")
-if ! printf '%s\n' "$output" | grep -Fq '总占用 35 B · 2 个文件 · 2 个目录'; then
-    printf '%s\n' "$output" >&2
-    echo '扫描摘要与预期不符' >&2
-    exit 1
-fi
-if ! printf '%s\n' "$output" | grep -F "$tmp/资料/large.bin" | grep -Fq '25 B'; then
-    printf '%s\n' "$output" >&2
-    echo '大文件排行与预期不符' >&2
-    exit 1
-fi
-printf '%s\n' "$output"
-)
+cargo clippy --all-targets --all-features -- -D warnings && cargo test --all-targets && python3 scripts/smoke_ci_scan.py
 ```
 
-预期输出为 `总占用 35 B · 2 个文件 · 2 个目录`。目录数包括扫描根目录和 `资料`。目录排行中，根目录为 35 B，`资料` 为 25 B；大文件排行首项是 25 B 的 `资料/large.bin`。命令退出时会自动清理临时目录。
+脚本会输出扫描摘要、目录和文件占用，并在末尾报告核对通过；无需准备个人文件或下载样例数据。
 
 也可以安装为命令：
 
