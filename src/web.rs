@@ -95,10 +95,29 @@ fn handle_connection(
                     )
                 }
             };
+            let growth_filters = match growth_filters(&query) {
+                Ok(filters) => filters,
+                Err(error) => {
+                    return respond(
+                        &mut stream,
+                        "400 Bad Request",
+                        error,
+                        "text/plain; charset=utf-8",
+                        "",
+                    )
+                }
+            };
             respond(
                 &mut stream,
                 "200 OK",
-                page(root, snapshot, &query, &filters, SystemTime::now()),
+                page(
+                    root,
+                    snapshot,
+                    &query,
+                    &filters,
+                    &growth_filters,
+                    SystemTime::now(),
+                ),
                 "text/html; charset=utf-8",
                 "",
             )
@@ -136,8 +155,20 @@ fn handle_connection(
                 "Content-Disposition: attachment; filename=spacehound-duplicates.csv\r\n",
             )
         }
-        ("GET", "/changes.csv") => {
-            if query.contains_key("old") || query.contains_key("new") {
+        ("GET", "/changes.csv" | "/changes.json") => {
+            let filters = match growth_filters(&query) {
+                Ok(filters) => filters,
+                Err(error) => {
+                    return respond(
+                        &mut stream,
+                        "400 Bad Request",
+                        error,
+                        "text/plain; charset=utf-8",
+                        "",
+                    )
+                }
+            };
+            let comparison = if query.contains_key("old") || query.contains_key("new") {
                 let (Some(old_name), Some(new_name)) = (query.get("old"), query.get("new")) else {
                     return respond(
                         &mut stream,
@@ -168,7 +199,7 @@ fn handle_connection(
                         )
                     }
                 };
-                let comparison = match growth_compare::compare(&pair.0, &pair.1) {
+                match growth_compare::compare(&pair.0, &pair.1) {
                     Ok(comparison) => comparison,
                     Err(error) => {
                         return respond(
@@ -179,33 +210,41 @@ fn handle_connection(
                             "",
                         )
                     }
+                }
+            } else {
+                let Some(previous) = snapshot else {
+                    return respond(
+                        &mut stream,
+                        "409 Conflict",
+                        "请先通过 --compare 加载一个已保存快照。".to_owned(),
+                        "text/plain; charset=utf-8",
+                        "",
+                    );
                 };
-                return respond(
-                    &mut stream,
-                    "200 OK",
-                    change_csv(&comparison),
-                    "text/csv; charset=utf-8",
-                    "Content-Disposition: attachment; filename=spacehound-changes.csv\r\n",
-                );
-            }
-            let Some(previous) = snapshot else {
-                return respond(
-                    &mut stream,
-                    "409 Conflict",
-                    "请先通过 --compare 加载一个已保存快照。".to_owned(),
-                    "text/plain; charset=utf-8",
-                    "",
-                );
+                let report = scan(root)?;
+                let current = snapshot_from_report(&report);
+                growth_compare::compare(previous, &current)?
             };
-            let report = scan(root)?;
-            let current = snapshot_from_report(&report);
-            let comparison = growth_compare::compare(previous, &current)?;
+            let comparison = filter_growth(&comparison, &filters);
+            let (body, content_type, filename) = if path == "/changes.json" {
+                (
+                    changes_json(&comparison),
+                    "application/json; charset=utf-8",
+                    "spacehound-changes.json",
+                )
+            } else {
+                (
+                    growth_compare::changes_csv(&comparison),
+                    "text/csv; charset=utf-8",
+                    "spacehound-changes.csv",
+                )
+            };
             respond(
                 &mut stream,
                 "200 OK",
-                change_csv(&comparison),
-                "text/csv; charset=utf-8",
-                "Content-Disposition: attachment; filename=spacehound-changes.csv\r\n",
+                body,
+                content_type,
+                &format!("Content-Disposition: attachment; filename={filename}\r\n"),
             )
         }
         ("POST", "/large-files.csv") => {
@@ -276,6 +315,7 @@ fn page(
     snapshot: Option<&Snapshot>,
     query: &std::collections::HashMap<String, String>,
     age_filters: &FileAgeFilters,
+    growth_filters: &GrowthFilters,
     age_now: SystemTime,
 ) -> String {
     let report = match scan(root) {
@@ -295,7 +335,7 @@ fn page(
                     selected_old: query.get("old").map(String::as_str),
                     selected_new: query.get("new").map(String::as_str),
                     growth_description: None,
-                    csv_url: None,
+                    growth_filters,
                     age_filters,
                     age_now,
                 },
@@ -316,7 +356,7 @@ fn page(
                     selected_old: old_name,
                     selected_new: new_name,
                     growth_description: None,
-                    csv_url: None,
+                    growth_filters,
                     age_filters,
                     age_now,
                 },
@@ -335,7 +375,7 @@ fn page(
                             selected_old: Some(old_name),
                             selected_new: Some(new_name),
                             growth_description: Some(&format!("与具名快照“{old_name}”和“{new_name}”比较。目录路径可点击并展开本次扫描中的对应位置。")),
-                            csv_url: Some(&snapshot_compare_url(old_name, new_name)),
+                            growth_filters,
                             age_filters,
                             age_now,
                         },
@@ -350,7 +390,7 @@ fn page(
                             selected_old: Some(old_name),
                             selected_new: Some(new_name),
                             growth_description: None,
-                            csv_url: None,
+                            growth_filters,
                             age_filters,
                             age_now,
                         },
@@ -367,7 +407,7 @@ fn page(
                     selected_old: Some(old_name),
                     selected_new: Some(new_name),
                     growth_description: None,
-                    csv_url: None,
+                    growth_filters,
                     age_filters,
                     age_now,
                 },
@@ -382,7 +422,7 @@ fn page(
                     selected_old: Some(old_name),
                     selected_new: Some(new_name),
                     growth_description: None,
-                    csv_url: None,
+                    growth_filters,
                     age_filters,
                     age_now,
                 },
@@ -405,7 +445,7 @@ fn page(
                             selected_old: None,
                             selected_new: None,
                             growth_description: None,
-                            csv_url: None,
+                            growth_filters,
                             age_filters,
                             age_now,
                         },
@@ -427,7 +467,7 @@ fn page(
             growth_description: Some(
                 "与已加载快照比较；目录路径可点击并展开本次扫描中的对应位置。",
             ),
-            csv_url: Some("/changes.csv"),
+            growth_filters,
             age_filters,
             age_now,
         },
@@ -463,12 +503,148 @@ fn load_named_pair(
     Ok(Some((old, new)))
 }
 
-fn snapshot_compare_url(old_name: &str, new_name: &str) -> String {
-    format!(
-        "/changes.csv?old={}&new={}",
-        percent_encode_component(old_name),
-        percent_encode_component(new_name)
-    )
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum GrowthDirection {
+    All,
+    Growth,
+    Shrink,
+}
+
+impl GrowthDirection {
+    fn key(self) -> &'static str {
+        match self {
+            Self::All => "all",
+            Self::Growth => "growth",
+            Self::Shrink => "shrink",
+        }
+    }
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+struct GrowthFilters {
+    path: String,
+    direction: GrowthDirection,
+}
+
+fn growth_filters(
+    query: &std::collections::HashMap<String, String>,
+) -> Result<GrowthFilters, String> {
+    let path = query
+        .get("change_path")
+        .map(|value| value.trim().to_owned())
+        .unwrap_or_default();
+    let direction = match query.get("change_direction").map(String::as_str) {
+        None | Some("") | Some("all") => GrowthDirection::All,
+        Some("growth") => GrowthDirection::Growth,
+        Some("shrink") => GrowthDirection::Shrink,
+        Some(_) => return Err("变化方向必须是 all、growth 或 shrink。".to_owned()),
+    };
+    Ok(GrowthFilters { path, direction })
+}
+
+fn filter_growth(growth: &GrowthReport, filters: &GrowthFilters) -> GrowthReport {
+    let matches = |change: &growth_compare::FileChange| {
+        let path_matches = filters.path.is_empty()
+            || change
+                .path
+                .display()
+                .to_string()
+                .to_lowercase()
+                .contains(&filters.path.to_lowercase());
+        let direction_matches = match filters.direction {
+            GrowthDirection::All => true,
+            GrowthDirection::Growth => match (change.previous_size, change.current_size) {
+                (None, Some(_)) => true,
+                (Some(_), None) => false,
+                (Some(_), Some(_)) => change.delta > 0,
+                (None, None) => false,
+            },
+            GrowthDirection::Shrink => match (change.previous_size, change.current_size) {
+                (None, Some(_)) => false,
+                (Some(_), None) => true,
+                (Some(_), Some(_)) => change.delta < 0,
+                (None, None) => false,
+            },
+        };
+        path_matches && direction_matches
+    };
+    let mut filtered = growth.clone();
+    filtered.file_changes.retain(matches);
+    filtered.new_files.retain(|file| {
+        filters.path.is_empty()
+            || file
+                .path
+                .display()
+                .to_string()
+                .to_lowercase()
+                .contains(&filters.path.to_lowercase())
+    });
+    if filters.direction == GrowthDirection::Shrink {
+        filtered.new_files.clear();
+    }
+    filtered.added_files.retain(|file| {
+        filters.direction != GrowthDirection::Shrink
+            && (filters.path.is_empty()
+                || file
+                    .path
+                    .display()
+                    .to_string()
+                    .to_lowercase()
+                    .contains(&filters.path.to_lowercase()))
+    });
+    filtered.removed_files.retain(|file| {
+        filters.direction != GrowthDirection::Growth
+            && (filters.path.is_empty()
+                || file
+                    .path
+                    .display()
+                    .to_string()
+                    .to_lowercase()
+                    .contains(&filters.path.to_lowercase()))
+    });
+    filtered.resized_files.retain(|change| {
+        let path_matches = filters.path.is_empty()
+            || change
+                .path
+                .display()
+                .to_string()
+                .to_lowercase()
+                .contains(&filters.path.to_lowercase());
+        let direction_matches = match filters.direction {
+            GrowthDirection::All => true,
+            GrowthDirection::Growth => change.delta > 0,
+            GrowthDirection::Shrink => change.delta < 0,
+        };
+        path_matches && direction_matches
+    });
+    filtered
+}
+
+fn changes_export_url(
+    format: &str,
+    old_name: Option<&str>,
+    new_name: Option<&str>,
+    filters: &GrowthFilters,
+) -> String {
+    let mut parameters = Vec::new();
+    if let (Some(old_name), Some(new_name)) = (old_name, new_name) {
+        parameters.push(format!("old={}", percent_encode_component(old_name)));
+        parameters.push(format!("new={}", percent_encode_component(new_name)));
+    }
+    if !filters.path.is_empty() {
+        parameters.push(format!(
+            "change_path={}",
+            percent_encode_component(&filters.path)
+        ));
+    }
+    if filters.direction != GrowthDirection::All {
+        parameters.push(format!("change_direction={}", filters.direction.key()));
+    }
+    if parameters.is_empty() {
+        format!("/changes.{format}")
+    } else {
+        format!("/changes.{format}?{}", parameters.join("&"))
+    }
 }
 
 fn snapshot_from_report(report: &ScanReport) -> Snapshot {
@@ -750,7 +926,7 @@ struct PageOptions<'a> {
     selected_old: Option<&'a str>,
     selected_new: Option<&'a str>,
     growth_description: Option<&'a str>,
-    csv_url: Option<&'a str>,
+    growth_filters: &'a GrowthFilters,
     age_filters: &'a FileAgeFilters,
     age_now: SystemTime,
 }
@@ -761,6 +937,7 @@ fn render_page(
     growth: Option<&GrowthReport>,
     options: PageOptions<'_>,
 ) -> String {
+    let filtered_growth = growth.map(|growth| filter_growth(growth, options.growth_filters));
     let mut html = String::from(
         r#"<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Spacehound 磁盘空间工作台</title><style>
 *{box-sizing:border-box}body{margin:0;background:#f3f5f7;color:#202a33;font:15px/1.55 system-ui,-apple-system,"Segoe UI",sans-serif}header{background:#172b3a;color:#fff;padding:24px max(24px,calc((100% - 1100px)/2))}header h1{margin:0 0 5px;font-size:25px}header p{margin:0;color:#c8d6df;overflow-wrap:anywhere}main{max-width:1100px;margin:22px auto;padding:0 20px}.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px}.card,section{background:#fff;border:1px solid #dce2e7;border-radius:9px;padding:16px;margin-bottom:16px}.card strong{display:block;font-size:21px}.card span,.muted{color:#687782}.card span{font-size:13px}h2{font-size:19px;margin:0 0 12px}h3{font-size:16px;margin:0}input[type=search],input[type=number],select{padding:9px;border:1px solid #bac5ce;border-radius:6px;max-width:100%;background:#fff}button,.button{border:0;border-radius:6px;padding:8px 11px;background:#176b87;color:#fff;font:inherit;font-size:13px;font-weight:650;cursor:pointer}.button{display:inline-block;text-decoration:none;font-size:15px;padding:10px 15px}table{width:100%;border-collapse:collapse;margin-top:12px}th,td{text-align:left;padding:9px;border-bottom:1px solid #e6eaed;vertical-align:top}th{font-size:13px;color:#596a76}td.path{overflow-wrap:anywhere;font-family:ui-monospace,monospace;font-size:13px}details{padding:7px 0 7px 14px}summary{cursor:pointer;overflow-wrap:anywhere}.tree ul{list-style:none;padding-left:15px;margin:4px 0}.tree li{padding:3px 0;overflow-wrap:anywhere}.file{font-family:ui-monospace,monospace;font-size:13px}.controls{display:flex;flex-wrap:wrap;gap:9px;align-items:center;margin:10px 0}.group{border-top:1px solid #e6eaed;padding:12px 0}.group[hidden],tr[hidden]{display:none}.group summary{display:flex;gap:12px;align-items:baseline;flex-wrap:wrap}.group-file{display:flex;gap:8px;align-items:flex-start;padding:7px 0;overflow-wrap:anywhere}.group-file .path{min-width:0;flex:1;overflow-wrap:anywhere}.type-category{border-top:1px solid #e6eaed;padding:12px 0}.type-category>summary{display:flex;gap:12px;align-items:baseline;flex-wrap:wrap}.type-extension{margin-left:8px;border-left:2px solid #e6eaed}.type-file-table td.path{min-width:220px}.large-table-wrap{overflow-x:auto}.large-table{min-width:720px}.large-select{width:18px;height:18px}.copy-notice{min-height:1.5em;color:#28613b}.warning{color:#7c4922;font-size:13px}@media(max-width:650px){main{padding:0 12px}}
@@ -792,6 +969,7 @@ fn render_page(
         options.named_snapshots,
         options.selected_old,
         options.selected_new,
+        options.growth_filters,
     );
     html.push_str("<div class=\"cards\">");
     let (duplicate_bytes, reclaimable_bytes) = duplicate_totals(report);
@@ -820,7 +998,7 @@ fn render_page(
     render_folder_treemap(&mut html, root, report);
     render_file_age(&mut html, report, options.age_filters, options.age_now);
 
-    if let Some(growth) = growth {
+    if let Some(growth) = filtered_growth.as_ref() {
         render_growth(
             &mut html,
             growth,
@@ -828,7 +1006,21 @@ fn render_page(
             options
                 .growth_description
                 .unwrap_or("与已保存快照比较；目录路径可点击并展开本次扫描中的对应位置。"),
-            options.csv_url.unwrap_or("/changes.csv"),
+            &changes_export_url(
+                "csv",
+                options.selected_old,
+                options.selected_new,
+                options.growth_filters,
+            ),
+            &changes_export_url(
+                "json",
+                options.selected_old,
+                options.selected_new,
+                options.growth_filters,
+            ),
+            options.growth_filters,
+            options.selected_old,
+            options.selected_new,
         );
     }
 
@@ -1381,6 +1573,7 @@ fn render_snapshot_selector(
     snapshots: &[NamedSnapshot],
     selected_old: Option<&str>,
     selected_new: Option<&str>,
+    growth_filters: &GrowthFilters,
 ) {
     html.push_str("<section id=\"snapshot-comparison\"><h2>具名快照比较</h2><p class=\"muted\">选择此扫描目录中已保存的快照，比较两个时间点的文件变化。快照可通过命令行的 <code>snapshot --name</code> 创建。</p>");
     if snapshots.is_empty() {
@@ -1391,7 +1584,11 @@ fn render_snapshot_selector(
     render_snapshot_options(html, snapshots, selected_old);
     html.push_str("</select><label for=\"snapshot-new\">当前</label><select id=\"snapshot-new\" name=\"new\" required><option value=\"\">请选择快照</option>");
     render_snapshot_options(html, snapshots, selected_new);
-    html.push_str("</select><button type=\"submit\">比较快照</button></form></section>");
+    html.push_str(&format!(
+        "</select><input type=\"hidden\" name=\"change_path\" value=\"{}\"><input type=\"hidden\" name=\"change_direction\" value=\"{}\"><button type=\"submit\">比较快照</button></form></section>",
+        escape(&growth_filters.path),
+        growth_filters.direction.key()
+    ));
 }
 
 fn render_snapshot_options(html: &mut String, snapshots: &[NamedSnapshot], selected: Option<&str>) {
@@ -1417,15 +1614,40 @@ fn render_growth(
     report: &ScanReport,
     description: &str,
     csv_url: &str,
+    json_url: &str,
+    filters: &GrowthFilters,
+    selected_old: Option<&str>,
+    selected_new: Option<&str>,
 ) {
     let total = growth
         .directories
         .iter()
         .find(|change| change.path == growth.root);
     html.push_str(&format!(
-        "<section><h2>增长与缩减</h2><p class=\"muted\">{}</p><p><a class=\"button\" href=\"{}\">下载变化清单 CSV</a></p>",
+        "<section><h2>增长与缩减</h2><p class=\"muted\">{}</p><p><a class=\"button\" href=\"{}\">下载变化清单 CSV</a> <a class=\"button\" href=\"{}\">下载变化清单 JSON</a></p>",
         escape(description),
-        escape(csv_url)
+        escape(csv_url),
+        escape(json_url)
+    ));
+    html.push_str("<form method=\"get\" action=\"/\" class=\"controls\">");
+    if let Some(old_name) = selected_old {
+        html.push_str(&format!(
+            "<input type=\"hidden\" name=\"old\" value=\"{}\">",
+            escape(old_name)
+        ));
+    }
+    if let Some(new_name) = selected_new {
+        html.push_str(&format!(
+            "<input type=\"hidden\" name=\"new\" value=\"{}\">",
+            escape(new_name)
+        ));
+    }
+    html.push_str(&format!(
+        "<label for=\"change-path\">文件路径筛选</label><input id=\"change-path\" name=\"change_path\" type=\"search\" value=\"{}\" placeholder=\"输入文件名或路径\"><label for=\"change-direction\">变化方向</label><select id=\"change-direction\" name=\"change_direction\"><option value=\"all\"{}>全部变化</option><option value=\"growth\"{}>增长</option><option value=\"shrink\"{}>缩减</option></select><button type=\"submit\">筛选变化</button></form>",
+        escape(&filters.path),
+        if filters.direction == GrowthDirection::All { " selected" } else { "" },
+        if filters.direction == GrowthDirection::Growth { " selected" } else { "" },
+        if filters.direction == GrowthDirection::Shrink { " selected" } else { "" }
     ));
     if let Some(total) = total {
         html.push_str(&format!(
@@ -1661,8 +1883,28 @@ fn render_duplicate_group(html: &mut String, index: usize, group: &DuplicateGrou
     html.push_str("</details>");
 }
 
-fn change_csv(growth: &GrowthReport) -> String {
-    let mut csv = String::from("\u{feff}变化,之前大小_字节,当前大小_字节,变化字节,文件路径\r\n");
+fn changes_json(growth: &GrowthReport) -> String {
+    let mut json = format!(
+        "{{\"root\":{},\"old_total_bytes\":{},\"current_total_bytes\":{},\"total_delta\":{},\"directories\":[",
+        json_string(&growth.root.display().to_string()),
+        growth.old_total_bytes,
+        growth.current_total_bytes,
+        growth.total_delta
+    );
+    for (index, change) in growth.directories.iter().enumerate() {
+        if index > 0 {
+            json.push(',');
+        }
+        json.push_str(&format!(
+            "{{\"path\":{},\"previous_size\":{},\"current_size\":{},\"delta\":{}}}",
+            json_string(&change.path.display().to_string()),
+            change.previous_size,
+            change.current_size,
+            change.delta
+        ));
+    }
+    json.push_str("],\"file_changes\":[");
+    let mut file_change_count = 0;
     for change in &growth.file_changes {
         let kind = match (change.previous_size, change.current_size) {
             (None, Some(_)) => "新增",
@@ -1670,25 +1912,53 @@ fn change_csv(growth: &GrowthReport) -> String {
             (Some(_), Some(_)) => "大小变化",
             (None, None) => continue,
         };
-        csv.push_str(&format!(
-            "{kind},{},{},{},{}\r\n",
+        if file_change_count > 0 {
+            json.push(',');
+        }
+        json.push_str(&format!(
+            "{{\"type\":{},\"path\":{},\"previous_size\":{},\"current_size\":{},\"delta\":{}}}",
+            json_string(kind),
+            json_string(&change.path.display().to_string()),
             change
                 .previous_size
-                .map(|size| size.to_string())
-                .unwrap_or_default(),
+                .map_or_else(|| "null".to_owned(), |size| size.to_string()),
             change
                 .current_size
-                .map(|size| size.to_string())
-                .unwrap_or_default(),
-            change.delta,
-            csv_field(&change.path.display().to_string())
+                .map_or_else(|| "null".to_owned(), |size| size.to_string()),
+            change.delta
         ));
+        file_change_count += 1;
     }
-    csv
+    json.push_str("],\"incomplete_directories\":[");
+    for (index, path) in growth.incomplete_directories.iter().enumerate() {
+        if index > 0 {
+            json.push(',');
+        }
+        json.push_str(&json_string(&path.display().to_string()));
+    }
+    json.push_str("]}");
+    json
 }
 
-fn csv_field(value: &str) -> String {
-    format!("\"{}\"", value.replace('"', "\"\""))
+fn json_string(value: &str) -> String {
+    let mut encoded = String::from("\"");
+    for character in value.chars() {
+        match character {
+            '"' => encoded.push_str("\\\""),
+            '\\' => encoded.push_str("\\\\"),
+            '\u{0008}' => encoded.push_str("\\b"),
+            '\u{000C}' => encoded.push_str("\\f"),
+            '\n' => encoded.push_str("\\n"),
+            '\r' => encoded.push_str("\\r"),
+            '\t' => encoded.push_str("\\t"),
+            character if character.is_control() => {
+                encoded.push_str(&format!("\\u{:04x}", character as u32));
+            }
+            character => encoded.push(character),
+        }
+    }
+    encoded.push('"');
+    encoded
 }
 
 fn escape(value: &str) -> String {
@@ -1717,11 +1987,11 @@ fn human_bytes(bytes: u64) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{csv_field, escape};
+    use super::{escape, json_string};
 
     #[test]
-    fn csv_escapes_quotes_and_html_is_escaped() {
-        assert_eq!(csv_field("a,\"b\""), "\"a,\"\"b\"\"\"");
+    fn json_and_html_are_escaped() {
+        assert_eq!(json_string("a,\"b\""), "\"a,\\\"b\\\"\"");
         assert_eq!(escape("<a&\"b\">"), "&lt;a&amp;&quot;b&quot;&gt;");
     }
 }

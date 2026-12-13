@@ -14,7 +14,7 @@ Spacehound 在本机扫描目录，帮助你查看空间占用、定位大文件
 - 在本地网页中浏览扫描结果和快照差异，按空间变化查看目录，并下载变化清单。
 - 将无法读取的目录标记为未完整扫描，避免把扫描遗漏误判为文件全部删除。
 
-快照保存扫描根目录、扫描时间和文件路径及大小。比较要求两份快照对应同一个扫描根目录。清单用于检查空间变化，不会触发清理操作。
+快照保存扫描根目录、扫描时间、目录信息，以及文件路径、大小和最后修改时间。`.snapshot` 是 Spacehound 自有的二进制、平台相关格式，不是 JSON 或 CSV 导出文件；比较要求两份快照对应同一个扫描根目录，并由兼容的平台读取。清单用于检查空间变化，不会触发清理操作。
 
 ## 安装与运行
 
@@ -34,6 +34,33 @@ spacehound scan ~/Downloads
 ```
 
 ## 保存与比较扫描快照
+
+### 快速演示
+
+在仓库根目录运行以下命令。示例安装当前仓库版本，创建一个临时扫描目录，分别保存 JSON 快照和供网页选择的具名快照，并比较前后变化：
+
+```sh
+cargo install --path .
+demo_dir=$(mktemp -d)
+mkdir -p "$demo_dir/data"
+dd if=/dev/zero of="$demo_dir/data/baseline.bin" bs=1024 count=64
+spacehound scan "$demo_dir/data" --output "$demo_dir/before.json"
+spacehound snapshot "$demo_dir/data" --name before
+dd if=/dev/zero of="$demo_dir/data/added.bin" bs=1024 count=64
+spacehound scan "$demo_dir/data" --output "$demo_dir/after.json"
+spacehound snapshot "$demo_dir/data" --name current
+spacehound compare "$demo_dir/before.json" "$demo_dir/after.json" --format table
+```
+
+`dd` 命令各创建一个 64 KiB（64 × 1024 字节）文件。`.json` 扩展名使 `scan --output` 保存 JSON 格式快照；JSON 快照和其他显式指定的快照文件都必须位于扫描目录之外。`snapshot --name` 则保存网页具名快照，供网页中的“之前”和“当前”选择器使用。`compare --format table` 将两份 JSON 快照比较结果以表格显示；也可选择其他输出格式：
+
+```sh
+spacehound compare "$demo_dir/before.json" "$demo_dir/after.json" --format table
+spacehound compare "$demo_dir/before.json" "$demo_dir/after.json" --format json
+spacehound compare "$demo_dir/before.json" "$demo_dir/after.json" --format csv --output "$demo_dir/changes.csv"
+```
+
+`--format` 支持 `table`、`json` 和 `csv`；省略时默认显示表格。指定 `--format` 而不指定 `--output` 时，所选格式输出到终端；两者都指定时，所选格式写入文件。仅指定 `--output` 而省略 `--format` 时，表格仍显示在终端，文件中导出 CSV。网页中的大文件、文件年龄和重复文件清单提供 CSV 下载；快照比较提供 CSV 和 JSON 变化清单。
 
 为目录保存具名快照。快照存放在扫描目录旁的 Spacehound 隐藏目录中：
 
@@ -166,21 +193,28 @@ CSV 清单按可释放空间从多到少排列，列出组号、单份大小、�
 cargo run -- web ~/Downloads
 ```
 
-重复文件视图会列出每组的所有路径、文件大小和可释放空间，支持按可释放空间或重复占用排序，并可下载 CSV 清单。网页只帮助检查和导出，不会删除或移动文件。
+大文件视图可按最小大小、目录、类型和路径筛选；勾选要核对的项目后，点击“导出所选清理清单”下载 CSV。文件年龄视图可组合目录、大小和日期筛选，再下载当前结果 CSV。重复文件视图列出每组的所有路径、文件大小和可释放空间，支持按可释放空间或重复占用排序，并可下载 CSV 清单。这些清理和明细清单均为 CSV；快照比较另提供 CSV 和 JSON 变化清单。网页只帮助检查和导出，不会删除或移动文件。
 
-终端会显示访问地址，默认仅监听本机 `127.0.0.1:7878`。网页会列出此扫描目录中保存的具名快照；分别选择“之前”和“当前”快照后即可查看两次扫描的差异，展开目录可检查该目录的新增、删除和大小变化文件，并下载当前比较的 CSV 清单：
-
-```sh
-cargo run -- web ~/Downloads
-```
-
-也可以将单份快照传给网页，对比它与本次实时扫描的差异：
+要查看上面演示生成的具名快照，保持同一终端会话中的 `demo_dir` 变量，然后启动网页工作台：
 
 ```sh
-cargo run -- web ~/Downloads --compare 快照文件
+spacehound web "$demo_dir/data"
 ```
 
-比较页面支持查看目录增长与缩减、文件变化，并下载 CSV 变化清单。目录汇总按每个目录的完整树状空间变化展示，父目录汇总已包含子目录，不应将父子行重复相加。网页只在本机提供扫描结果，不会上传文件或执行删除。
+默认仅监听本机 `127.0.0.1:7878`；在浏览器打开终端显示的地址。选择“之前”为 `before`、“当前”为 `current`，点击“比较快照”查看变化。需要时，在“文件路径筛选”和“变化方向”中设置条件，再点击“筛选变化”；使用“下载变化清单 CSV”或“下载变化清单 JSON”导出结果。展开目录还可检查该目录中的文件变化。完成后在运行网页的终端按 `Ctrl+C` 停止服务，并可删除演示临时目录：
+
+```sh
+rm -rf "$demo_dir"
+```
+
+网页也支持加载单份 Spacehound 二进制快照，与本次实时扫描结果比较；此选项不接受前面 `scan --output` 生成的 JSON 快照：
+
+```sh
+spacehound snapshot "$demo_dir/data" --output "$demo_dir/web-reference.snapshot"
+spacehound web "$demo_dir/data" --compare "$demo_dir/web-reference.snapshot"
+```
+
+目录汇总按每个目录的完整树状空间变化展示，父目录汇总已包含子目录，不应将父子行重复相加。网页只在本机提供扫描结果，不会上传文件或执行删除。
 
 ## 示例数据
 

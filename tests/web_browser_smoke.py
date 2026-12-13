@@ -1,4 +1,7 @@
 #!/usr/bin/env python3
+import csv
+import io
+import json
 import socket
 import subprocess
 import tempfile
@@ -9,6 +12,18 @@ from playwright.sync_api import sync_playwright
 
 
 REPOSITORY_ROOT = Path(__file__).resolve().parents[1]
+
+
+def create_named_snapshot(root: Path, name: str) -> None:
+    result = subprocess.run(
+        ["cargo", "run", "--quiet", "--", "snapshot", str(root), "--name", name],
+        cwd=REPOSITORY_ROOT,
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == 0, (
+        f"could not create named snapshot {name!r}: {result.stdout}{result.stderr}"
+    )
 
 
 def create_fixture(root: Path) -> dict[str, Path]:
@@ -71,6 +86,23 @@ def run_browser_test() -> None:
         fixture_root = Path(temp_dir) / "扫描样例"
         fixture_root.mkdir()
         files = create_fixture(fixture_root)
+        comparison_dir = fixture_root / "浏览器比较"
+        comparison_dir.mkdir()
+        resized_growth = comparison_dir / "扩容文件.bin"
+        added_growth = comparison_dir / "新增文件.bin"
+        resized_shrink = comparison_dir / "缩容文件.bin"
+        deleted_shrink = comparison_dir / "删除文件.bin"
+        resized_growth.write_bytes(b"g" * 11)
+        resized_shrink.write_bytes(b"s" * 23)
+        deleted_shrink.write_bytes(b"d" * 19)
+        create_named_snapshot(fixture_root, "browser-old")
+
+        added_growth.write_bytes(b"a" * 37)
+        resized_growth.write_bytes(b"G" * 29)
+        resized_shrink.write_bytes(b"S" * 7)
+        deleted_shrink.unlink()
+        create_named_snapshot(fixture_root, "browser-new")
+
         port = available_port()
         address = f"127.0.0.1:{port}"
         with tempfile.TemporaryFile(mode="w+t") as log:
@@ -92,11 +124,109 @@ def run_browser_test() -> None:
             try:
                 wait_for_server(process, port, log)
                 page_errors = []
+                console_errors = []
+                http_errors = []
                 with sync_playwright() as playwright:
                     browser = playwright.chromium.launch(headless=True)
                     page = browser.new_page(accept_downloads=True)
                     page.on("pageerror", lambda error: page_errors.append(str(error)))
+                    page.on(
+                        "console",
+                        lambda message: console_errors.append(message.text)
+                        if message.type == "error"
+                        else None,
+                    )
+                    page.on(
+                        "response",
+                        lambda response: http_errors.append(
+                            f"{response.status} {response.url}"
+                        )
+                        if response.status >= 500
+                        else None,
+                    )
                     page.goto(f"http://{address}/", wait_until="domcontentloaded")
+
+                    page.locator("#snapshot-old").select_option("browser-old")
+                    page.locator("#snapshot-new").select_option("browser-new")
+                    with page.expect_navigation(wait_until="domcontentloaded"):
+                        page.locator("#snapshot-comparison button[type=submit]").click()
+                    assert page.locator("#snapshot-old").input_value() == "browser-old"
+                    assert page.locator("#snapshot-new").input_value() == "browser-new"
+                    assert "增长与缩减" in page.locator("body").inner_text()
+
+                    page.locator("#change-direction").select_option("growth")
+                    with page.expect_navigation(wait_until="domcontentloaded"):
+                        page.locator("#change-direction").locator(
+                            "xpath=ancestor::form"
+                        ).locator("button[type=submit]").click()
+                    assert page.locator("#snapshot-old").input_value() == "browser-old"
+                    assert page.locator("#snapshot-new").input_value() == "browser-new"
+                    growth_section = page.get_by_role(
+                        "heading", name="增长与缩减"
+                    ).locator("xpath=..")
+                    file_change_rows = growth_section.locator("table tbody tr").all_text_contents()
+                    assert any(str(added_growth) in row and "37 字节" in row for row in file_change_rows)
+                    assert any(
+                        str(resized_growth) in row and "29 字节" in row and "+18" in row
+                        for row in file_change_rows
+                    )
+                    assert all(
+                        str(path) not in row
+                        for path in (resized_shrink, deleted_shrink)
+                        for row in file_change_rows
+                    )
+
+                    with page.expect_download() as csv_download_info:
+                        growth_section.locator('a[href^="/changes.csv"]').click()
+                    csv_download = csv_download_info.value
+                    assert csv_download.suggested_filename == "spacehound-changes.csv"
+                    csv_rows = list(
+                        csv.DictReader(
+                            io.StringIO(
+                                Path(csv_download.path()).read_text(encoding="utf-8-sig")
+                            )
+                        )
+                    )
+                    csv_changes = {row["路径"]: row for row in csv_rows}
+                    assert set(csv_changes) == {str(added_growth), str(resized_growth)}
+                    assert (
+                        csv_changes[str(added_growth)]["变化类型"],
+                        csv_changes[str(added_growth)]["之前大小字节"],
+                        csv_changes[str(added_growth)]["当前大小字节"],
+                        csv_changes[str(added_growth)]["变化字节"],
+                    ) == ("新增", "", "37", "37")
+                    assert (
+                        csv_changes[str(resized_growth)]["变化类型"],
+                        csv_changes[str(resized_growth)]["之前大小字节"],
+                        csv_changes[str(resized_growth)]["当前大小字节"],
+                        csv_changes[str(resized_growth)]["变化字节"],
+                    ) == ("大小变化", "11", "29", "18")
+
+                    with page.expect_download() as json_download_info:
+                        growth_section.locator('a[href^="/changes.json"]').click()
+                    json_download = json_download_info.value
+                    assert json_download.suggested_filename == "spacehound-changes.json"
+                    comparison = json.loads(
+                        Path(json_download.path()).read_text(encoding="utf-8")
+                    )
+                    json_changes = {
+                        change["path"]: change for change in comparison["file_changes"]
+                    }
+                    assert set(json_changes) == {str(added_growth), str(resized_growth)}
+                    assert json_changes[str(added_growth)] == {
+                        "type": "新增",
+                        "path": str(added_growth),
+                        "previous_size": None,
+                        "current_size": 37,
+                        "delta": 37,
+                    }
+                    assert json_changes[str(resized_growth)] == {
+                        "type": "大小变化",
+                        "path": str(resized_growth),
+                        "previous_size": 11,
+                        "current_size": 29,
+                        "delta": 18,
+                    }
 
                     tree_list = page.locator(
                         "#folder-treemap > .treemap-level > .treemap-list"
@@ -163,6 +293,8 @@ def run_browser_test() -> None:
                         "#large-selection-notice"
                     ).inner_text()
                     assert not page_errors, f"browser page errors: {page_errors}"
+                    assert not console_errors, f"browser console errors: {console_errors}"
+                    assert not http_errors, f"HTTP 5xx responses: {http_errors}"
                     browser.close()
 
                 assert files["large_one"].read_bytes() == b"1" * 250
@@ -178,4 +310,7 @@ def run_browser_test() -> None:
 
 if __name__ == "__main__":
     run_browser_test()
-    print("Playwright Chromium: CLI start, pageerror, sorting, filtering, selection, CSV export all passed")
+    print(
+        "Playwright Chromium: CLI start, browser errors, snapshot comparison, exports, "
+        "sorting, filtering, selection, and CSV export all passed"
+    )
