@@ -35,17 +35,33 @@ cargo build --release --locked --bin spacehound
 
 ### 用临时目录验证扫描
 
-下面的命令创建两份大小已知的文件，不需要先准备下载目录或个人数据：
+在仓库根目录运行以下命令（需要已安装 Rust 和 Cargo）。首次运行会构建程序；命令创建两份大小已知的文件，不需要先准备下载目录或个人数据，并会自动核对扫描摘要和大文件排行：
 
 ```sh
+(
+set -eu
 tmp=$(mktemp -d)
+trap 'find "$tmp" -depth -delete' EXIT
+tmp=$(cd "$tmp" && pwd -P)
 mkdir "$tmp/资料"
 printf 'small-file' > "$tmp/readme.txt"
 printf 'large-file-for-scan-smoke' > "$tmp/资料/large.bin"
-cargo run --locked -- scan --path "$tmp"
+output=$(cargo run --locked --quiet -- scan "$tmp")
+if ! printf '%s\n' "$output" | grep -Fq '总占用 35 B · 2 个文件 · 2 个目录'; then
+    printf '%s\n' "$output" >&2
+    echo '扫描摘要与预期不符' >&2
+    exit 1
+fi
+if ! printf '%s\n' "$output" | grep -F "$tmp/资料/large.bin" | grep -Fq '25 B'; then
+    printf '%s\n' "$output" >&2
+    echo '大文件排行与预期不符' >&2
+    exit 1
+fi
+printf '%s\n' "$output"
+)
 ```
 
-预期输出为 `总占用 35 B · 2 个文件 · 2 个目录`。目录数包括扫描根目录和 `资料`。目录排行中，根目录为 35 B，`资料` 为 25 B；大文件排行首项是 25 B 的 `资料/large.bin`。运行 `cargo run --locked -- web "$tmp"` 可在浏览器中核对同一批文件；打开终端显示的地址，按 `Ctrl+C` 停止服务。
+预期输出为 `总占用 35 B · 2 个文件 · 2 个目录`。目录数包括扫描根目录和 `资料`。目录排行中，根目录为 35 B，`资料` 为 25 B；大文件排行首项是 25 B 的 `资料/large.bin`。命令退出时会自动清理临时目录。
 
 也可以安装为命令：
 
