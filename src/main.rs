@@ -772,9 +772,11 @@ fn snapshot_json(snapshot: &spacehound::snapshots::Snapshot) -> io::Result<Strin
         };
         let _ = writeln!(
             output,
-            "    {{\"path\": {}, \"size\": {}, \"modified_unix_nanos\": {}}}{}",
+            "    {{\"path\": {}, \"size\": {}, \"allocated_size\": {}, \"modified_unix_nanos\": {}}}{}",
             json_string(path),
             file.size,
+            file.allocated_size
+                .map_or_else(|| "null".to_owned(), |size| size.to_string()),
             system_time_unix_nanos(file.modified),
             comma
         );
@@ -819,6 +821,7 @@ fn parse_snapshot_json(contents: &str) -> io::Result<spacehound::snapshots::Snap
             let mut file = json_object(value, "快照文件条目必须是对象")?;
             let path = PathBuf::from(json_string_field(&mut file, "path")?);
             let size = json_u64_field(&mut file, "size")?;
+            let allocated_size = json_optional_u64_field(&mut file, "allocated_size")?;
             let modified =
                 system_time_from_unix_nanos(json_i128_field(&mut file, "modified_unix_nanos")?)?;
             if !path.is_absolute() || !path.starts_with(&root) {
@@ -827,7 +830,7 @@ fn parse_snapshot_json(contents: &str) -> io::Result<spacehound::snapshots::Snap
             Ok(spacehound::FileEntry {
                 path,
                 size,
-                allocated_size: None,
+                allocated_size,
                 modified,
             })
         })
@@ -1179,6 +1182,20 @@ fn json_u64_field(object: &mut BTreeMap<String, JsonValue>, key: &str) -> io::Re
             .parse()
             .map_err(|_| invalid_json_snapshot("快照 JSON 包含无效整数")),
         _ => Err(invalid_json_snapshot("快照 JSON 缺少有效整数字段")),
+    }
+}
+
+fn json_optional_u64_field(
+    object: &mut BTreeMap<String, JsonValue>,
+    key: &str,
+) -> io::Result<Option<u64>> {
+    match object.remove(key) {
+        None | Some(JsonValue::Null) => Ok(None),
+        Some(JsonValue::Number(value)) => value
+            .parse()
+            .map(Some)
+            .map_err(|_| invalid_json_snapshot("快照 JSON 包含无效整数")),
+        _ => Err(invalid_json_snapshot("快照 JSON 包含无效的可选整数字段")),
     }
 }
 
@@ -1895,10 +1912,11 @@ fn format_bytes(bytes: u64) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::sort_large_files_by_allocated_size;
+    use super::{parse_snapshot_json, snapshot_json, sort_large_files_by_allocated_size};
+    use spacehound::snapshots::Snapshot;
     use spacehound::FileEntry;
-    use std::path::PathBuf;
-    use std::time::SystemTime;
+    use std::path::{Path, PathBuf};
+    use std::time::{SystemTime, UNIX_EPOCH};
 
     fn file(path: &str, allocated_size: Option<u64>) -> FileEntry {
         FileEntry {
@@ -1933,6 +1951,37 @@ mod tests {
                 Path::new("unknown-a"),
                 Path::new("unknown-z")
             ]
+        );
+    }
+
+    #[test]
+    fn json_snapshot_round_trip_preserves_allocated_size_and_reads_legacy_files() {
+        let root = std::env::temp_dir().join("spacehound-json-snapshot-test");
+        let snapshot = Snapshot {
+            root: root.clone(),
+            captured_at: 1,
+            files: vec![FileEntry {
+                path: root.join("file.bin"),
+                size: 7,
+                allocated_size: Some(4096),
+                modified: UNIX_EPOCH,
+            }],
+            directories: Vec::new(),
+            incomplete_directories: Vec::new(),
+        };
+
+        let encoded = snapshot_json(&snapshot).unwrap();
+        let decoded = parse_snapshot_json(&encoded).unwrap();
+        assert_eq!(decoded.files, snapshot.files);
+
+        let legacy = format!(
+            "{{\"root\":{},\"captured_at\":1,\"directories\":[],\"incomplete_directories\":[],\"files\":[{{\"path\":{},\"size\":7,\"modified_unix_nanos\":0}}]}}",
+            super::json_string(root.to_str().unwrap()),
+            super::json_string(root.join("file.bin").to_str().unwrap())
+        );
+        assert_eq!(
+            parse_snapshot_json(&legacy).unwrap().files[0].allocated_size,
+            None
         );
     }
 }
