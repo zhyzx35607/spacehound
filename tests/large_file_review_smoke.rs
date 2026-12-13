@@ -14,8 +14,8 @@ impl TempDir {
             .duration_since(UNIX_EPOCH)
             .unwrap()
             .as_nanos();
-        let path = std::env::current_dir().unwrap().join(format!(
-            ".spacehound-large-file-smoke-{}-{id}",
+        let path = std::env::temp_dir().join(format!(
+            "spacehound-large-file-smoke-{}-{id}",
             std::process::id()
         ));
         fs::create_dir_all(&path).unwrap();

@@ -21,11 +21,25 @@ jobs:
       - name: 格式检查
         run: cargo fmt --check
       - name: Clippy 检查
-        run: cargo clippy -- -D warnings
+        run: cargo clippy --all-targets --all-features -- -D warnings
       - name: 测试
-        run: cargo test
+        run: cargo test --all --locked
       - name: 构建
-        run: cargo build --bin spacehound
+        run: cargo build --locked --bin spacehound
+      - name: 临时目录磁盘扫描实跑
+        shell: bash
+        run: |
+          set -euo pipefail
+          tmp="$(mktemp -d)"
+          trap 'rm -rf "$tmp"' EXIT
+          mkdir -p "$tmp/资料"
+          printf 'small-file' > "$tmp/readme.txt"
+          printf 'large-file-for-scan-smoke' > "$tmp/资料/large.bin"
+          output="$(cargo run --locked --quiet -- scan --path "$tmp")"
+          printf '%s\n' "$output"
+          grep -Fxq '总占用 35 B · 2 个文件 · 2 个目录' <<<"$output"
+          grep -Fxq "$(printf '  %10s  %s' '25 B' "$tmp/资料")" <<<"$output"
+          grep -Fxq "$(printf '  %10s  %s' '25 B' "$tmp/资料/large.bin")" <<<"$output"
       - name: 样例目录重复文件实跑
         shell: bash
         run: |

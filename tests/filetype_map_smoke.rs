@@ -14,9 +14,7 @@ impl TempDir {
             .duration_since(UNIX_EPOCH)
             .unwrap()
             .as_nanos();
-        let path = std::env::current_dir()
-            .unwrap()
-            .join(format!(".filetype-smoke-{}-{id}", std::process::id()));
+        let path = std::env::temp_dir().join(format!("filetype-smoke-{}-{id}", std::process::id()));
         fs::create_dir_all(&path).unwrap();
         Self(path)
     }
@@ -109,6 +107,17 @@ fn scan_and_web_report_file_type_space_from_the_same_file_set() {
     assert!(stdout.contains("143 B"), "{stdout}");
     assert!(stdout.contains(".mkv"), "{stdout}");
     assert!(stdout.contains("[无扩展名]"), "{stdout}");
+
+    let option_output = Command::new(env!("CARGO_BIN_EXE_spacehound"))
+        .args(["scan", "--path", temp.0.to_str().unwrap()])
+        .output()
+        .unwrap();
+    assert!(
+        option_output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&option_output.stderr)
+    );
+    assert_eq!(String::from_utf8(option_output.stdout).unwrap(), stdout);
 
     let csv_path = temp.0.with_extension("types.csv");
     let types = Command::new(env!("CARGO_BIN_EXE_spacehound"))
