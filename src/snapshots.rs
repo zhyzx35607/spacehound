@@ -9,6 +9,7 @@ static TEMP_FILE_COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::Atom
 const MAGIC_V1: &[u8] = b"SPACEHOUND-SNAPSHOT\0\x01";
 const MAGIC_V2: &[u8] = b"SPACEHOUND-SNAPSHOT\0\x02";
 const MAGIC_V3: &[u8] = b"SPACEHOUND-SNAPSHOT\0\x03";
+const MAGIC_V4: &[u8] = b"SPACEHOUND-SNAPSHOT\0\x04";
 const MAX_PATH_BYTES: u32 = 16 * 1024 * 1024;
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -42,7 +43,7 @@ pub struct NamedSnapshot {
     pub total_bytes: u64,
 }
 
-/// Stores a scan result in the platform-local v3 snapshot format.
+/// Stores a scan result in the platform-local v4 snapshot format.
 pub fn save(report: &ScanReport, path: impl AsRef<Path>) -> io::Result<()> {
     save_snapshot(&Snapshot::from_report(report), path)
 }
@@ -60,7 +61,12 @@ pub fn save_snapshot(snapshot: &Snapshot, path: impl AsRef<Path>) -> io::Result<
                 .strip_prefix(&snapshot.root)
                 .map_err(|_| invalid_snapshot("快照文件路径不在扫描根目录内"))?;
             validate_relative_path(relative)?;
-            Ok((relative.to_path_buf(), file.size, file.modified))
+            Ok((
+                relative.to_path_buf(),
+                file.size,
+                file.allocated_size,
+                file.modified,
+            ))
         })
         .collect::<io::Result<Vec<_>>>()?;
     entries.sort_by(|left, right| left.0.cmp(&right.0));
@@ -94,18 +100,25 @@ pub fn save_snapshot(snapshot: &Snapshot, path: impl AsRef<Path>) -> io::Result<
 
     let result = (|| {
         let mut writer = BufWriter::new(file);
-        writer.write_all(MAGIC_V3)?;
+        writer.write_all(MAGIC_V4)?;
         writer.write_all(&[platform_tag()])?;
         write_path(&mut writer, &snapshot.root)?;
         writer.write_all(&snapshot.captured_at.to_le_bytes())?;
         write_paths(&mut writer, &directories)?;
         write_paths(&mut writer, &incomplete_directories)?;
         writer.write_all(&(entries.len() as u64).to_le_bytes())?;
-        for (relative, size, modified) in entries {
+        for (relative, size, allocated_size, modified) in entries {
             let bytes = encode_path(&relative);
             write_length(&mut writer, bytes.len())?;
             writer.write_all(&size.to_le_bytes())?;
             writer.write_all(&system_time_nanos(modified).to_le_bytes())?;
+            match allocated_size {
+                Some(allocated_size) => {
+                    writer.write_all(&[1])?;
+                    writer.write_all(&allocated_size.to_le_bytes())?;
+                }
+                None => writer.write_all(&[0])?,
+            }
             writer.write_all(&bytes)?;
         }
         writer.flush()?;
@@ -119,13 +132,15 @@ pub fn save_snapshot(snapshot: &Snapshot, path: impl AsRef<Path>) -> io::Result<
     result
 }
 
-/// Reads v1-v3 snapshots. Versions before v3 do not store per-file modification
-/// times, so those files use the Unix epoch as a compatibility placeholder.
+/// Reads v1-v4 snapshots. Versions before v3 do not store per-file modification
+/// times, and versions before v4 do not store allocated sizes.
 pub fn load(path: impl AsRef<Path>) -> io::Result<Snapshot> {
     let mut reader = BufReader::new(File::open(path)?);
-    let mut magic = vec![0; MAGIC_V3.len()];
+    let mut magic = vec![0; MAGIC_V4.len()];
     reader.read_exact(&mut magic)?;
-    let version = if magic == MAGIC_V3 {
+    let version = if magic == MAGIC_V4 {
+        4
+    } else if magic == MAGIC_V3 {
         3
     } else if magic == MAGIC_V2 {
         2
@@ -175,6 +190,21 @@ pub fn load(path: impl AsRef<Path>) -> io::Result<Snapshot> {
         } else {
             UNIX_EPOCH
         };
+        let allocated_size = if version >= 4 {
+            let mut present = [0_u8; 1];
+            reader.read_exact(&mut present)?;
+            match present[0] {
+                0 => None,
+                1 => {
+                    let mut allocated_size = [0_u8; 8];
+                    reader.read_exact(&mut allocated_size)?;
+                    Some(u64::from_le_bytes(allocated_size))
+                }
+                _ => return Err(invalid_snapshot("快照包含无效的分配大小标记")),
+            }
+        } else {
+            None
+        };
         let mut bytes = vec![0; length as usize];
         reader.read_exact(&mut bytes)?;
         let relative = decode_path(&bytes)?;
@@ -185,6 +215,7 @@ pub fn load(path: impl AsRef<Path>) -> io::Result<Snapshot> {
         files.push(FileEntry {
             path: root.join(relative),
             size: u64::from_le_bytes(size),
+            allocated_size,
             modified,
         });
     }
@@ -550,7 +581,7 @@ fn decode_path(bytes: &[u8]) -> io::Result<PathBuf> {
 mod tests {
     use super::{
         delete_named, list_named, load, platform_tag, save, save_named, write_length, write_path,
-        write_paths, MAGIC_V2,
+        write_paths, MAGIC_V2, MAGIC_V3,
     };
     use crate::scan;
     use std::fs;
@@ -629,6 +660,37 @@ mod tests {
         assert_eq!(snapshot.captured_at, 17);
         assert_eq!(snapshot.files[0].path, root.join("old.bin"));
         assert_eq!(snapshot.files[0].size, 9);
+        assert_eq!(snapshot.files[0].allocated_size, None);
+        assert_eq!(snapshot.files[0].modified, UNIX_EPOCH);
+    }
+
+    #[test]
+    fn reads_v3_snapshots_without_allocated_sizes() {
+        let temp = TempDir::new();
+        let root = temp.0.join("tree");
+        fs::create_dir_all(&root).unwrap();
+        let snapshot_path = temp.0.join("legacy-v3.snapshot");
+        let mut bytes = Vec::new();
+        bytes.write_all(MAGIC_V3).unwrap();
+        bytes.write_all(&[platform_tag()]).unwrap();
+        write_path(&mut bytes, &root).unwrap();
+        bytes.write_all(&17_u64.to_le_bytes()).unwrap();
+        write_paths(&mut bytes, &[]).unwrap();
+        write_paths(&mut bytes, &[]).unwrap();
+        bytes.write_all(&1_u64.to_le_bytes()).unwrap();
+        let relative = PathBuf::from("old.bin");
+        let encoded = super::encode_path(&relative);
+        write_length(&mut bytes, encoded.len()).unwrap();
+        bytes.write_all(&9_u64.to_le_bytes()).unwrap();
+        bytes.write_all(&0_i128.to_le_bytes()).unwrap();
+        bytes.write_all(&encoded).unwrap();
+        fs::write(&snapshot_path, bytes).unwrap();
+
+        let snapshot = load(&snapshot_path).unwrap();
+
+        assert_eq!(snapshot.files[0].path, root.join("old.bin"));
+        assert_eq!(snapshot.files[0].size, 9);
+        assert_eq!(snapshot.files[0].allocated_size, None);
         assert_eq!(snapshot.files[0].modified, UNIX_EPOCH);
     }
 

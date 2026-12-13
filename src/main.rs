@@ -20,6 +20,12 @@ enum CompareFormat {
     Csv,
 }
 
+#[derive(Clone, Copy, Debug, ValueEnum)]
+enum LargeFilesSortBy {
+    Size,
+    Allocated,
+}
+
 #[derive(Debug, Parser)]
 #[command(
     name = "spacehound",
@@ -219,7 +225,7 @@ enum Command {
         /// 要扫描的目录
         #[arg(value_name = "路径")]
         path: PathBuf,
-        /// 只显示不小于此大小的文件（字节）
+        /// 只显示逻辑大小不小于此值的文件（字节）
         #[arg(long, default_value_t = 0, value_name = "字节")]
         min_size: u64,
         /// 只显示此目录及其子目录中的文件；可用相对扫描目录的路径
@@ -228,6 +234,14 @@ enum Command {
         /// 只显示此扩展名的文件，例如 txt 或 .pdf；无扩展名可用 [无扩展名]
         #[arg(long = "type", value_name = "扩展名")]
         file_type: Option<String>,
+        /// 排序依据：size 为逻辑大小（默认），allocated 为系统提供的实际分配空间；未知值排在末尾
+        #[arg(
+            long = "sort-by",
+            value_enum,
+            default_value = "size",
+            value_name = "方式"
+        )]
+        sort_by: LargeFilesSortBy,
         /// 将匹配结果导出为清理清单 CSV（不会删除文件）
         #[arg(short, long, value_name = "文件")]
         output: Option<PathBuf>,
@@ -505,6 +519,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             min_size,
             directory,
             file_type,
+            sort_by,
             output,
             ..
         } => {
@@ -514,7 +529,14 @@ fn main() -> Result<(), Box<dyn Error>> {
                 directory,
                 file_type,
             };
-            let files = spacehound::large_file_review::filter_files(&report, &filters);
+            let mut files = spacehound::large_file_review::filter_files(&report, &filters);
+            let sort_label = match sort_by {
+                LargeFilesSortBy::Size => "大小从大到小",
+                LargeFilesSortBy::Allocated => {
+                    sort_large_files_by_allocated_size(&mut files);
+                    "实际分配空间从大到小"
+                }
+            };
             if let Some(output) = output {
                 write_cleaning_manifest(
                     &report.root,
@@ -522,25 +544,50 @@ fn main() -> Result<(), Box<dyn Error>> {
                     &spacehound::large_file_review::cleaning_manifest(&files),
                 )?;
                 println!(
-                    "清理候选清单已写入：{}（{} 个文件；不会删除文件，请人工确认后再自行清理）",
+                    "清理候选清单已写入：{}（{} 个文件；按{}排序；CSV 大小_字节字段及 --min-size 筛选均采用逻辑大小，排序仅改变行序；不会删除文件，请人工确认后再自行清理）",
                     output.display(),
                     files.len(),
+                    sort_label,
                 );
             } else if files.is_empty() {
                 println!("没有符合筛选条件的大文件。");
             } else {
                 println!(
-                    "{} 个符合条件的文件（按大小从大到小；不会删除文件）：",
-                    files.len()
+                    "{} 个符合条件的文件（按{}；不会删除文件）：",
+                    files.len(),
+                    sort_label
                 );
-                println!("{:>12}  {:<14}  文件路径", "大小", "类型");
-                for file in files {
-                    println!(
-                        "{:>12}  {:<14}  {}",
-                        format_bytes(file.size),
-                        spacehound::large_file_review::file_type(&file.path),
-                        file.path.display()
-                    );
+                match sort_by {
+                    LargeFilesSortBy::Size => {
+                        println!("{:>12}  {:<14}  文件路径", "大小", "类型");
+                        for file in files {
+                            println!(
+                                "{:>12}  {:<14}  {}",
+                                format_bytes(file.size),
+                                spacehound::large_file_review::file_type(&file.path),
+                                file.path.display()
+                            );
+                        }
+                    }
+                    LargeFilesSortBy::Allocated => {
+                        println!(
+                            "{:>12}  {:>12}  {:<14}  文件路径",
+                            "逻辑大小", "分配大小", "类型"
+                        );
+                        for file in files {
+                            let allocated_size = file
+                                .allocated_size
+                                .map(format_bytes)
+                                .unwrap_or_else(|| "不可用".to_owned());
+                            println!(
+                                "{:>12}  {:>12}  {:<14}  {}",
+                                format_bytes(file.size),
+                                allocated_size,
+                                spacehound::large_file_review::file_type(&file.path),
+                                file.path.display()
+                            );
+                        }
+                    }
                 }
             }
         }
@@ -631,6 +678,15 @@ fn main() -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
+fn sort_large_files_by_allocated_size(files: &mut [spacehound::FileEntry]) {
+    files.sort_by(|left, right| {
+        right
+            .allocated_size
+            .cmp(&left.allocated_size)
+            .then_with(|| left.path.cmp(&right.path))
+    });
+}
+
 fn output_path_outside_root(root: &Path, output: &Path, description: &str) -> io::Result<PathBuf> {
     let metadata = match fs::symlink_metadata(output) {
         Ok(metadata) if metadata.file_type().is_symlink() => {
@@ -716,9 +772,11 @@ fn snapshot_json(snapshot: &spacehound::snapshots::Snapshot) -> io::Result<Strin
         };
         let _ = writeln!(
             output,
-            "    {{\"path\": {}, \"size\": {}, \"modified_unix_nanos\": {}}}{}",
+            "    {{\"path\": {}, \"size\": {}, \"allocated_size\": {}, \"modified_unix_nanos\": {}}}{}",
             json_string(path),
             file.size,
+            file.allocated_size
+                .map_or_else(|| "null".to_owned(), |size| size.to_string()),
             system_time_unix_nanos(file.modified),
             comma
         );
@@ -763,6 +821,7 @@ fn parse_snapshot_json(contents: &str) -> io::Result<spacehound::snapshots::Snap
             let mut file = json_object(value, "快照文件条目必须是对象")?;
             let path = PathBuf::from(json_string_field(&mut file, "path")?);
             let size = json_u64_field(&mut file, "size")?;
+            let allocated_size = json_optional_u64_field(&mut file, "allocated_size")?;
             let modified =
                 system_time_from_unix_nanos(json_i128_field(&mut file, "modified_unix_nanos")?)?;
             if !path.is_absolute() || !path.starts_with(&root) {
@@ -771,6 +830,7 @@ fn parse_snapshot_json(contents: &str) -> io::Result<spacehound::snapshots::Snap
             Ok(spacehound::FileEntry {
                 path,
                 size,
+                allocated_size,
                 modified,
             })
         })
@@ -1122,6 +1182,20 @@ fn json_u64_field(object: &mut BTreeMap<String, JsonValue>, key: &str) -> io::Re
             .parse()
             .map_err(|_| invalid_json_snapshot("快照 JSON 包含无效整数")),
         _ => Err(invalid_json_snapshot("快照 JSON 缺少有效整数字段")),
+    }
+}
+
+fn json_optional_u64_field(
+    object: &mut BTreeMap<String, JsonValue>,
+    key: &str,
+) -> io::Result<Option<u64>> {
+    match object.remove(key) {
+        None | Some(JsonValue::Null) => Ok(None),
+        Some(JsonValue::Number(value)) => value
+            .parse()
+            .map(Some)
+            .map_err(|_| invalid_json_snapshot("快照 JSON 包含无效整数")),
+        _ => Err(invalid_json_snapshot("快照 JSON 包含无效的可选整数字段")),
     }
 }
 
@@ -1534,6 +1608,27 @@ fn print_scan_report(report: &spacehound::ScanReport) {
         }
     }
 
+    println!("\n目录实际分配空间排行（子树内按文件身份去重；不代表删除后可释放空间）：");
+    let mut allocated_directories: Vec<_> = report.allocated_dir_sizes.iter().collect();
+    allocated_directories.sort_by(
+        |(path_a, size_a), (path_b, size_b)| match (size_a, size_b) {
+            (Some(size_a), Some(size_b)) => size_b.cmp(size_a).then_with(|| path_a.cmp(path_b)),
+            (Some(_), None) => std::cmp::Ordering::Less,
+            (None, Some(_)) => std::cmp::Ordering::Greater,
+            (None, None) => path_a.cmp(path_b),
+        },
+    );
+    if allocated_directories.is_empty() {
+        println!("  （没有可统计的子目录）");
+    } else {
+        for (path, size) in allocated_directories.into_iter().take(10) {
+            let display_size = size
+                .map(format_bytes)
+                .unwrap_or_else(|| "不可用".to_owned());
+            println!("  {:>10}  {}", display_size, path.display());
+        }
+    }
+
     println!("\n大文件排行：");
     if report.largest_files.is_empty() {
         println!("  （没有文件）");
@@ -1833,5 +1928,81 @@ fn format_bytes(bytes: u64) -> String {
         format!("{bytes} B")
     } else {
         format!("{value:.1} {}", UNITS[unit])
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{parse_snapshot_json, snapshot_json, sort_large_files_by_allocated_size};
+    use spacehound::snapshots::Snapshot;
+    use spacehound::FileEntry;
+    use std::path::{Path, PathBuf};
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    fn file(path: &str, allocated_size: Option<u64>) -> FileEntry {
+        FileEntry {
+            path: PathBuf::from(path),
+            size: 0,
+            allocated_size,
+            modified: SystemTime::UNIX_EPOCH,
+        }
+    }
+
+    #[test]
+    fn allocated_sort_uses_cached_size_then_path_and_puts_unknown_last() {
+        let mut files = vec![
+            file("zeta", Some(1024)),
+            file("beta", Some(2048)),
+            file("unknown-z", None),
+            file("alpha", Some(2048)),
+            file("unknown-a", None),
+        ];
+
+        sort_large_files_by_allocated_size(&mut files);
+
+        assert_eq!(
+            files
+                .iter()
+                .map(|file| file.path.as_path())
+                .collect::<Vec<_>>(),
+            [
+                Path::new("alpha"),
+                Path::new("beta"),
+                Path::new("zeta"),
+                Path::new("unknown-a"),
+                Path::new("unknown-z")
+            ]
+        );
+    }
+
+    #[test]
+    fn json_snapshot_round_trip_preserves_allocated_size_and_reads_legacy_files() {
+        let root = std::env::temp_dir().join("spacehound-json-snapshot-test");
+        let snapshot = Snapshot {
+            root: root.clone(),
+            captured_at: 1,
+            files: vec![FileEntry {
+                path: root.join("file.bin"),
+                size: 7,
+                allocated_size: Some(4096),
+                modified: UNIX_EPOCH,
+            }],
+            directories: Vec::new(),
+            incomplete_directories: Vec::new(),
+        };
+
+        let encoded = snapshot_json(&snapshot).unwrap();
+        let decoded = parse_snapshot_json(&encoded).unwrap();
+        assert_eq!(decoded.files, snapshot.files);
+
+        let legacy = format!(
+            "{{\"root\":{},\"captured_at\":1,\"directories\":[],\"incomplete_directories\":[],\"files\":[{{\"path\":{},\"size\":7,\"modified_unix_nanos\":0}}]}}",
+            super::json_string(root.to_str().unwrap()),
+            super::json_string(root.join("file.bin").to_str().unwrap())
+        );
+        assert_eq!(
+            parse_snapshot_json(&legacy).unwrap().files[0].allocated_size,
+            None
+        );
     }
 }

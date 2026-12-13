@@ -20,7 +20,26 @@ pub mod web;
 pub struct FileEntry {
     pub path: PathBuf,
     pub size: u64,
+    pub allocated_size: Option<u64>,
     pub modified: SystemTime,
+}
+
+pub(crate) fn allocated_size(metadata: &fs::Metadata) -> Option<u64> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        Some(metadata.blocks().saturating_mul(512))
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        Some(metadata.allocation_size())
+    }
+    #[cfg(not(any(unix, windows)))]
+    {
+        let _ = metadata;
+        None
+    }
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -92,6 +111,9 @@ pub struct ScanReport {
     /// Directories whose contents could not be enumerated completely.
     pub incomplete_directories: Vec<PathBuf>,
     pub dir_sizes: BTreeMap<PathBuf, u64>,
+    /// Filesystem-reported allocated bytes per directory, deduplicated by file identity.
+    /// A value is unknown when allocation data or a complete directory listing is unavailable.
+    pub allocated_dir_sizes: BTreeMap<PathBuf, Option<u64>>,
     pub total_bytes: u64,
     pub type_stats: BTreeMap<String, TypeStat>,
     pub largest_files: Vec<FileEntry>,
@@ -104,6 +126,7 @@ pub(crate) struct FileInventory {
     pub directories: Vec<PathBuf>,
     pub incomplete_directories: Vec<PathBuf>,
     pub dir_sizes: BTreeMap<PathBuf, u64>,
+    pub allocated_dir_sizes: BTreeMap<PathBuf, Option<u64>>,
 }
 
 /// Recursively scans a directory without following symbolic links.
@@ -118,6 +141,7 @@ pub fn scan(root: impl AsRef<Path>) -> io::Result<ScanReport> {
         mut directories,
         mut incomplete_directories,
         dir_sizes,
+        allocated_dir_sizes,
     } = inventory;
     files.sort_by(|a, b| a.path.cmp(&b.path));
     directories.sort();
@@ -151,6 +175,7 @@ pub fn scan(root: impl AsRef<Path>) -> io::Result<ScanReport> {
         directories,
         incomplete_directories,
         dir_sizes,
+        allocated_dir_sizes,
         total_bytes,
         type_stats,
         largest_files,
@@ -171,6 +196,7 @@ pub(crate) fn scan_inventory(root: impl AsRef<Path>) -> io::Result<FileInventory
     let mut directories = Vec::new();
     let mut incomplete_directories = Vec::new();
     let mut dir_sizes = BTreeMap::new();
+    let mut allocated_dir_sizes = BTreeMap::new();
     let snapshot_store = crate::snapshots::store_dir(&root)
         .ok()
         .filter(|directory| directory.starts_with(&root));
@@ -181,6 +207,7 @@ pub(crate) fn scan_inventory(root: impl AsRef<Path>) -> io::Result<FileInventory
         &mut directories,
         &mut incomplete_directories,
         &mut dir_sizes,
+        &mut allocated_dir_sizes,
     )?;
 
     Ok(FileInventory {
@@ -189,7 +216,19 @@ pub(crate) fn scan_inventory(root: impl AsRef<Path>) -> io::Result<FileInventory
         directories,
         incomplete_directories,
         dir_sizes,
+        allocated_dir_sizes,
     })
+}
+
+#[derive(Eq, Hash, PartialEq)]
+enum AllocatedFileIdentity {
+    Filesystem(FileIdentity),
+}
+
+struct WalkSummary {
+    logical_size: u64,
+    allocated_files: HashMap<AllocatedFileIdentity, u64>,
+    allocated_complete: bool,
 }
 
 fn walk(
@@ -199,16 +238,23 @@ fn walk(
     directories: &mut Vec<PathBuf>,
     incomplete_directories: &mut Vec<PathBuf>,
     dir_sizes: &mut BTreeMap<PathBuf, u64>,
-) -> io::Result<u64> {
+    allocated_dir_sizes: &mut BTreeMap<PathBuf, Option<u64>>,
+) -> io::Result<WalkSummary> {
     directories.push(directory.to_path_buf());
-    let mut size = 0_u64;
+    let mut summary = WalkSummary {
+        logical_size: 0,
+        allocated_files: HashMap::new(),
+        allocated_complete: true,
+    };
 
     let entries = match fs::read_dir(directory) {
         Ok(entries) => entries,
         Err(_) => {
             incomplete_directories.push(directory.to_path_buf());
             dir_sizes.insert(directory.to_path_buf(), 0);
-            return Ok(0);
+            allocated_dir_sizes.insert(directory.to_path_buf(), None);
+            summary.allocated_complete = false;
+            return Ok(summary);
         }
     };
 
@@ -217,6 +263,7 @@ fn walk(
             Ok(entry) => entry,
             Err(_) => {
                 incomplete_directories.push(directory.to_path_buf());
+                summary.allocated_complete = false;
                 continue;
             }
         };
@@ -224,6 +271,7 @@ fn walk(
             Ok(file_type) => file_type,
             Err(_) => {
                 incomplete_directories.push(directory.to_path_buf());
+                summary.allocated_complete = false;
                 continue;
             }
         };
@@ -232,19 +280,29 @@ fn walk(
             continue;
         }
         if file_type.is_dir() {
-            size = size.saturating_add(walk(
+            let child = walk(
                 &path,
                 excluded_directory,
                 files,
                 directories,
                 incomplete_directories,
                 dir_sizes,
-            )?);
+                allocated_dir_sizes,
+            )?;
+            summary.logical_size = summary.logical_size.saturating_add(child.logical_size);
+            summary.allocated_complete &= child.allocated_complete;
+            for (identity, allocated_size) in child.allocated_files {
+                summary
+                    .allocated_files
+                    .entry(identity)
+                    .or_insert(allocated_size);
+            }
         } else if file_type.is_file() {
             let metadata = match entry.metadata() {
                 Ok(metadata) => metadata,
                 Err(_) => {
                     incomplete_directories.push(directory.to_path_buf());
+                    summary.allocated_complete = false;
                     continue;
                 }
             };
@@ -252,21 +310,74 @@ fn walk(
                 Ok(modified) => modified,
                 Err(_) => {
                     incomplete_directories.push(directory.to_path_buf());
+                    summary.allocated_complete = false;
                     continue;
                 }
             };
             let file_size = metadata.len();
+            let file_allocated_size = allocated_size(&metadata);
             files.push(FileEntry {
-                path,
+                path: path.clone(),
                 size: file_size,
+                allocated_size: file_allocated_size,
                 modified,
             });
-            size = size.saturating_add(file_size);
+            summary.logical_size = summary.logical_size.saturating_add(file_size);
+            if let Some(allocated_size) = file_allocated_size {
+                if let Some(identity) = allocated_file_identity(&metadata) {
+                    summary
+                        .allocated_files
+                        .entry(identity)
+                        .or_insert(allocated_size);
+                } else {
+                    summary.allocated_complete = false;
+                }
+            } else {
+                summary.allocated_complete = false;
+            }
         }
     }
 
-    dir_sizes.insert(directory.to_path_buf(), size);
-    Ok(size)
+    dir_sizes.insert(directory.to_path_buf(), summary.logical_size);
+    let allocated_size = summary.allocated_complete.then(|| {
+        summary
+            .allocated_files
+            .values()
+            .fold(0_u64, |total, size| total.saturating_add(*size))
+    });
+    allocated_dir_sizes.insert(directory.to_path_buf(), allocated_size);
+    Ok(summary)
+}
+
+#[cfg(unix)]
+fn allocated_file_identity(metadata: &fs::Metadata) -> Option<AllocatedFileIdentity> {
+    use std::os::unix::fs::MetadataExt;
+    Some(AllocatedFileIdentity::Filesystem(FileIdentity {
+        device: metadata.dev(),
+        inode: metadata.ino(),
+        identity_known: true,
+        links: 0,
+    }))
+}
+
+#[cfg(windows)]
+fn allocated_file_identity(metadata: &fs::Metadata) -> Option<AllocatedFileIdentity> {
+    use std::os::windows::fs::MetadataExt;
+    match (metadata.volume_serial_number(), metadata.file_index()) {
+        (Some(volume), Some(index)) => Some(AllocatedFileIdentity::Filesystem(FileIdentity {
+            volume,
+            index,
+            fallback_path: None,
+            identity_known: true,
+            links: 0,
+        })),
+        _ => None,
+    }
+}
+
+#[cfg(not(any(unix, windows)))]
+fn allocated_file_identity(_: &fs::Metadata) -> Option<AllocatedFileIdentity> {
+    None
 }
 
 fn find_duplicates(files: &[FileEntry]) -> io::Result<Vec<DuplicateGroup>> {
@@ -473,6 +584,44 @@ mod tests {
         assert_eq!(report.duplicate_groups[0].duplicate_bytes, 30);
         assert_eq!(report.duplicate_groups[0].reclaimable_bytes, 15);
         assert_eq!(report.type_stats[".txt"].files, 2);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn allocated_directory_totals_deduplicate_hard_links_per_subtree() {
+        use std::os::unix::fs::MetadataExt;
+
+        let temp = TempDir::new();
+        let left = temp.0.join("left");
+        let right = temp.0.join("right");
+        fs::create_dir(&left).unwrap();
+        fs::create_dir(&right).unwrap();
+        let original = left.join("shared.bin");
+        let same_subtree_alias = left.join("shared-link.bin");
+        let other_subtree_alias = right.join("shared-link.bin");
+        let unique = right.join("unique.bin");
+        fs::write(&original, vec![b'x'; 8193]).unwrap();
+        fs::hard_link(&original, &same_subtree_alias).unwrap();
+        fs::hard_link(&original, &other_subtree_alias).unwrap();
+        fs::write(&unique, b"unique file").unwrap();
+
+        let original_allocated = fs::metadata(&original).unwrap().blocks() * 512;
+        let unique_allocated = fs::metadata(&unique).unwrap().blocks() * 512;
+        let report = scan(&temp.0).unwrap();
+        let root = report.root.clone();
+
+        assert_eq!(report.dir_sizes[&root], 8193 * 3 + 11);
+        assert_eq!(report.dir_sizes[&left], 8193 * 2);
+        assert_eq!(report.dir_sizes[&right], 8193 + 11);
+        assert_eq!(
+            report.allocated_dir_sizes[&root],
+            Some(original_allocated + unique_allocated)
+        );
+        assert_eq!(report.allocated_dir_sizes[&left], Some(original_allocated));
+        assert_eq!(
+            report.allocated_dir_sizes[&right],
+            Some(original_allocated + unique_allocated)
+        );
     }
 
     #[test]

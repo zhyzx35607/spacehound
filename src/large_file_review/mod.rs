@@ -1,3 +1,4 @@
+use std::io;
 use std::path::{Path, PathBuf};
 
 use crate::{filetype_map, FileEntry, ScanReport};
@@ -49,6 +50,45 @@ pub fn filter_files(report: &ScanReport, filters: &Filters) -> Vec<FileEntry> {
     files
 }
 
+/// Return files ordered by allocated disk space, then by path.
+///
+/// Unix reports allocated blocks in 512-byte units. Other platforms return an
+/// explicit unsupported error rather than substituting logical file length.
+pub fn sort_by_allocated_size(files: Vec<FileEntry>) -> io::Result<Vec<FileEntry>> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+
+        let files = files
+            .into_iter()
+            .map(|file| {
+                let metadata = std::fs::metadata(&file.path)?;
+                let allocated_size = metadata.blocks().saturating_mul(512);
+                Ok((file, allocated_size))
+            })
+            .collect::<io::Result<Vec<_>>>()?;
+        Ok(sort_allocated_size_entries(files))
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = files;
+        Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "按实际分配空间排序当前仅支持 Unix 系统",
+        ))
+    }
+}
+
+#[cfg(unix)]
+fn sort_allocated_size_entries(mut files: Vec<(FileEntry, u64)>) -> Vec<FileEntry> {
+    files.sort_by(|(left, left_allocated), (right, right_allocated)| {
+        right_allocated
+            .cmp(left_allocated)
+            .then_with(|| left.path.cmp(&right.path))
+    });
+    files.into_iter().map(|(file, _)| file).collect()
+}
+
 /// Return the normalized extension used by the file type summary.
 pub fn file_type(path: &Path) -> String {
     filetype_map::extension_for_path(path)
@@ -79,4 +119,38 @@ fn normalize_file_type(file_type: &str) -> String {
 
 fn csv_field(value: &str) -> String {
     format!("\"{}\"", value.replace('"', "\"\""))
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::sort_allocated_size_entries;
+    use crate::FileEntry;
+    use std::path::{Path, PathBuf};
+    use std::time::SystemTime;
+
+    fn entry(name: &str) -> FileEntry {
+        FileEntry {
+            path: PathBuf::from(name),
+            size: 0,
+            allocated_size: None,
+            modified: SystemTime::UNIX_EPOCH,
+        }
+    }
+
+    #[test]
+    fn allocated_size_sort_is_descending_with_path_tiebreaker() {
+        let sorted = sort_allocated_size_entries(vec![
+            (entry("zeta"), 1024),
+            (entry("beta"), 2048),
+            (entry("alpha"), 2048),
+        ]);
+
+        assert_eq!(
+            sorted
+                .iter()
+                .map(|file| file.path.as_path())
+                .collect::<Vec<_>>(),
+            [Path::new("alpha"), Path::new("beta"), Path::new("zeta")]
+        );
+    }
 }
