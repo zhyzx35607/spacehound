@@ -65,6 +65,7 @@ def create_fixture(root: Path) -> dict[str, Path]:
     files = {
         "alpha_one": directories[0] / "alpha-one.dat",
         "alpha_two": directories[1] / "alpha-two.dat",
+        "alpha_different": directories[2] / "alpha-different.dat",
         "beta_one": directories[1] / "beta-one.dat",
         "beta_two": directories[1] / "beta-two.dat",
         "beta_three": directories[2] / "beta-three.dat",
@@ -77,6 +78,7 @@ def create_fixture(root: Path) -> dict[str, Path]:
     contents = {
         "alpha_one": b"a" * 12,
         "alpha_two": b"a" * 12,
+        "alpha_different": b"z" * 12,
         "beta_one": b"b" * 32,
         "beta_two": b"b" * 32,
         "beta_three": b"b" * 32,
@@ -124,6 +126,7 @@ def run_browser_test() -> None:
         fixture_root = Path(temp_dir) / "扫描样例"
         fixture_root.mkdir()
         files = create_fixture(fixture_root)
+        duplicate_csv_path = Path(temp_dir) / "重复文件清单.csv"
         files["large_outside_link"] = Path(temp_dir) / "扫描目录外-硬链接.bin"
         files["large_outside_link"].hardlink_to(files["large_one"])
         comparison_dir = fixture_root / "浏览器比较"
@@ -142,6 +145,34 @@ def run_browser_test() -> None:
         resized_shrink.write_bytes(b"S" * 7)
         deleted_shrink.unlink()
         new_snapshot = create_named_snapshot(fixture_root, "browser-new")
+
+        duplicate_result = subprocess.run(
+            [
+                "cargo",
+                "run",
+                "--locked",
+                "--quiet",
+                "--",
+                "duplicates",
+                str(fixture_root),
+                "--output",
+                str(duplicate_csv_path),
+            ],
+            cwd=REPOSITORY_ROOT,
+            capture_output=True,
+            text=True,
+        )
+        assert duplicate_result.returncode == 0, (
+            f"duplicate scan failed: {duplicate_result.stdout}{duplicate_result.stderr}"
+        )
+        duplicate_cli_output = duplicate_result.stdout
+        assert "4 组 · 重复文件占用 910 B · 可释放空间 346 B" in duplicate_cli_output
+        assert str(files["alpha_different"]) not in duplicate_cli_output
+        assert "硬链接：本组内 2 个路径指向同一文件" in duplicate_cli_output
+        duplicate_cli_csv = duplicate_csv_path.read_text(encoding="utf-8-sig")
+        assert str(files["alpha_different"]) not in duplicate_cli_csv
+        print(next(line for line in duplicate_cli_output.splitlines() if "4 组 ·" in line))
+
         cli_json = json.loads(compare_cli(old_snapshot, new_snapshot, "json"))
         cli_csv = compare_cli(old_snapshot, new_snapshot, "csv")
         cli_table = compare_cli(old_snapshot, new_snapshot, "table")
@@ -198,6 +229,96 @@ def run_browser_test() -> None:
                         else None,
                     )
                     page.goto(f"http://{address}/", wait_until="domcontentloaded")
+
+                    duplicate_section = page.locator("#duplicate-groups")
+                    duplicate_text = duplicate_section.inner_text()
+                    assert f"扫描范围：{fixture_root}" in duplicate_text
+                    assert "不跟随目录内的符号链接" in duplicate_text
+                    duplicate_groups = page.locator("#duplicate-groups .group")
+                    assert duplicate_groups.count() == 4
+                    duplicate_totals = duplicate_groups.evaluate_all(
+                        "groups => groups.map(group => [Number(group.dataset.occupied), Number(group.dataset.reclaimable)])"
+                    )
+                    assert duplicate_totals == [
+                        [750, 250],
+                        [96, 64],
+                        [40, 20],
+                        [24, 12],
+                    ]
+                    large_duplicate_group = duplicate_groups.filter(
+                        has_text=str(files["large_one"])
+                    )
+                    assert large_duplicate_group.count() == 1
+                    large_duplicate_group.locator("summary").click()
+                    large_group_text = large_duplicate_group.inner_text()
+                    assert str(files["large_hard_link"]) in large_group_text
+                    assert str(files["large_identical_copy"]) in large_group_text
+                    assert "硬链接：本组内 2 个路径指向同一文件" in large_group_text
+                    assert str(files["alpha_different"]) not in duplicate_text
+                    assert str(files["large_symbolic_link"]) not in duplicate_text
+
+                    duplicate_filter = page.locator("#dupe-filter")
+                    duplicate_filter.fill("beta-one.dat")
+                    visible_duplicate_groups = page.locator(
+                        "#duplicate-groups .group:not([hidden])"
+                    )
+                    assert visible_duplicate_groups.count() == 1
+                    assert "beta-one.dat" in visible_duplicate_groups.first.get_attribute(
+                        "data-search"
+                    )
+                    duplicate_filter.fill("alpha-different.dat")
+                    assert visible_duplicate_groups.count() == 0
+                    duplicate_filter.fill("")
+                    page.locator("#min-size").fill("100")
+                    assert visible_duplicate_groups.count() == 1
+                    assert visible_duplicate_groups.first.get_attribute("data-size") == "250"
+                    page.locator("#min-size").fill("0")
+
+                    duplicate_hardlink_link = large_duplicate_group.locator(
+                        ".group-file"
+                    ).filter(has_text=str(files["large_one"])).get_by_role(
+                        "link", name="查看硬链接关系"
+                    )
+                    with page.expect_navigation(wait_until="domcontentloaded"):
+                        duplicate_hardlink_link.click()
+                    duplicate_detail = page.locator("body").inner_text()
+                    assert "硬链接路径" in duplicate_detail
+                    assert str(files["large_one"]) in duplicate_detail
+                    assert str(files["large_hard_link"]) in duplicate_detail
+                    assert "系统链接数（可能包含扫描目录外的路径）：3" in duplicate_detail
+                    page.goto(f"http://{address}/", wait_until="domcontentloaded")
+                    with page.expect_download() as duplicate_download_info:
+                        page.locator('#duplicate-groups a[href="/duplicates.csv"]').click()
+                    duplicate_download = duplicate_download_info.value
+                    assert duplicate_download.suggested_filename == "spacehound-duplicates.csv"
+                    duplicate_web_csv = Path(duplicate_download.path()).read_text(
+                        encoding="utf-8-sig"
+                    )
+                    assert duplicate_web_csv == duplicate_cli_csv
+                    duplicate_rows = list(csv.DictReader(io.StringIO(duplicate_web_csv)))
+                    expected_duplicate_paths = {
+                        str(files[name])
+                        for name in (
+                            "alpha_one",
+                            "alpha_two",
+                            "beta_one",
+                            "beta_two",
+                            "beta_three",
+                            "gamma_one",
+                            "gamma_two",
+                            "large_one",
+                            "large_hard_link",
+                            "large_identical_copy",
+                        )
+                    }
+                    assert {row["文件路径"] for row in duplicate_rows} == expected_duplicate_paths
+                    large_csv_row = next(
+                        row for row in duplicate_rows if row["文件路径"] == str(files["large_one"])
+                    )
+                    assert large_csv_row["文件数"] == "3"
+                    assert large_csv_row["文件占用合计_字节"] == "750"
+                    assert large_csv_row["可释放空间_字节"] == "250"
+                    assert "硬链接：本组内 2 个路径指向同一文件" in large_csv_row["硬链接关系"]
 
                     page.locator("#snapshot-old").select_option("browser-old")
                     page.locator("#snapshot-new").select_option("browser-new")

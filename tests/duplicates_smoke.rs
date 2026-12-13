@@ -83,6 +83,14 @@ fn duplicates_command_reports_content_and_hardlink_reclaimable_space() {
         assert!(stdout.contains(path.to_str().unwrap()), "{stdout}");
     }
     assert!(
+        stdout.contains("硬链接：本组内 2 个路径指向同一文件"),
+        "{stdout}"
+    );
+    assert!(
+        stdout.contains("独立文件（本组内未发现其他硬链接路径）"),
+        "{stdout}"
+    );
+    assert!(
         stdout.contains(larger_saving_a.to_str().unwrap()),
         "{stdout}"
     );
@@ -97,7 +105,17 @@ fn duplicates_command_reports_content_and_hardlink_reclaimable_space() {
 
     let csv = fs::read_to_string(&csv_path).unwrap();
     assert!(csv.starts_with('\u{feff}'), "{csv}");
-    assert!(csv.contains("重复组,单个文件大小_字节,文件数"), "{csv}");
+    assert!(
+        csv.contains(
+            "重复组,单个文件大小_字节,文件数,文件占用合计_字节,可释放空间_字节,硬链接关系,文件路径"
+        ),
+        "{csv}"
+    );
+    assert!(csv.contains("硬链接：本组内 2 个路径指向同一文件"), "{csv}");
+    assert!(
+        csv.contains("独立文件（本组内未发现其他硬链接路径）"),
+        "{csv}"
+    );
     for path in [
         &original,
         &copy,

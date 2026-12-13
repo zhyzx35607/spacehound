@@ -151,6 +151,22 @@ fn real_web_server_renders_duplicate_paths_and_downloads_csv() {
     assert!(page.contains(hard_link.to_str().unwrap()), "{page}");
     assert!(
         page.contains(&format!(
+            "扫描范围：<span class=\"file\">{}</span>",
+            root.display()
+        )),
+        "{page}"
+    );
+    assert!(
+        page.contains("硬链接：本组内 2 个路径指向同一文件"),
+        "{page}"
+    );
+    assert!(
+        page.contains("独立文件（本组内未发现其他硬链接路径）"),
+        "{page}"
+    );
+    assert!(page.contains("不等同实际物理磁盘块回收量"), "{page}");
+    assert!(
+        page.contains(&format!(
             "href=\"/hardlinks?path={}\">查看硬链接</a>",
             encode_query_component(&first.to_string_lossy())
         )),
@@ -277,6 +293,7 @@ fn real_web_server_renders_duplicate_paths_and_downloads_csv() {
         "{csv}"
     );
     assert!(csv.contains("文件路径"), "{csv}");
+    assert!(csv.contains("硬链接关系"), "{csv}");
     assert!(csv.contains(first.to_str().unwrap()), "{csv}");
     assert!(csv.contains(second.to_str().unwrap()), "{csv}");
     assert!(csv.contains(hard_link.to_str().unwrap()), "{csv}");
@@ -295,18 +312,30 @@ fn real_web_server_renders_duplicate_paths_and_downloads_csv() {
     );
     for row in [
         format!(
-            "1,{},2,56,28,\"{}\"",
+            "1,{},2,56,28,\"独立文件（本组内未发现其他硬链接路径）\",\"{}\"",
             another_content.len(),
             another_first.display()
         ),
         format!(
-            "1,{},2,56,28,\"{}\"",
+            "1,{},2,56,28,\"独立文件（本组内未发现其他硬链接路径）\",\"{}\"",
             another_content.len(),
             another_second.display()
         ),
-        format!("2,{},3,66,22,\"{}\"", content.len(), first.display()),
-        format!("2,{},3,66,22,\"{}\"", content.len(), second.display()),
-        format!("2,{},3,66,22,\"{}\"", content.len(), hard_link.display()),
+        format!(
+            "2,{},3,66,22,\"硬链接：本组内 2 个路径指向同一文件；系统链接数 2\",\"{}\"",
+            content.len(),
+            first.display()
+        ),
+        format!(
+            "2,{},3,66,22,\"独立文件（本组内未发现其他硬链接路径）\",\"{}\"",
+            content.len(),
+            second.display()
+        ),
+        format!(
+            "2,{},3,66,22,\"硬链接：本组内 2 个路径指向同一文件；系统链接数 2\",\"{}\"",
+            content.len(),
+            hard_link.display()
+        ),
     ] {
         assert!(csv.contains(&row), "CSV 缺少完整组字段 {row:?}：{csv}");
     }

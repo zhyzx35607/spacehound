@@ -27,10 +27,55 @@ pub struct FileEntry {
 pub struct DuplicateGroup {
     pub size: u64,
     pub files: Vec<FileEntry>,
+    pub file_identities: Vec<DuplicateFileIdentity>,
     /// Total logical bytes represented by all paths in this group.
     pub duplicate_bytes: u64,
     /// Bytes that could be freed by retaining one physical copy.
     pub reclaimable_bytes: u64,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct DuplicateFileIdentity {
+    pub paths: Vec<PathBuf>,
+    pub system_links: Option<u64>,
+}
+
+impl DuplicateFileIdentity {
+    pub fn relation_label(&self) -> String {
+        let Some(system_links) = self.system_links else {
+            return "文件身份未知，无法确认硬链接关系".to_owned();
+        };
+        let scanned_paths = self.paths.len() as u64;
+        if self.paths.len() > 1 {
+            let mut label = format!("硬链接：本组内 {} 个路径指向同一文件", self.paths.len());
+            if system_links > scanned_paths {
+                label.push_str(&format!(
+                    "；系统链接数 {system_links}，另有 {} 个链接路径未在本次扫描中确认（可能位于扫描范围外或未完整读取位置）",
+                    system_links - scanned_paths
+                ));
+            } else {
+                label.push_str(&format!("；系统链接数 {system_links}"));
+            }
+            label
+        } else if system_links > scanned_paths {
+            format!(
+                "本组内仅见 1 个路径；系统链接数 {system_links}，其他链接路径未在本次扫描中确认（可能位于扫描范围外或未完整读取位置）"
+            )
+        } else {
+            "独立文件（本组内未发现其他硬链接路径）".to_owned()
+        }
+    }
+}
+
+impl DuplicateGroup {
+    pub fn identity_for_path(&self, path: &Path) -> Option<&DuplicateFileIdentity> {
+        self.file_identities.iter().find(|identity| {
+            identity
+                .paths
+                .iter()
+                .any(|identity_path| identity_path == path)
+        })
+    }
 }
 
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
@@ -246,19 +291,32 @@ fn find_duplicates(files: &[FileEntry]) -> io::Result<Vec<DuplicateGroup>> {
             continue;
         }
         files.sort_by(|a, b| a.path.cmp(&b.path));
-        let mut links_by_file = HashMap::<FileIdentity, u64>::new();
+        let mut paths_by_file = HashMap::<FileIdentity, Vec<PathBuf>>::new();
         for file in &files {
-            *links_by_file.entry(file_identity(&file.path)?).or_default() += 1;
+            paths_by_file
+                .entry(file_identity(&file.path)?)
+                .or_default()
+                .push(file.path.clone());
         }
-        let identities_known = links_by_file.keys().all(|identity| identity.identity_known);
+        let mut file_identities = paths_by_file
+            .into_iter()
+            .map(|(identity, paths)| DuplicateFileIdentity {
+                paths,
+                system_links: identity.identity_known.then_some(identity.links),
+            })
+            .collect::<Vec<_>>();
+        file_identities.sort_by(|left, right| left.paths[0].cmp(&right.paths[0]));
+        let identities_known = file_identities
+            .iter()
+            .all(|identity| identity.system_links.is_some());
         let reclaimable_bytes = if identities_known {
-            let reclaimable_copies = links_by_file
+            let reclaimable_copies = file_identities
                 .iter()
-                .filter(|(identity, scanned_links)| identity.links == **scanned_links)
+                .filter(|identity| identity.system_links == Some(identity.paths.len() as u64))
                 .count();
-            let has_outside_links = links_by_file
+            let has_outside_links = file_identities
                 .iter()
-                .any(|(identity, scanned_links)| identity.links > *scanned_links);
+                .any(|identity| identity.system_links.unwrap() > identity.paths.len() as u64);
             size.saturating_mul(
                 reclaimable_copies.saturating_sub(usize::from(!has_outside_links)) as u64,
             )
@@ -270,6 +328,7 @@ fn find_duplicates(files: &[FileEntry]) -> io::Result<Vec<DuplicateGroup>> {
             duplicate_bytes: size.saturating_mul(files.len() as u64),
             reclaimable_bytes,
             files,
+            file_identities,
         });
     }
     groups.sort_by(|a, b| {
