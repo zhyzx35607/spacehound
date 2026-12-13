@@ -18,6 +18,8 @@ use crate::{
     DuplicateGroup, ScanReport,
 };
 
+const CURRENT_SCAN: &str = "@current";
+
 /// 在本机启动用于检查磁盘空间的轻量 Web 工作台。
 pub fn serve(root: impl AsRef<Path>, bind: &str) -> io::Result<()> {
     serve_with_compare(root, bind, None)
@@ -180,26 +182,51 @@ fn handle_connection(
                         "",
                     );
                 };
-                let pair = match load_named_pair(root, old_name, new_name) {
-                    Ok(Some(pair)) => pair,
-                    Ok(None) => {
-                        return respond(
-                            &mut stream,
-                            "400 Bad Request",
-                            "只能比较此扫描目录中已保存的具名快照。".to_owned(),
-                            "text/plain; charset=utf-8",
-                            "",
-                        )
+                let pair = if new_name == CURRENT_SCAN {
+                    let report = scan(root)?;
+                    match load_named_snapshot(root, old_name) {
+                        Ok(Some(previous)) => Some((previous, snapshot_from_report(&report))),
+                        Ok(None) => {
+                            return respond(
+                                &mut stream,
+                                "400 Bad Request",
+                                "之前必须选择此扫描目录中已保存的具名快照。".to_owned(),
+                                "text/plain; charset=utf-8",
+                                "",
+                            )
+                        }
+                        Err(error) => {
+                            return respond(
+                                &mut stream,
+                                "500 Internal Server Error",
+                                format!("无法读取具名快照：{}", escape(&error.to_string())),
+                                "text/plain; charset=utf-8",
+                                "",
+                            )
+                        }
                     }
-                    Err(error) => {
-                        return respond(
-                            &mut stream,
-                            "500 Internal Server Error",
-                            format!("无法读取具名快照：{}", escape(&error.to_string())),
-                            "text/plain; charset=utf-8",
-                            "",
-                        )
+                } else {
+                    match load_named_pair(root, old_name, new_name) {
+                        Ok(pair) => pair,
+                        Err(error) => {
+                            return respond(
+                                &mut stream,
+                                "500 Internal Server Error",
+                                format!("无法读取具名快照：{}", escape(&error.to_string())),
+                                "text/plain; charset=utf-8",
+                                "",
+                            )
+                        }
                     }
+                };
+                let Some(pair) = pair else {
+                    return respond(
+                        &mut stream,
+                        "400 Bad Request",
+                        "只能比较此扫描目录中已保存的具名快照，或将当前选择为本次实时扫描。".to_owned(),
+                        "text/plain; charset=utf-8",
+                        "",
+                    );
                 };
                 match growth_compare::compare(&pair.0, &pair.1) {
                     Ok(comparison) => comparison,
@@ -476,6 +503,7 @@ fn page(
                     named_snapshots: &[],
                     selected_old: query.get("old").map(String::as_str),
                     selected_new: query.get("new").map(String::as_str),
+                    selected_change_dir: None,
                     growth_description: None,
                     growth_filters,
                     age_filters,
@@ -497,6 +525,7 @@ fn page(
                     named_snapshots: &named_snapshots,
                     selected_old: old_name,
                     selected_new: new_name,
+                    selected_change_dir: None,
                     growth_description: None,
                     growth_filters,
                     age_filters,
@@ -504,50 +533,41 @@ fn page(
                 },
             );
         };
-        return match load_named_pair(root, old_name, new_name) {
-            Ok(Some((previous, current))) => {
-                match growth_compare::compare(&previous, &current) {
-                    Ok(growth) => render_page(
-                        root,
-                        &report,
-                        Some(&growth),
-                        PageOptions {
-                            notice: None,
-                            named_snapshots: &named_snapshots,
-                            selected_old: Some(old_name),
-                            selected_new: Some(new_name),
-                            growth_description: Some(&format!("与具名快照“{old_name}”和“{new_name}”比较。目录路径可点击并展开本次扫描中的对应位置。")),
-                            growth_filters,
-                            age_filters,
-                            age_now,
-                        },
-                    ),
-                    Err(error) => render_page(
-                        root,
-                        &report,
-                        None,
-                        PageOptions {
-                            notice: Some(&format!("无法比较具名快照：{error}")),
-                            named_snapshots: &named_snapshots,
-                            selected_old: Some(old_name),
-                            selected_new: Some(new_name),
-                            growth_description: None,
-                            growth_filters,
-                            age_filters,
-                            age_now,
-                        },
-                    ),
-                }
+        let pair = if new_name == CURRENT_SCAN {
+            match load_named_snapshot(root, old_name) {
+                Ok(Some(previous)) => Ok(Some((previous, snapshot_from_report(&report)))),
+                Ok(None) => Ok(None),
+                Err(error) => Err(error),
             }
+        } else {
+            load_named_pair(root, old_name, new_name)
+        };
+        return match pair {
+            Ok(Some((previous, current))) => render_comparison_page(
+                root,
+                &report,
+                &previous,
+                &current,
+                &named_snapshots,
+                Some(old_name),
+                Some(new_name),
+                &format!("与具名快照“{old_name}”和“{new_name}”比较。"),
+                "无法比较具名快照",
+                query,
+                age_filters,
+                growth_filters,
+                age_now,
+            ),
             Ok(None) => render_page(
                 root,
                 &report,
                 None,
                 PageOptions {
-                    notice: Some("只能比较此扫描目录中已保存的具名快照。"),
+                    notice: Some("之前必须选择此扫描目录中已保存的具名快照，当前可选择具名快照或本次实时扫描。"),
                     named_snapshots: &named_snapshots,
                     selected_old: Some(old_name),
                     selected_new: Some(new_name),
+                    selected_change_dir: None,
                     growth_description: None,
                     growth_filters,
                     age_filters,
@@ -563,6 +583,7 @@ fn page(
                     named_snapshots: &named_snapshots,
                     selected_old: Some(old_name),
                     selected_new: Some(new_name),
+                    selected_change_dir: None,
                     growth_description: None,
                     growth_filters,
                     age_filters,
@@ -571,44 +592,102 @@ fn page(
             ),
         };
     }
-    let growth = match snapshot {
-        Some(previous) => {
-            let current = snapshot_from_report(&report);
-            match growth_compare::compare(previous, &current) {
-                Ok(growth) => Some(growth),
-                Err(error) => {
-                    return render_page(
-                        root,
-                        &report,
-                        None,
-                        PageOptions {
-                            notice: Some(&format!("无法比较快照：{error}")),
-                            named_snapshots: &named_snapshots,
-                            selected_old: None,
-                            selected_new: None,
-                            growth_description: None,
-                            growth_filters,
-                            age_filters,
-                            age_now,
-                        },
-                    )
-                }
-            }
-        }
-        None => None,
-    };
+    if let Some(previous) = snapshot {
+        let current = snapshot_from_report(&report);
+        return render_comparison_page(
+            root,
+            &report,
+            previous,
+            &current,
+            &named_snapshots,
+            None,
+            None,
+            "与已加载快照比较。",
+            "无法比较快照",
+            query,
+            age_filters,
+            growth_filters,
+            age_now,
+        );
+    }
     render_page(
         root,
         &report,
-        growth.as_ref(),
+        None,
         PageOptions {
             notice: None,
             named_snapshots: &named_snapshots,
             selected_old: None,
             selected_new: None,
-            growth_description: Some(
-                "与已加载快照比较；目录路径可点击并展开本次扫描中的对应位置。",
-            ),
+            selected_change_dir: None,
+            growth_description: None,
+            growth_filters,
+            age_filters,
+            age_now,
+        },
+    )
+}
+
+fn render_comparison_page(
+    root: &Path,
+    report: &ScanReport,
+    previous: &Snapshot,
+    current: &Snapshot,
+    named_snapshots: &[NamedSnapshot],
+    selected_old: Option<&str>,
+    selected_new: Option<&str>,
+    description: &str,
+    comparison_error_label: &str,
+    query: &std::collections::HashMap<String, String>,
+    age_filters: &FileAgeFilters,
+    growth_filters: &GrowthFilters,
+    age_now: SystemTime,
+) -> String {
+    let growth = match growth_compare::compare(previous, current) {
+        Ok(growth) => growth,
+        Err(error) => {
+            return render_page(
+                root,
+                report,
+                None,
+                PageOptions {
+                    notice: Some(&format!("{comparison_error_label}：{error}")),
+                    named_snapshots,
+                    selected_old,
+                    selected_new,
+                    selected_change_dir: None,
+                    growth_description: None,
+                    growth_filters,
+                    age_filters,
+                    age_now,
+                },
+            )
+        }
+    };
+    let (selected_change_dir, notice) = match query.get("change_dir") {
+        Some(value) => {
+            let path = Path::new(value);
+            if path.starts_with(root)
+                && report.directories.iter().any(|directory| directory == path)
+            {
+                (Some(path), None)
+            } else {
+                (None, Some("目录详情路径不属于本次扫描的目录。"))
+            }
+        }
+        None => (None, None),
+    };
+    render_page(
+        root,
+        report,
+        Some(&growth),
+        PageOptions {
+            notice,
+            named_snapshots,
+            selected_old,
+            selected_new,
+            selected_change_dir,
+            growth_description: Some(description),
             growth_filters,
             age_filters,
             age_now,
@@ -621,28 +700,36 @@ fn load_named_pair(
     old_name: &str,
     new_name: &str,
 ) -> io::Result<Option<(Snapshot, Snapshot)>> {
-    let named_snapshots = crate::snapshots::list_named(root)?;
-    let Some(old_path) = named_snapshots
-        .iter()
-        .find(|snapshot| snapshot.name == old_name)
-        .map(|snapshot| &snapshot.path)
-    else {
+    if new_name == CURRENT_SCAN {
+        return Ok(None);
+    }
+    let Some(old) = load_named_snapshot(root, old_name)? else {
         return Ok(None);
     };
-    let Some(new_path) = named_snapshots
+    let Some(new) = load_named_snapshot(root, new_name)? else {
+        return Ok(None);
+    };
+    Ok(Some((old, new)))
+}
+
+fn load_named_snapshot(root: &Path, name: &str) -> io::Result<Option<Snapshot>> {
+    if name == CURRENT_SCAN {
+        return Ok(None);
+    }
+    let named_snapshots = crate::snapshots::list_named(root)?;
+    let Some(path) = named_snapshots
         .iter()
-        .find(|snapshot| snapshot.name == new_name)
+        .find(|snapshot| snapshot.name == name)
         .map(|snapshot| &snapshot.path)
     else {
         return Ok(None);
     };
     let canonical_root = root.canonicalize()?;
-    let old = crate::snapshots::load(old_path)?;
-    let new = crate::snapshots::load(new_path)?;
-    if old.root != canonical_root || new.root != canonical_root {
+    let snapshot = crate::snapshots::load(path)?;
+    if snapshot.root != canonical_root {
         return Ok(None);
     }
-    Ok(Some((old, new)))
+    Ok(Some(snapshot))
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -787,6 +874,31 @@ fn changes_export_url(
     } else {
         format!("/changes.{format}?{}", parameters.join("&"))
     }
+}
+
+fn growth_navigation_url(
+    old_name: Option<&str>,
+    new_name: Option<&str>,
+    filters: &GrowthFilters,
+    change_dir: Option<&Path>,
+) -> String {
+    let mut parameters = Vec::new();
+    if let (Some(old_name), Some(new_name)) = (old_name, new_name) {
+        parameters.push(format!("old={}", percent_encode_component(old_name)));
+        parameters.push(format!("new={}", percent_encode_component(new_name)));
+    }
+    parameters.push(format!(
+        "change_path={}",
+        percent_encode_component(&filters.path)
+    ));
+    parameters.push(format!("change_direction={}", filters.direction.key()));
+    if let Some(change_dir) = change_dir {
+        parameters.push(format!(
+            "change_dir={}",
+            percent_encode_component(&change_dir.display().to_string())
+        ));
+    }
+    format!("/?{}#growth-results", parameters.join("&"))
 }
 
 fn snapshot_from_report(report: &ScanReport) -> Snapshot {
@@ -1067,6 +1179,7 @@ struct PageOptions<'a> {
     named_snapshots: &'a [NamedSnapshot],
     selected_old: Option<&'a str>,
     selected_new: Option<&'a str>,
+    selected_change_dir: Option<&'a Path>,
     growth_description: Option<&'a str>,
     growth_filters: &'a GrowthFilters,
     age_filters: &'a FileAgeFilters,
@@ -1080,6 +1193,7 @@ struct GrowthRenderOptions<'a> {
     filters: &'a GrowthFilters,
     selected_old: Option<&'a str>,
     selected_new: Option<&'a str>,
+    selected_change_dir: Option<&'a Path>,
 }
 
 fn render_page(
@@ -1176,6 +1290,7 @@ fn render_page(
                 filters: options.growth_filters,
                 selected_old: options.selected_old,
                 selected_new: options.selected_new,
+                selected_change_dir: options.selected_change_dir,
             },
         );
     }
@@ -1735,15 +1850,14 @@ fn render_snapshot_selector(
     selected_new: Option<&str>,
     growth_filters: &GrowthFilters,
 ) {
-    html.push_str("<section id=\"snapshot-comparison\"><h2>具名快照比较</h2><p class=\"muted\">选择此扫描目录中已保存的快照，比较两个时间点的文件变化。快照可通过命令行的 <code>snapshot --name</code> 创建。</p>");
+    html.push_str("<section id=\"snapshot-comparison\"><h2>快照比较</h2><p class=\"muted\">选择此扫描目录中已保存的快照，或将当前设为本次扫描，比较两个时间点的文件变化。快照可通过命令行的 <code>snapshot --name</code> 创建。</p>");
     if snapshots.is_empty() {
-        html.push_str("<p class=\"muted\">尚无可比较的具名快照。</p></section>");
-        return;
+        html.push_str("<p class=\"muted\">尚无已保存的快照。保存一个快照后即可开始比较。</p>");
     }
     html.push_str("<form method=\"get\" action=\"/\" class=\"controls\"><label for=\"snapshot-old\">之前</label><select id=\"snapshot-old\" name=\"old\" required><option value=\"\">请选择快照</option>");
-    render_snapshot_options(html, snapshots, selected_old);
+    render_snapshot_options(html, snapshots, selected_old, false);
     html.push_str("</select><label for=\"snapshot-new\">当前</label><select id=\"snapshot-new\" name=\"new\" required><option value=\"\">请选择快照</option>");
-    render_snapshot_options(html, snapshots, selected_new);
+    render_snapshot_options(html, snapshots, selected_new, true);
     html.push_str(&format!(
         "</select><input type=\"hidden\" name=\"change_path\" value=\"{}\"><input type=\"hidden\" name=\"change_direction\" value=\"{}\"><button type=\"submit\">比较快照</button></form></section>",
         escape(&growth_filters.path),
@@ -1751,7 +1865,12 @@ fn render_snapshot_selector(
     ));
 }
 
-fn render_snapshot_options(html: &mut String, snapshots: &[NamedSnapshot], selected: Option<&str>) {
+fn render_snapshot_options(
+    html: &mut String,
+    snapshots: &[NamedSnapshot],
+    selected: Option<&str>,
+    include_current: bool,
+) {
     for snapshot in snapshots {
         html.push_str(&format!(
             "<option value=\"{}\"{}>{} · {} 个文件 · {}</option>",
@@ -1764,6 +1883,17 @@ fn render_snapshot_options(html: &mut String, snapshots: &[NamedSnapshot], selec
             escape(&snapshot.name),
             snapshot.files,
             human_bytes(snapshot.total_bytes)
+        ));
+    }
+    if include_current {
+        html.push_str(&format!(
+            "<option value=\"{}\"{}>本次扫描</option>",
+            CURRENT_SCAN,
+            if selected == Some(CURRENT_SCAN) {
+                " selected"
+            } else {
+                ""
+            }
         ));
     }
 }
@@ -1779,7 +1909,7 @@ fn render_growth(
         .iter()
         .find(|change| change.path == growth.root);
     html.push_str(&format!(
-        "<section><h2>增长与缩减</h2><p class=\"muted\">{}</p><p><a class=\"button\" href=\"{}\">下载变化清单 CSV</a> <a class=\"button\" href=\"{}\">下载变化清单 JSON</a></p>",
+        "<section id=\"growth-results\"><h2>增长与缩减</h2><p class=\"muted\">{}</p><p><a class=\"button\" href=\"{}\">下载变化清单 CSV</a> <a class=\"button\" href=\"{}\">下载变化清单 JSON</a></p><p class=\"muted\">目录大小包含其子目录中的文件，因此父目录和子目录的变化金额会重叠。</p>",
         escape(options.description),
         escape(options.csv_url),
         escape(options.json_url)
@@ -1797,6 +1927,12 @@ fn render_growth(
             escape(new_name)
         ));
     }
+    if let Some(change_dir) = options.selected_change_dir {
+        html.push_str(&format!(
+            "<input type=\"hidden\" name=\"change_dir\" value=\"{}\">",
+            escape(&change_dir.display().to_string())
+        ));
+    }
     html.push_str(&format!(
         "<label for=\"change-path\">文件路径筛选</label><input id=\"change-path\" name=\"change_path\" type=\"search\" value=\"{}\" placeholder=\"输入文件名或路径\"><label for=\"change-direction\">变化方向</label><select id=\"change-direction\" name=\"change_direction\"><option value=\"all\"{}>全部变化</option><option value=\"growth\"{}>增长</option><option value=\"shrink\"{}>缩减</option></select><button type=\"submit\">筛选变化</button></form>",
         escape(&options.filters.path),
@@ -1806,7 +1942,7 @@ fn render_growth(
     ));
     if let Some(total) = total {
         html.push_str(&format!(
-            "<p>扫描根目录变化：<span class=\"{}\">{}</span>，当前占用 {}（{} 字节）</p>",
+            "<p><span class=\"{}\">{}</span>，当前占用 {}（{} 字节） <a href=\"{}\">与上次扫描对比</a></p>",
             if total.delta >= 0 {
                 "delta-up"
             } else {
@@ -1814,8 +1950,25 @@ fn render_growth(
             },
             format_delta(total.delta),
             human_bytes(total.current_size),
-            total.current_size
+            total.current_size,
+            escape(&growth_navigation_url(
+                options.selected_old,
+                options.selected_new,
+                options.filters,
+                Some(&growth.root),
+            ))
         ));
+    }
+    if let Some(change_dir) = options.selected_change_dir {
+        render_directory_contribution_detail(
+            html,
+            growth,
+            report,
+            options.selected_old,
+            options.selected_new,
+            options.filters,
+            change_dir,
+        );
     }
     if !growth.incomplete_directories.is_empty() {
         html.push_str("<div class=\"warning\"><h3>快照比较涉及未完整扫描的位置</h3><p>这些位置至少在一份快照中未完整读取，相关变化不作删除推断。</p><ul>");
@@ -1851,9 +2004,25 @@ fn render_growth(
     });
 
     html.push_str("<div class=\"change-grid\"><section><h3>增长目录</h3>");
-    render_directory_changes(html, &growing, report, "增长");
+    render_directory_changes(
+        html,
+        &growing,
+        report,
+        "增长",
+        options.selected_old,
+        options.selected_new,
+        options.filters,
+    );
     html.push_str("</section><section><h3>缩减目录</h3>");
-    render_directory_changes(html, &shrinking, report, "缩减");
+    render_directory_changes(
+        html,
+        &shrinking,
+        report,
+        "缩减",
+        options.selected_old,
+        options.selected_new,
+        options.filters,
+    );
     html.push_str("</section></div><h3 style=\"margin-top:16px\">新增大文件</h3>");
     if growth.new_files.is_empty() {
         html.push_str("<p class=\"muted\">没有新增文件。</p>");
@@ -1937,6 +2106,9 @@ fn render_directory_changes(
     changes: &[&crate::growth_compare::DirectoryChange],
     report: &ScanReport,
     kind: &str,
+    selected_old: Option<&str>,
+    selected_new: Option<&str>,
+    filters: &GrowthFilters,
 ) {
     if changes.is_empty() {
         html.push_str(&format!("<p class=\"muted\">没有目录{kind}。</p>"));
@@ -1964,10 +2136,16 @@ fn render_directory_changes(
         if report.directories.iter().any(|path| path == &change.path) {
             let target = directory_anchor(&change.path, report);
             html.push_str(&format!(
-                "<a class=\"location-link\" href=\"#{}\" data-target=\"{}\">{}</a>",
+                "<a class=\"location-link\" href=\"#{}\" data-target=\"{}\">{}</a> <a href=\"{}\">变化详情</a>",
                 target,
                 target,
-                escape(&change.path.display().to_string())
+                escape(&change.path.display().to_string()),
+                escape(&growth_navigation_url(
+                    selected_old,
+                    selected_new,
+                    filters,
+                    Some(&change.path),
+                ))
             ));
         } else {
             html.push_str(&format!(
@@ -1978,6 +2156,107 @@ fn render_directory_changes(
         html.push_str("</td></tr>");
     }
     html.push_str("</tbody></table>");
+}
+
+fn render_directory_contribution_detail(
+    html: &mut String,
+    growth: &GrowthReport,
+    report: &ScanReport,
+    selected_old: Option<&str>,
+    selected_new: Option<&str>,
+    filters: &GrowthFilters,
+    directory: &Path,
+) {
+    let mut items = Vec::new();
+    for change in &growth.directories {
+        if change.path.parent() != Some(directory) {
+            continue;
+        }
+        let (previous_size, current_size) = match change.status {
+            "新增" => (None, Some(change.current_size)),
+            "删除" => (Some(change.previous_size), None),
+            _ => (Some(change.previous_size), Some(change.current_size)),
+        };
+        items.push((
+            change.path.as_path(),
+            "目录",
+            change.status,
+            previous_size,
+            current_size,
+            change.delta,
+        ));
+    }
+    for change in &growth.file_changes {
+        if change.path.parent() != Some(directory) {
+            continue;
+        }
+        let status = match (change.previous_size, change.current_size) {
+            (None, Some(_)) => "新增",
+            (Some(_), None) => "删除",
+            (Some(_), Some(_)) => "修改",
+            (None, None) => continue,
+        };
+        items.push((
+            change.path.as_path(),
+            "文件",
+            status,
+            change.previous_size,
+            change.current_size,
+            change.delta,
+        ));
+    }
+    items.sort_by(|left, right| {
+        right
+            .5
+            .unsigned_abs()
+            .cmp(&left.5.unsigned_abs())
+            .then_with(|| left.0.cmp(right.0))
+    });
+
+    let back_url = growth_navigation_url(selected_old, selected_new, filters, None);
+    html.push_str(&format!(
+        "<details class=\"contribution-detail\" open><summary><strong>目录变化详情</strong> <span class=\"file\">{}</span></summary><p><a href=\"{}\">返回增长结果</a></p>",
+        escape(&directory.display().to_string()),
+        escape(&back_url)
+    ));
+    if items.is_empty() {
+        html.push_str("<p class=\"muted\">此目录没有直接子项变化。</p></details>");
+        return;
+    }
+    html.push_str("<table><thead><tr><th>类型</th><th>状态</th><th>之前大小</th><th>当前大小</th><th>变化</th><th>直接子项</th></tr></thead><tbody>");
+    for (path, kind, status, previous_size, current_size, delta) in items {
+        html.push_str(&format!(
+            "<tr><td>{kind}</td><td>{status}</td><td>{}</td><td>{}</td><td class=\"{}\">{}</td><td class=\"path\">",
+            display_optional_size(previous_size),
+            display_optional_size(current_size),
+            if delta >= 0 { "delta-up" } else { "delta-down" },
+            format_delta(delta)
+        ));
+        if kind == "目录" && report.directories.iter().any(|current| current == path) {
+            let anchor = directory_anchor(path, report);
+            html.push_str(&format!(
+                "<a class=\"location-link\" href=\"#{}\" data-target=\"{}\">{}</a> <a href=\"{}\">展开变化</a>",
+                anchor,
+                anchor,
+                escape(&path.display().to_string()),
+                escape(&growth_navigation_url(
+                    selected_old,
+                    selected_new,
+                    filters,
+                    Some(path),
+                ))
+            ));
+        } else {
+            html.push_str(&escape(&path.display().to_string()));
+        }
+        html.push_str("</td></tr>");
+    }
+    html.push_str("</tbody></table></details>");
+}
+
+fn display_optional_size(size: Option<u64>) -> String {
+    size.map(|bytes| format!("{}（{} 字节）", human_bytes(bytes), bytes))
+        .unwrap_or_else(|| "—".to_owned())
 }
 
 fn directory_anchor(directory: &Path, report: &ScanReport) -> String {
