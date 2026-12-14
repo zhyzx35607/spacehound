@@ -56,9 +56,12 @@ printf 'large-file-for-scan-smoke' > "$scan_root/资料/large.bin"
 
 run_logged scan "$binary" scan --path "$scan_root" || exit $?
 scan_output="$log_directory/scan.stdout"
+grep -Fxq "Spacehound 扫描结果：$scan_root" "$scan_output"
 grep -Fxq '总占用 35 B · 2 个文件 · 2 个目录' "$scan_output"
+grep -Fxq "$(printf '  %10s  %s' '35 B' "$scan_root")" "$scan_output"
 grep -Fxq "$(printf '  %10s  %s' '25 B' "$scan_root/资料")" "$scan_output"
 grep -Fxq "$(printf '  %10s  %s' '25 B' "$scan_root/资料/large.bin")" "$scan_output"
+grep -Fxq "$(printf '  %10s  %s' '10 B' "$scan_root/readme.txt")" "$scan_output"
 
 printf 'PASS：安装后的正式 CLI 扫描并核对了 10 B、25 B 文件及路径。\n'
 printf '实测日志：%s\n' "$log_directory"
