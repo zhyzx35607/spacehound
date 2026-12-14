@@ -108,6 +108,20 @@ pub fn cleaning_manifest(files: &[FileEntry]) -> String {
     csv
 }
 
+/// Build a Markdown inventory for manual review. This function never removes files.
+pub fn markdown_manifest(files: &[FileEntry]) -> String {
+    let mut markdown = String::from("| 文件路径 | 大小_字节 | 文件类型 |\n| --- | ---: | --- |\n");
+    for file in files {
+        markdown.push_str(&format!(
+            "| {} | {} | {} |\n",
+            markdown_field(&file.path.display().to_string()),
+            file.size,
+            markdown_field(&file_type(&file.path))
+        ));
+    }
+    markdown
+}
+
 fn normalize_file_type(file_type: &str) -> String {
     let file_type = file_type.trim();
     if file_type.eq_ignore_ascii_case(filetype_map::NO_EXTENSION) {
@@ -119,6 +133,37 @@ fn normalize_file_type(file_type: &str) -> String {
 
 fn csv_field(value: &str) -> String {
     format!("\"{}\"", value.replace('"', "\"\""))
+}
+
+fn markdown_field(value: &str) -> String {
+    value
+        .replace('\\', "\\\\")
+        .replace('|', "\\|")
+        .replace("\r\n", "<br>")
+        .replace(['\r', '\n'], "<br>")
+}
+
+#[cfg(test)]
+mod manifest_tests {
+    use super::markdown_manifest;
+    use crate::FileEntry;
+    use std::path::PathBuf;
+    use std::time::SystemTime;
+
+    #[test]
+    fn markdown_manifest_preserves_path_and_byte_size_and_escapes_cells() {
+        let files = [FileEntry {
+            path: PathBuf::from("dir\\with|pipe\r\nreport.txt"),
+            size: 42,
+            allocated_size: None,
+            modified: SystemTime::UNIX_EPOCH,
+        }];
+
+        assert_eq!(
+            markdown_manifest(&files),
+            "| 文件路径 | 大小_字节 | 文件类型 |\n| --- | ---: | --- |\n| dir\\\\with\\|pipe<br>report.txt | 42 | .txt |\n"
+        );
+    }
 }
 
 #[cfg(all(test, unix))]

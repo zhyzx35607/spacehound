@@ -276,7 +276,7 @@ enum Command {
         #[arg(short, long, value_name = "文件")]
         output: Option<PathBuf>,
     },
-    /// 按大小、目录和文件类型筛选大文件，可导出待人工确认的清理清单
+    /// 按大小、目录和文件类型筛选大文件，可导出 CSV 或 Markdown 清单（仅报告，不删除）
     #[command(
         alias = "large",
         disable_help_flag = true,
@@ -305,7 +305,7 @@ enum Command {
             value_name = "方式"
         )]
         sort_by: LargeFilesSortBy,
-        /// 将匹配结果导出为清理清单 CSV（不会删除文件）
+        /// 将结果写入清单；.md/.markdown 为 Markdown，其它扩展名为 CSV（仅报告，不删除）
         #[arg(short, long, value_name = "文件")]
         output: Option<PathBuf>,
     },
@@ -691,15 +691,28 @@ fn main() -> Result<(), Box<dyn Error>> {
                 }
             };
             if let Some(output) = output {
-                write_cleaning_manifest(
-                    &report.root,
-                    &output,
-                    &spacehound::large_file_review::cleaning_manifest(&files),
-                )?;
+                let (format, manifest) =
+                    match output.extension().and_then(|extension| extension.to_str()) {
+                        Some(extension)
+                            if extension.eq_ignore_ascii_case("md")
+                                || extension.eq_ignore_ascii_case("markdown") =>
+                        {
+                            (
+                                "Markdown",
+                                spacehound::large_file_review::markdown_manifest(&files),
+                            )
+                        }
+                        _ => (
+                            "CSV",
+                            spacehound::large_file_review::cleaning_manifest(&files),
+                        ),
+                    };
+                write_cleaning_manifest(&report.root, &output, &manifest)?;
                 println!(
-                    "清理候选清单已写入：{}（{} 个文件；按{}排序；CSV 大小_字节字段及 --min-size 筛选均采用逻辑大小，排序仅改变行序；不会删除文件，请人工确认后再自行清理）",
+                    "大文件报告已写入：{}（{} 个文件；格式：{}；按{}排序；--min-size 筛选采用逻辑大小；仅报告，不删除文件，请人工确认后再自行清理）",
                     output.display(),
                     files.len(),
+                    format,
                     sort_label,
                 );
             } else if files.is_empty() {
