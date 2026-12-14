@@ -2621,7 +2621,7 @@ mod tests {
     use crate::snapshots::Snapshot;
     use crate::{FileEntry, ScanReport};
     use std::collections::BTreeMap;
-    use std::path::PathBuf;
+    use std::path::{Path, PathBuf};
     use std::time::UNIX_EPOCH;
 
     fn entry(path: PathBuf, size: u64) -> FileEntry {
@@ -2634,13 +2634,13 @@ mod tests {
     }
 
     fn snapshot(
-        root: &PathBuf,
+        root: &Path,
         directories: &[PathBuf],
         files: Vec<FileEntry>,
         incomplete_directories: &[PathBuf],
     ) -> Snapshot {
         Snapshot {
-            root: root.clone(),
+            root: root.to_path_buf(),
             captured_at: 0,
             files,
             directories: directories.to_vec(),
