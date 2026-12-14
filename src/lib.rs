@@ -15,6 +15,7 @@ pub mod hardlink_inspect;
 pub mod large_file_review;
 pub mod open_deleted;
 pub mod snapshots;
+pub mod stale_large_files;
 pub mod web;
 
 #[derive(Clone, Debug, Eq, PartialEq)]

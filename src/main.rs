@@ -258,6 +258,24 @@ enum Command {
         #[arg(short, long, value_name = "文件")]
         output: Option<PathBuf>,
     },
+    /// 按最小逻辑大小和未修改天数筛选大文件（仅报告，不删除）
+    #[command(
+        disable_help_flag = true,
+        help_template = "{before-help}{about-with-newline}用法：{usage}\n\n参数：\n{positionals}\n\n选项：\n{options}{after-help}"
+    )]
+    StaleLargeFiles {
+        #[command(flatten)]
+        _help: HelpFlags,
+        /// 要扫描的目录
+        #[arg(value_name = "路径")]
+        path: PathBuf,
+        /// 只显示逻辑大小不小于此值的文件（字节）
+        #[arg(long, value_name = "字节")]
+        min_size: u64,
+        /// 只显示最后修改时间早于此天数的文件
+        #[arg(long, value_name = "天")]
+        min_age_days: u64,
+    },
     /// 按最后修改时间查看文件年龄分布，并筛选具体文件清单
     #[command(
         disable_help_flag = true,
@@ -614,6 +632,59 @@ fn main() -> Result<(), Box<dyn Error>> {
                             );
                         }
                     }
+                }
+            }
+        }
+        Command::StaleLargeFiles {
+            path,
+            min_size,
+            min_age_days,
+            ..
+        } => {
+            let report = spacehound::scan(&path)?;
+            let files = spacehound::stale_large_files::filter_files(
+                &report,
+                min_size,
+                min_age_days,
+                SystemTime::now(),
+            );
+            println!("扫描范围：{}", report.root.display());
+            if !report.incomplete_directories.is_empty() {
+                println!(
+                    "注意：{} 个目录未能完整读取，结果可能不完整：",
+                    report.incomplete_directories.len()
+                );
+                for directory in &report.incomplete_directories {
+                    println!("  {}", directory.display());
+                }
+            }
+            println!(
+                "筛选条件：逻辑大小不小于 {} 字节；最后修改时间超过 {} 天。",
+                min_size, min_age_days
+            );
+            if files.is_empty() {
+                println!("没有符合筛选条件的文件。不会删除任何文件。");
+            } else {
+                println!(
+                    "{} 个符合条件的文件（按系统报告分配空间从大到小排序；该值仅作潜在回收空间参考；不会删除文件）：",
+                    files.len()
+                );
+                println!(
+                    "{:>12}  {:>12}  {:<25}  文件路径",
+                    "逻辑大小", "分配大小", "最后修改时间"
+                );
+                for file in files {
+                    let allocated_size = file
+                        .allocated_size
+                        .map(format_bytes)
+                        .unwrap_or_else(|| "不可用".to_owned());
+                    println!(
+                        "{:>12}  {:>12}  {:<25}  {}",
+                        format_bytes(file.size),
+                        allocated_size,
+                        spacehound::file_age::format_modified(file.modified),
+                        file.path.display()
+                    );
                 }
             }
         }
