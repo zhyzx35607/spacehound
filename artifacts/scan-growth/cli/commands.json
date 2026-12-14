@@ -1,0 +1,68 @@
+[
+  {
+    "label": "scan-before",
+    "argv": [
+      "/data/factory-tmp/auto-20261218-spacehound-scan-growth-comparison/spacehound-growth-target.wavvwp/release/spacehound",
+      "scan",
+      "/data/factory-tmp/auto-20261218-spacehound-scan-growth-comparison/spacehound-growth-fixture.tpyWKP/扫描目录"
+    ]
+  },
+  {
+    "label": "snapshot-before",
+    "argv": [
+      "/data/factory-tmp/auto-20261218-spacehound-scan-growth-comparison/spacehound-growth-target.wavvwp/release/spacehound",
+      "snapshot",
+      "/data/factory-tmp/auto-20261218-spacehound-scan-growth-comparison/spacehound-growth-fixture.tpyWKP/扫描目录",
+      "--name",
+      "smoke-old"
+    ]
+  },
+  {
+    "label": "scan-after",
+    "argv": [
+      "/data/factory-tmp/auto-20261218-spacehound-scan-growth-comparison/spacehound-growth-target.wavvwp/release/spacehound",
+      "scan",
+      "/data/factory-tmp/auto-20261218-spacehound-scan-growth-comparison/spacehound-growth-fixture.tpyWKP/扫描目录"
+    ]
+  },
+  {
+    "label": "snapshot-after",
+    "argv": [
+      "/data/factory-tmp/auto-20261218-spacehound-scan-growth-comparison/spacehound-growth-target.wavvwp/release/spacehound",
+      "snapshot",
+      "/data/factory-tmp/auto-20261218-spacehound-scan-growth-comparison/spacehound-growth-fixture.tpyWKP/扫描目录",
+      "--name",
+      "smoke-new"
+    ]
+  },
+  {
+    "label": "snapshots",
+    "argv": [
+      "/data/factory-tmp/auto-20261218-spacehound-scan-growth-comparison/spacehound-growth-target.wavvwp/release/spacehound",
+      "snapshots",
+      "/data/factory-tmp/auto-20261218-spacehound-scan-growth-comparison/spacehound-growth-fixture.tpyWKP/扫描目录"
+    ]
+  },
+  {
+    "label": "compare-current",
+    "argv": [
+      "/data/factory-tmp/auto-20261218-spacehound-scan-growth-comparison/spacehound-growth-target.wavvwp/release/spacehound",
+      "compare",
+      "/data/factory-tmp/auto-20261218-spacehound-scan-growth-comparison/spacehound-growth-fixture.tpyWKP/.spacehound-扫描目录-de8a794c5fee-snapshots/smoke-old.snapshot",
+      "/data/factory-tmp/auto-20261218-spacehound-scan-growth-comparison/spacehound-growth-fixture.tpyWKP/扫描目录",
+      "--format",
+      "json"
+    ]
+  },
+  {
+    "label": "compare-snapshots",
+    "argv": [
+      "/data/factory-tmp/auto-20261218-spacehound-scan-growth-comparison/spacehound-growth-target.wavvwp/release/spacehound",
+      "compare",
+      "/data/factory-tmp/auto-20261218-spacehound-scan-growth-comparison/spacehound-growth-fixture.tpyWKP/.spacehound-扫描目录-de8a794c5fee-snapshots/smoke-old.snapshot",
+      "/data/factory-tmp/auto-20261218-spacehound-scan-growth-comparison/spacehound-growth-fixture.tpyWKP/.spacehound-扫描目录-de8a794c5fee-snapshots/smoke-new.snapshot",
+      "--format",
+      "json"
+    ]
+  }
+]

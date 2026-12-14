@@ -89,7 +89,7 @@ spacehound snapshot "$demo_dir/data" --name current
 spacehound compare "$demo_dir/before.json" "$demo_dir/after.json" --format table
 ```
 
-`dd` 命令各创建一个 64 KiB（64 × 1024 字节）文件。`.json` 扩展名使 `scan --output` 保存 JSON 格式快照；JSON 快照和其他显式指定的快照文件都必须位于扫描目录之外。`snapshot --name` 则保存网页具名快照，供网页中的“之前”和“当前”选择器使用。`compare --format table` 将两份 JSON 快照比较结果以表格显示；也可选择其他输出格式：
+`dd` 命令各创建一个 64 KiB（64 × 1024 字节）文件。`.json` 扩展名使 `scan --output` 保存 JSON 格式快照；JSON 快照和其他显式指定的快照文件都必须位于扫描目录之外。`snapshot --name` 则保存网页具名快照，供网页中的“之前”和“当前”选择器使用。`compare` 的第一个参数是旧快照，第二个参数可以是新快照，也可以是要实时扫描的目录；两份比较数据必须对应同一个扫描根目录。以下示例将两份 JSON 快照比较并输出为表格，也可选择其他输出格式：
 
 ```sh
 spacehound compare "$demo_dir/before.json" "$demo_dir/after.json" --format table
@@ -117,7 +117,7 @@ cargo run -- snapshot ~/Downloads --name current
 cargo run -- snapshots ~/Downloads
 ```
 
-比较两次扫描，并将文件变化清单导出为 CSV：
+比较两次已保存的扫描，并将文件变化清单导出为 CSV：
 
 ```sh
 cargo run -- compare \
@@ -127,6 +127,12 @@ cargo run -- compare \
 ```
 
 将引号中的路径替换为 `snapshot` 命令显示的完整路径。具名快照名称以字母或数字开头，只能包含字母、数字、下划线和连字符。
+
+若要比较较早的具名快照与当前目录状态，可将 `compare` 的第二个参数改为扫描目录；程序会先扫描该目录再比较：
+
+```sh
+cargo run -- compare "/快照保存命令输出的完整路径/baseline.snapshot" ~/Downloads
+```
 
 比较结果按空间变化列出增长和缩减最多的目录，并展示新增、删除及大小变化的文件。对无法完整读取的目录会显示扫描状态，避免将其中未读到的文件当作已删除。
 
@@ -332,13 +338,13 @@ cargo run -- web ~/Downloads
 spacehound web "$demo_dir/data"
 ```
 
-默认仅监听本机 `127.0.0.1:7878`；在浏览器打开终端显示的地址。选择“之前”为 `before`、“当前”为 `current`，点击“比较快照”查看变化。需要时，在“文件路径筛选”和“变化方向”中设置条件，再点击“筛选变化”；使用“下载变化清单 CSV”或“下载变化清单 JSON”导出结果。展开目录还可检查该目录中的文件变化。完成后在运行网页的终端按 `Ctrl+C` 停止服务，并可删除演示临时目录：
+默认仅监听本机 `127.0.0.1:7878`；在浏览器打开终端显示的地址。网页选择器可比较此扫描目录下的两份具名快照，也可将“当前”设为“本次扫描”；选择“之前”为 `before`、“当前”为 `current`，点击“比较快照”查看变化。需要时，在“文件路径筛选”和“变化方向”（全部变化、增长或缩减）中设置条件，再点击“筛选变化”；使用“下载变化清单 CSV”或“下载变化清单 JSON”导出结果。展开目录还可检查该目录中的文件变化。完成后在运行网页的终端按 `Ctrl+C` 停止服务，并可删除演示临时目录：
 
 ```sh
 rm -rf "$demo_dir"
 ```
 
-网页也支持加载单份 Spacehound 二进制快照，与本次实时扫描结果比较；此选项不接受前面 `scan --output` 生成的 JSON 快照：
+也可以在启动时用 `web --compare` 加载一份 Spacehound 二进制快照，网页会先显示它与本次实时扫描结果的比较；随后仍可用页面选择器比较此目录的具名快照。此选项不接受前面 `scan --output` 生成的 JSON 快照：
 
 ```sh
 spacehound snapshot "$demo_dir/data" --output "$demo_dir/web-reference.snapshot"

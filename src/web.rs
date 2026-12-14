@@ -1,7 +1,7 @@
-use std::collections::HashSet;
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{Duration, SystemTime};
 
@@ -513,6 +513,7 @@ fn page(
                     selected_new: query.get("new").map(String::as_str),
                     selected_change_dir: None,
                     growth_description: None,
+                    directory_snapshots: None,
                     growth_filters,
                     age_filters,
                     age_now,
@@ -535,6 +536,7 @@ fn page(
                     selected_new: new_name,
                     selected_change_dir: None,
                     growth_description: None,
+                    directory_snapshots: None,
                     growth_filters,
                     age_filters,
                     age_now,
@@ -579,6 +581,7 @@ fn page(
                     selected_new: Some(new_name),
                     selected_change_dir: None,
                     growth_description: None,
+                    directory_snapshots: None,
                     growth_filters,
                     age_filters,
                     age_now,
@@ -595,6 +598,7 @@ fn page(
                     selected_new: Some(new_name),
                     selected_change_dir: None,
                     growth_description: None,
+                    directory_snapshots: None,
                     growth_filters,
                     age_filters,
                     age_now,
@@ -633,6 +637,7 @@ fn page(
             selected_new: None,
             selected_change_dir: None,
             growth_description: None,
+            directory_snapshots: None,
             growth_filters,
             age_filters,
             age_now,
@@ -673,6 +678,7 @@ fn render_comparison_page(
                     selected_new: options.selected_new,
                     selected_change_dir: None,
                     growth_description: None,
+                    directory_snapshots: None,
                     growth_filters: options.growth_filters,
                     age_filters: options.age_filters,
                     age_now: options.age_now,
@@ -704,6 +710,7 @@ fn render_comparison_page(
             selected_new: options.selected_new,
             selected_change_dir,
             growth_description: Some(options.description),
+            directory_snapshots: Some((options.previous, options.current)),
             growth_filters: options.growth_filters,
             age_filters: options.age_filters,
             age_now: options.age_now,
@@ -1197,6 +1204,7 @@ struct PageOptions<'a> {
     selected_new: Option<&'a str>,
     selected_change_dir: Option<&'a Path>,
     growth_description: Option<&'a str>,
+    directory_snapshots: Option<(&'a Snapshot, &'a Snapshot)>,
     growth_filters: &'a GrowthFilters,
     age_filters: &'a FileAgeFilters,
     age_now: SystemTime,
@@ -1210,6 +1218,7 @@ struct GrowthRenderOptions<'a> {
     selected_old: Option<&'a str>,
     selected_new: Option<&'a str>,
     selected_change_dir: Option<&'a Path>,
+    directory_snapshots: Option<(&'a Snapshot, &'a Snapshot)>,
 }
 
 fn render_page(
@@ -1307,6 +1316,7 @@ fn render_page(
                 selected_old: options.selected_old,
                 selected_new: options.selected_new,
                 selected_change_dir: options.selected_change_dir,
+                directory_snapshots: options.directory_snapshots,
             },
         );
     }
@@ -1571,7 +1581,7 @@ rows.sort((left,right)=>{
 const leftDelta=BigInt(left.dataset.delta);
 const rightDelta=BigInt(right.dataset.delta);
 if(leftDelta!==rightDelta)return direction==='desc'?(leftDelta>rightDelta?-1:1):(leftDelta<rightDelta?-1:1);
-return left.cells[2].textContent.localeCompare(right.cells[2].textContent);
+            return left.cells[4].textContent.localeCompare(right.cells[4].textContent);
 });
 body.append(...rows);
 deltaSort.textContent=direction==='desc'?'变化字节 ↓':'变化字节 ↑';
@@ -1966,12 +1976,16 @@ fn render_growth(
     report: &ScanReport,
     options: GrowthRenderOptions<'_>,
 ) {
+    let directory_changes = options
+        .directory_snapshots
+        .map(|(previous, current)| compare_snapshot_directories(previous, current))
+        .unwrap_or_default();
     let total = growth
         .directories
         .iter()
         .find(|change| change.path == growth.root);
     html.push_str(&format!(
-        "<section id=\"growth-results\"><h2>增长与缩减</h2><p class=\"muted\">{}</p><p><a class=\"button\" href=\"{}\">下载变化清单 CSV</a> <a class=\"button\" href=\"{}\">下载变化清单 JSON</a></p><p class=\"muted\">目录大小包含其子目录中的文件，因此父目录和子目录的变化金额会重叠。</p>",
+        "<section id=\"growth-results\"><h2>增长与缩减</h2><p class=\"muted\">{}</p><p><a class=\"button\" href=\"{}\">下载变化清单 CSV</a> <a class=\"button\" href=\"{}\">下载变化清单 JSON</a></p><p class=\"muted\">目录大小按文件逻辑大小汇总，包含其子目录中的文件，因此父目录和子目录的变化金额会重叠。占用减少不等于可释放空间，也不代表物理磁盘块回收量。</p>",
         escape(options.description),
         escape(options.csv_url),
         escape(options.json_url)
@@ -2043,10 +2057,11 @@ fn render_growth(
         html.push_str("</ul></div>");
     }
 
-    let mut growing: Vec<_> = growth
-        .directories
+    let mut growing: Vec<_> = directory_changes
         .iter()
-        .filter(|change| change.delta > 0 && change.path != growth.root)
+        .filter(|change| {
+            change.path != growth.root && (change.delta > 0 || change.status == "新增")
+        })
         .collect();
     growing.sort_by(|left, right| {
         right
@@ -2054,33 +2069,51 @@ fn render_growth(
             .cmp(&left.delta)
             .then_with(|| left.path.cmp(&right.path))
     });
-    let mut shrinking: Vec<_> = growth
-        .directories
+    let mut shrinking: Vec<_> = directory_changes
         .iter()
-        .filter(|change| change.delta < 0 && change.path != growth.root)
+        .filter(|change| {
+            change.path != growth.root && (change.delta < 0 || change.status == "消失")
+        })
         .collect();
     shrinking.sort_by(|left, right| {
         left.delta
             .cmp(&right.delta)
             .then_with(|| left.path.cmp(&right.path))
     });
+    let mut unchanged: Vec<_> = directory_changes
+        .iter()
+        .filter(|change| {
+            change.path != growth.root && change.delta == 0 && change.status == "仍存在"
+        })
+        .collect();
+    unchanged.sort_by(|left, right| left.path.cmp(&right.path));
 
-    html.push_str("<div class=\"change-grid\"><section><h3>增长目录</h3>");
+    html.push_str("<div class=\"change-grid\"><section><h3>增长与新增目录</h3>");
     render_directory_changes(
         html,
         &growing,
         report,
-        "增长",
+        "增长或新增",
         options.selected_old,
         options.selected_new,
         options.filters,
     );
-    html.push_str("</section><section><h3>缩减目录</h3>");
+    html.push_str("</section><section><h3>缩减与消失目录</h3>");
     render_directory_changes(
         html,
         &shrinking,
         report,
-        "缩减",
+        "缩减或消失",
+        options.selected_old,
+        options.selected_new,
+        options.filters,
+    );
+    html.push_str("</section><section><h3>占用未变目录</h3>");
+    render_directory_changes(
+        html,
+        &unchanged,
+        report,
+        "占用未变",
         options.selected_old,
         options.selected_new,
         options.filters,
@@ -2163,9 +2196,95 @@ fn render_file_changes(
     html.push_str("</tbody></table>");
 }
 
+#[derive(Clone, Debug, Eq, PartialEq)]
+struct DirectoryComparison {
+    path: PathBuf,
+    status: &'static str,
+    previous_size: Option<u64>,
+    current_size: Option<u64>,
+    delta: i128,
+}
+
+fn compare_snapshot_directories(
+    previous: &Snapshot,
+    current: &Snapshot,
+) -> Vec<DirectoryComparison> {
+    let previous_sizes = snapshot_directory_sizes(previous);
+    let current_sizes = snapshot_directory_sizes(current);
+    let incomplete = previous
+        .incomplete_directories
+        .iter()
+        .chain(&current.incomplete_directories)
+        .cloned()
+        .collect::<BTreeSet<_>>();
+    previous_sizes
+        .keys()
+        .chain(current_sizes.keys())
+        .cloned()
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .filter(|path| !directory_is_affected(path, &incomplete))
+        .map(|path| {
+            let previous_size = previous_sizes.get(&path).copied();
+            let current_size = current_sizes.get(&path).copied();
+            let status = match (previous_size, current_size) {
+                (None, Some(_)) => "新增",
+                (Some(_), None) => "消失",
+                (Some(_), Some(_)) => "仍存在",
+                (None, None) => unreachable!(),
+            };
+            let delta =
+                i128::from(current_size.unwrap_or(0)) - i128::from(previous_size.unwrap_or(0));
+            DirectoryComparison {
+                path,
+                status,
+                previous_size,
+                current_size,
+                delta,
+            }
+        })
+        .collect()
+}
+
+fn snapshot_directory_sizes(snapshot: &Snapshot) -> BTreeMap<PathBuf, u64> {
+    let mut sizes = snapshot
+        .directories
+        .iter()
+        .cloned()
+        .map(|path| (path, 0))
+        .collect::<BTreeMap<_, _>>();
+    sizes.entry(snapshot.root.clone()).or_insert(0);
+    for file in &snapshot.files {
+        let Some(mut directory) = file.path.parent() else {
+            continue;
+        };
+        loop {
+            if !directory.starts_with(&snapshot.root) {
+                break;
+            }
+            let total = sizes.entry(directory.to_path_buf()).or_insert(0_u64);
+            *total = total.saturating_add(file.size);
+            if directory == snapshot.root {
+                break;
+            }
+            let Some(parent) = directory.parent() else {
+                break;
+            };
+            directory = parent;
+        }
+    }
+    sizes
+}
+
+fn directory_is_affected(path: &Path, incomplete_directories: &BTreeSet<PathBuf>) -> bool {
+    incomplete_directories
+        .iter()
+        .any(|incomplete| path.starts_with(incomplete) || incomplete.starts_with(path))
+}
+
 fn render_directory_changes(
     html: &mut String,
-    changes: &[&crate::growth_compare::DirectoryChange],
+    changes: &[&DirectoryComparison],
     report: &ScanReport,
     kind: &str,
     selected_old: Option<&str>,
@@ -2176,24 +2295,29 @@ fn render_directory_changes(
         html.push_str(&format!("<p class=\"muted\">没有目录{kind}。</p>"));
         return;
     }
-    let order = if kind == "缩减" { "asc" } else { "desc" };
+    let order = if kind == "缩减或消失" {
+        "asc"
+    } else {
+        "desc"
+    };
     let arrow = if order == "asc" { "↑" } else { "↓" };
     html.push_str(&format!(
-        "<table class=\"growth-directory-table\" data-order=\"{order}\"><thead><tr><th><button class=\"sort-by-delta\" type=\"button\">变化字节 {arrow}</button></th><th>当前大小</th><th>完整路径</th></tr></thead><tbody>"
+        "<table class=\"growth-directory-table\" data-order=\"{order}\"><thead><tr><th>状态</th><th><button class=\"sort-by-delta\" type=\"button\">变化字节 {arrow}</button></th><th>之前占用</th><th>当前占用</th><th>完整路径</th></tr></thead><tbody>"
     ));
     for change in changes {
-        let class = if change.delta > 0 {
+        let class = if change.delta >= 0 {
             "delta-up"
         } else {
             "delta-down"
         };
         html.push_str(&format!(
-            "<tr data-delta=\"{}\"><td class=\"{}\">{}</td><td>{}（{} 字节）</td><td class=\"path\">",
+            "<tr data-delta=\"{}\"><td>{}</td><td class=\"{}\">{}</td><td>{}</td><td>{}</td><td class=\"path\">",
             change.delta,
+            change.status,
             class,
             format_delta(change.delta),
-            human_bytes(change.current_size),
-            change.current_size
+            display_optional_size(change.previous_size),
+            display_optional_size(change.current_size)
         ));
         if report.directories.iter().any(|path| path == &change.path) {
             let target = directory_anchor(&change.path, report);
@@ -2211,7 +2335,7 @@ fn render_directory_changes(
             ));
         } else {
             html.push_str(&format!(
-                "{} <span class=\"muted\">（当前目录已不存在）</span>",
+                "{} <span class=\"muted\">（当前扫描中目录已不存在，无法展开）</span>",
                 escape(&change.path.display().to_string())
             ));
         }
@@ -2490,11 +2614,207 @@ fn human_bytes(bytes: u64) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{escape, json_string};
+    use super::{
+        compare_snapshot_directories, escape, json_string, render_directory_changes,
+        DirectoryComparison, GrowthDirection, GrowthFilters,
+    };
+    use crate::snapshots::Snapshot;
+    use crate::{FileEntry, ScanReport};
+    use std::collections::BTreeMap;
+    use std::path::PathBuf;
+    use std::time::UNIX_EPOCH;
+
+    fn entry(path: PathBuf, size: u64) -> FileEntry {
+        FileEntry {
+            path,
+            size,
+            allocated_size: None,
+            modified: UNIX_EPOCH,
+        }
+    }
+
+    fn snapshot(
+        root: &PathBuf,
+        directories: &[PathBuf],
+        files: Vec<FileEntry>,
+        incomplete_directories: &[PathBuf],
+    ) -> Snapshot {
+        Snapshot {
+            root: root.clone(),
+            captured_at: 0,
+            files,
+            directories: directories.to_vec(),
+            incomplete_directories: incomplete_directories.to_vec(),
+        }
+    }
 
     #[test]
     fn json_and_html_are_escaped() {
         assert_eq!(json_string("a,\"b\""), "\"a,\\\"b\\\"\"");
         assert_eq!(escape("<a&\"b\">"), "&lt;a&amp;&quot;b&quot;&gt;");
+    }
+
+    #[test]
+    fn snapshot_directory_comparison_reports_added_removed_and_unchanged_sizes() {
+        let root = PathBuf::from("scan-root");
+        let stable = root.join("stable");
+        let removed = root.join("removed");
+        let added = root.join("added");
+        let empty_removed = root.join("empty-removed");
+        let empty_added = root.join("empty-added");
+        let previous = snapshot(
+            &root,
+            &[
+                root.clone(),
+                stable.clone(),
+                removed.clone(),
+                empty_removed.clone(),
+            ],
+            vec![
+                entry(stable.join("same.txt"), 12),
+                entry(removed.join("gone.txt"), 7),
+            ],
+            &[],
+        );
+        let current = snapshot(
+            &root,
+            &[
+                root.clone(),
+                stable.clone(),
+                added.clone(),
+                empty_added.clone(),
+            ],
+            vec![
+                entry(stable.join("same.txt"), 12),
+                entry(added.join("new.txt"), 5),
+            ],
+            &[],
+        );
+
+        let changes = compare_snapshot_directories(&previous, &current);
+        let get_change =
+            |path: &PathBuf| changes.iter().find(|change| &change.path == path).unwrap();
+
+        assert_eq!(get_change(&stable).status, "仍存在");
+        assert_eq!(get_change(&stable).previous_size, Some(12));
+        assert_eq!(get_change(&stable).current_size, Some(12));
+        assert_eq!(get_change(&stable).delta, 0);
+        assert_eq!(get_change(&removed).status, "消失");
+        assert_eq!(get_change(&removed).previous_size, Some(7));
+        assert_eq!(get_change(&removed).current_size, None);
+        assert_eq!(get_change(&removed).delta, -7);
+        assert_eq!(get_change(&added).status, "新增");
+        assert_eq!(get_change(&added).previous_size, None);
+        assert_eq!(get_change(&added).current_size, Some(5));
+        assert_eq!(get_change(&added).delta, 5);
+        assert_eq!(get_change(&empty_removed).status, "消失");
+        assert_eq!(get_change(&empty_removed).previous_size, Some(0));
+        assert_eq!(get_change(&empty_added).status, "新增");
+        assert_eq!(get_change(&empty_added).current_size, Some(0));
+    }
+
+    #[test]
+    fn snapshot_directory_comparison_excludes_incomplete_paths_and_ancestors() {
+        let root = PathBuf::from("scan-root");
+        let uncertain = root.join("uncertain");
+        let nested = uncertain.join("nested");
+        let unaffected = root.join("unaffected");
+        let previous = snapshot(
+            &root,
+            &[
+                root.clone(),
+                uncertain.clone(),
+                nested.clone(),
+                unaffected.clone(),
+            ],
+            vec![
+                entry(nested.join("old.txt"), 4),
+                entry(unaffected.join("same.txt"), 9),
+            ],
+            &[],
+        );
+        let current = snapshot(
+            &root,
+            &[
+                root.clone(),
+                uncertain.clone(),
+                nested.clone(),
+                unaffected.clone(),
+            ],
+            vec![
+                entry(nested.join("new.txt"), 8),
+                entry(unaffected.join("same.txt"), 9),
+            ],
+            std::slice::from_ref(&uncertain),
+        );
+
+        let changes = compare_snapshot_directories(&previous, &current);
+
+        assert!(changes.iter().all(|change| {
+            change.path != root && change.path != uncertain && change.path != nested
+        }));
+        assert_eq!(
+            changes
+                .iter()
+                .find(|change| change.path == unaffected)
+                .unwrap()
+                .status,
+            "仍存在"
+        );
+    }
+
+    #[test]
+    fn directory_change_links_only_directories_in_the_current_scan() {
+        let root = PathBuf::from("scan-root");
+        let present = root.join("present");
+        let gone = root.join("gone");
+        let present_change = DirectoryComparison {
+            path: present.clone(),
+            status: "仍存在",
+            previous_size: Some(10),
+            current_size: Some(10),
+            delta: 0,
+        };
+        let gone_change = DirectoryComparison {
+            path: gone.clone(),
+            status: "消失",
+            previous_size: Some(6),
+            current_size: None,
+            delta: -6,
+        };
+        let report = ScanReport {
+            root,
+            files: Vec::new(),
+            directories: vec![present.clone()],
+            incomplete_directories: Vec::new(),
+            dir_sizes: BTreeMap::new(),
+            allocated_dir_sizes: BTreeMap::new(),
+            total_bytes: 0,
+            type_stats: BTreeMap::new(),
+            largest_files: Vec::new(),
+            duplicate_groups: Vec::new(),
+        };
+        let filters = GrowthFilters {
+            path: String::new(),
+            direction: GrowthDirection::All,
+        };
+        let mut html = String::new();
+
+        render_directory_changes(
+            &mut html,
+            &[&present_change, &gone_change],
+            &report,
+            "缩减或消失",
+            None,
+            None,
+            &filters,
+        );
+
+        assert!(html.contains("data-order=\"asc\""));
+        assert_eq!(html.matches("class=\"location-link\"").count(), 1);
+        assert!(html.contains("scan-root/gone"));
+        assert!(html.contains("当前扫描中目录已不存在，无法展开"));
+        assert!(html.contains("之前占用"));
+        assert!(html.contains("当前占用"));
     }
 }
