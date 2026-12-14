@@ -86,6 +86,18 @@ fn handle_connection(
     let query = parse_query(query);
     match (method, path) {
         ("GET", "/") => {
+            let type_filters = match file_type_filters(&query) {
+                Ok(filters) => filters,
+                Err(error) => {
+                    return respond(
+                        &mut stream,
+                        "400 Bad Request",
+                        error,
+                        "text/plain; charset=utf-8",
+                        "",
+                    )
+                }
+            };
             let filters = match file_age_filters(&query) {
                 Ok(filters) => filters,
                 Err(error) => {
@@ -117,12 +129,37 @@ fn handle_connection(
                     root,
                     snapshot,
                     &query,
+                    &type_filters,
                     &filters,
                     &growth_filters,
                     SystemTime::now(),
                 ),
                 "text/html; charset=utf-8",
                 "",
+            )
+        }
+        ("GET", "/types.csv") => {
+            let filters = match file_type_filters(&query) {
+                Ok(filters) => filters,
+                Err(error) => {
+                    return respond(
+                        &mut stream,
+                        "400 Bad Request",
+                        error,
+                        "text/plain; charset=utf-8",
+                        "",
+                    )
+                }
+            };
+            let report = scan(root)?;
+            let files = filter_type_files(&report, &filters);
+            let extensions = filetype_usage::summarize_extensions(&files);
+            respond(
+                &mut stream,
+                "200 OK",
+                filetype_usage::extensions_to_csv(&report.root, &extensions),
+                "text/csv; charset=utf-8",
+                "Content-Disposition: attachment; filename=spacehound-types.csv\r\n",
             )
         }
         ("GET", "/hardlinks") => hardlink_detail(&mut stream, &query, root),
@@ -491,6 +528,7 @@ fn page(
     root: &Path,
     snapshot: Option<&Snapshot>,
     query: &std::collections::HashMap<String, String>,
+    type_filters: &FileTypeFilters,
     age_filters: &FileAgeFilters,
     growth_filters: &GrowthFilters,
     age_now: SystemTime,
@@ -515,6 +553,7 @@ fn page(
                     growth_description: None,
                     directory_snapshots: None,
                     growth_filters,
+                    type_filters,
                     age_filters,
                     age_now,
                 },
@@ -538,6 +577,7 @@ fn page(
                     growth_description: None,
                     directory_snapshots: None,
                     growth_filters,
+                    type_filters,
                     age_filters,
                     age_now,
                 },
@@ -565,6 +605,7 @@ fn page(
                     description: &format!("与具名快照“{old_name}”和“{new_name}”比较。"),
                     error_label: "无法比较具名快照",
                     query,
+                    type_filters,
                     age_filters,
                     growth_filters,
                     age_now,
@@ -583,6 +624,7 @@ fn page(
                     growth_description: None,
                     directory_snapshots: None,
                     growth_filters,
+                    type_filters,
                     age_filters,
                     age_now,
                 },
@@ -600,6 +642,7 @@ fn page(
                     growth_description: None,
                     directory_snapshots: None,
                     growth_filters,
+                    type_filters,
                     age_filters,
                     age_now,
                 },
@@ -620,6 +663,7 @@ fn page(
                 description: "与已加载快照比较。",
                 error_label: "无法比较快照",
                 query,
+                type_filters,
                 age_filters,
                 growth_filters,
                 age_now,
@@ -639,6 +683,7 @@ fn page(
             growth_description: None,
             directory_snapshots: None,
             growth_filters,
+            type_filters,
             age_filters,
             age_now,
         },
@@ -654,6 +699,7 @@ struct ComparisonPageOptions<'a> {
     description: &'a str,
     error_label: &'a str,
     query: &'a std::collections::HashMap<String, String>,
+    type_filters: &'a FileTypeFilters,
     age_filters: &'a FileAgeFilters,
     growth_filters: &'a GrowthFilters,
     age_now: SystemTime,
@@ -680,6 +726,7 @@ fn render_comparison_page(
                     growth_description: None,
                     directory_snapshots: None,
                     growth_filters: options.growth_filters,
+                    type_filters: options.type_filters,
                     age_filters: options.age_filters,
                     age_now: options.age_now,
                 },
@@ -712,6 +759,7 @@ fn render_comparison_page(
             growth_description: Some(options.description),
             directory_snapshots: Some((options.previous, options.current)),
             growth_filters: options.growth_filters,
+            type_filters: options.type_filters,
             age_filters: options.age_filters,
             age_now: options.age_now,
         },
@@ -1206,6 +1254,7 @@ struct PageOptions<'a> {
     growth_description: Option<&'a str>,
     directory_snapshots: Option<(&'a Snapshot, &'a Snapshot)>,
     growth_filters: &'a GrowthFilters,
+    type_filters: &'a FileTypeFilters,
     age_filters: &'a FileAgeFilters,
     age_now: SystemTime,
 }
@@ -1397,6 +1446,7 @@ fn render_page(
         }
     }
     html.push_str("</section>");
+    render_extension_usage(&mut html, report, options.type_filters);
     render_file_types(&mut html, report);
     html.push_str("<p class=\"muted\">扫描根目录：<span class=\"file\">");
     html.push_str(&escape(&root.display().to_string()));

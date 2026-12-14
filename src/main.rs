@@ -26,6 +26,18 @@ enum LargeFilesSortBy {
     Allocated,
 }
 
+#[derive(Clone, Copy, Debug, ValueEnum)]
+enum TypesFormat {
+    Table,
+    Csv,
+}
+
+#[derive(Clone, Copy, Debug, ValueEnum)]
+enum TypesSortBy {
+    Size,
+    Extension,
+}
+
 #[derive(Debug, Parser)]
 #[command(
     name = "spacehound",
@@ -306,7 +318,7 @@ enum Command {
         #[arg(short, long, value_name = "文件")]
         output: Option<PathBuf>,
     },
-    /// 汇总各文件类型占用，并查看其直属目录分布
+    /// 按扩展名汇总文件数量、占用空间与占比
     #[command(
         disable_help_flag = true,
         help_template = "{before-help}{about-with-newline}用法：{usage}\n\n参数：\n{positionals}\n\n选项：\n{options}{after-help}"
@@ -315,8 +327,21 @@ enum Command {
         #[command(flatten)]
         _help: HelpFlags,
         /// 要扫描的目录
-        #[arg(value_name = "路径")]
-        path: PathBuf,
+        #[arg(
+            value_name = "路径",
+            required_unless_present = "path_option",
+            conflicts_with = "path_option"
+        )]
+        path: Option<PathBuf>,
+        /// 要扫描的目录（也可使用位置参数）
+        #[arg(long = "path", value_name = "路径")]
+        path_option: Option<PathBuf>,
+        /// 输出格式
+        #[arg(long, value_enum, default_value_t = TypesFormat::Table)]
+        format: TypesFormat,
+        /// 排序方式
+        #[arg(long, value_enum, default_value_t = TypesSortBy::Size)]
+        sort: TypesSortBy,
         /// 将类型占用及直属目录分布导出为 CSV
         #[arg(long, value_name = "文件")]
         export: Option<PathBuf>,
@@ -753,16 +778,54 @@ fn main() -> Result<(), Box<dyn Error>> {
                 );
             }
         }
-        Command::Types { path, export, .. } => {
+        Command::Types {
+            path,
+            path_option,
+            format,
+            sort,
+            export,
+            ..
+        } => {
+            let path = path.or(path_option).expect("路径由命令行参数校验");
             let report = spacehound::scan(&path)?;
             if let Some(export) = &export {
                 output_path_outside_root(&report.root, export, "类型占用表")?;
             }
-            let usage = spacehound::filetype_usage::summarize(&report);
-            print_type_usage(&report, &usage);
-            if let Some(export) = export {
-                fs::write(&export, spacehound::filetype_usage::to_csv(&report))?;
-                println!("\n类型占用表已导出：{}", export.display());
+            let mut extensions =
+                spacehound::filetype_usage::summarize_extensions(&report.files);
+            match sort {
+                TypesSortBy::Size => extensions.sort_by(|left, right| {
+                    right
+                        .bytes
+                        .cmp(&left.bytes)
+                        .then_with(|| left.extension.cmp(&right.extension))
+                }),
+                TypesSortBy::Extension => {
+                    extensions.sort_by(|left, right| left.extension.cmp(&right.extension))
+                }
+            }
+
+            match format {
+                TypesFormat::Csv => {
+                    let csv = spacehound::filetype_usage::extensions_to_csv(
+                        &report.root,
+                        &extensions,
+                    );
+                    if let Some(export) = export {
+                        fs::write(&export, &csv)?;
+                        eprint!("文件类型 CSV 已导出：{}\n", export.display());
+                    }
+                    print!("{csv}");
+                }
+                TypesFormat::Table => {
+                    print_extension_usage(&report, &extensions);
+                    let categories = spacehound::filetype_usage::summarize(&report);
+                    print_type_usage(&report, &categories);
+                    if let Some(export) = export {
+                        fs::write(&export, spacehound::filetype_usage::to_csv(&report))?;
+                        println!("\n类型占用表已导出：{}", export.display());
+                    }
+                }
             }
         }
         Command::Web {
@@ -1778,6 +1841,33 @@ fn print_scan_report(report: &spacehound::ScanReport) {
             "运行 `spacehound duplicates {}` 查看详情。",
             report.root.display()
         );
+    }
+}
+
+fn print_extension_usage(
+    report: &spacehound::ScanReport,
+    extensions: &[spacehound::filetype_usage::ExtensionUsage],
+) {
+    println!("文件扩展名占用：{}", report.root.display());
+    println!(
+        "扫描到 {} 个文件，总占用 {}（{} 字节）；按文件大小排序。",
+        report.files.len(),
+        format_bytes(report.total_bytes),
+        report.total_bytes
+    );
+    println!("\n{:<18} {:>10} {:>14} {:>12}", "扩展名", "文件数", "占用", "占比");
+    for extension in extensions {
+        println!(
+            "{:<18} {:>10} {:>8} ({:>5} B) {:>11.2}%",
+            extension.extension,
+            extension.files,
+            format_bytes(extension.bytes),
+            extension.bytes,
+            extension.percent
+        );
+    }
+    if extensions.is_empty() {
+        println!("没有扫描到文件。");
     }
 }
 
