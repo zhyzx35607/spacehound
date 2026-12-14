@@ -168,6 +168,30 @@ fn handle_connection(
                 "Content-Disposition: attachment; filename=spacehound-types.csv\r\n",
             )
         }
+        ("GET", "/type-files.csv") => {
+            let filters = match file_type_filters(&query) {
+                Ok(filters) => filters,
+                Err(error) => {
+                    return respond(
+                        &mut stream,
+                        "400 Bad Request",
+                        error,
+                        "text/plain; charset=utf-8",
+                        "",
+                    )
+                }
+            };
+            let report = scan(root)?;
+            let files = filter_type_files(&report, &filters);
+            let extensions = filetype_usage::summarize_extension_files(&files);
+            respond(
+                &mut stream,
+                "200 OK",
+                filetype_usage::extension_files_to_csv(&report.root, &extensions),
+                "text/csv; charset=utf-8",
+                "Content-Disposition: attachment; filename=spacehound-type-files.csv\r\n",
+            )
+        }
         ("GET", "/hardlinks") => hardlink_detail(&mut stream, &query, root),
         ("GET", "/file-age.csv") => {
             let filters = match file_age_filters(&query) {
@@ -1133,9 +1157,9 @@ fn filter_type_files(report: &ScanReport, filters: &FileTypeFilters) -> Vec<crat
         .collect()
 }
 
-fn file_type_csv_url(filters: &FileTypeFilters) -> String {
+fn file_type_csv_url(route: &str, filters: &FileTypeFilters) -> String {
     format!(
-        "/types.csv?type_path={}&type_min_size={}",
+        "{route}?type_path={}&type_min_size={}",
         percent_encode_component(&filters.path),
         filters.min_size
     )
@@ -1894,13 +1918,14 @@ fn render_extension_usage(
     filters: &FileTypeFilters,
     files: &[crate::FileEntry],
 ) {
-    let usages = filetype_usage::summarize_extensions(files);
+    let extensions = filetype_usage::summarize_extension_files(files);
     let total_bytes = files
         .iter()
         .fold(0_u64, |total, file| total.saturating_add(file.size));
-    let csv_url = file_type_csv_url(filters);
+    let csv_url = file_type_csv_url("/types.csv", filters);
+    let files_csv_url = file_type_csv_url("/type-files.csv", filters);
     html.push_str(&format!(
-        "<section id=\"file-type-usage\"><h2>按扩展名占用</h2><p class=\"muted\">当前筛选结果：<span data-type-filtered-files=\"{}\">{} 个文件</span>，占用 <span data-type-filtered-bytes=\"{}\">{}（{} 字节）</span>，占全部扫描空间 {:.2}%。扩展名占比按当前筛选结果计算，按占用从大到小排序。</p><form method=\"get\" action=\"/#file-type-usage\" class=\"controls\"><label for=\"type-path\">路径筛选</label><input id=\"type-path\" name=\"type_path\" type=\"search\" value=\"{}\" placeholder=\"输入文件名或路径片段\"><label for=\"type-min-size\">最小文件大小</label><input id=\"type-min-size\" name=\"type_min_size\" type=\"number\" min=\"0\" step=\"1\" value=\"{}\" style=\"width:130px\"><span class=\"muted\">字节</span><button type=\"submit\">筛选</button><a class=\"button\" href=\"{}\">下载当前结果 CSV</a></form><table class=\"extension-usage-table\"><thead><tr><th>扩展名</th><th>文件数</th><th>占用</th><th>占筛选结果空间</th></tr></thead><tbody>",
+        "<section id=\"file-type-usage\"><h2>按扩展名占用</h2><p class=\"muted\">当前筛选结果：<span data-type-filtered-files=\"{}\">{} 个文件</span>，占用 <span data-type-filtered-bytes=\"{}\">{}（{} 字节）</span>，占全部扫描空间 {:.2}%。扩展名占比按当前筛选结果计算，按占用从大到小排序。</p><form method=\"get\" action=\"/#file-type-usage\" class=\"controls\"><label for=\"type-path\">路径筛选</label><input id=\"type-path\" name=\"type_path\" type=\"search\" value=\"{}\" placeholder=\"输入文件名或路径片段\"><label for=\"type-min-size\">最小文件大小</label><input id=\"type-min-size\" name=\"type_min_size\" type=\"number\" min=\"0\" step=\"1\" value=\"{}\" style=\"width:130px\"><span class=\"muted\">字节</span><button type=\"submit\">筛选</button><a class=\"button\" href=\"{}\">下载当前结果 CSV</a><a class=\"button\" href=\"{}\">下载文件清单 CSV</a></form><table class=\"extension-usage-table\"><thead><tr><th>扩展名</th><th>文件数</th><th>占用</th><th>占筛选结果空间</th></tr></thead><tbody>",
         files.len(),
         files.len(),
         total_bytes,
@@ -1909,9 +1934,11 @@ fn render_extension_usage(
         share(total_bytes, report.total_bytes),
         escape(&filters.path),
         filters.min_size,
-        csv_url
+        escape(&csv_url),
+        escape(&files_csv_url)
     ));
-    for usage in usages {
+    for extension in extensions {
+        let usage = &extension.summary;
         html.push_str(&format!(
             "<tr data-type-extension=\"{}\" data-files=\"{}\" data-bytes=\"{}\" data-percent=\"{:.2}\"><td class=\"file\">{}</td><td>{}</td><td>{}（{} 字节）</td><td>{:.2}%</td></tr>",
             escape(&usage.extension),

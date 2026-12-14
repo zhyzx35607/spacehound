@@ -142,6 +142,18 @@ pub fn extension_for_path(path: &Path) -> String {
         .unwrap_or_else(|| NO_EXTENSION.to_owned())
 }
 
+/// Normalize an extension selector, accepting an optional leading dot.
+pub fn normalize_extension_filter(value: &str) -> String {
+    let extension = value.trim().to_lowercase();
+    if matches!(extension.as_str(), "" | "." | NO_EXTENSION | "无扩展名") {
+        NO_EXTENSION.to_owned()
+    } else if extension.starts_with('.') {
+        extension
+    } else {
+        format!(".{extension}")
+    }
+}
+
 fn classify_extension(extension: &str) -> FileCategory {
     if matches!(
         extension,
@@ -248,7 +260,7 @@ fn classify_extension(extension: &str) -> FileCategory {
 
 #[cfg(test)]
 mod tests {
-    use super::{summarize, FileCategory, NO_EXTENSION};
+    use super::{normalize_extension_filter, summarize, FileCategory, NO_EXTENSION};
     use crate::FileEntry;
     use std::path::PathBuf;
 
@@ -291,5 +303,14 @@ mod tests {
         assert_eq!(other.extensions[0].extension, NO_EXTENSION);
         assert_eq!(stats.iter().map(|stat| stat.bytes).sum::<u64>(), 1_000);
         assert!((stats.iter().map(|stat| stat.percent).sum::<f64>() - 100.0).abs() < 0.001);
+    }
+
+    #[test]
+    fn normalizes_extension_filters_with_optional_dot_and_no_extension_aliases() {
+        assert_eq!(normalize_extension_filter(" JPG "), ".jpg");
+        assert_eq!(normalize_extension_filter(".TAR.GZ"), ".tar.gz");
+        assert_eq!(normalize_extension_filter("无扩展名"), NO_EXTENSION);
+        assert_eq!(normalize_extension_filter("[无扩展名]"), NO_EXTENSION);
+        assert_eq!(normalize_extension_filter("."), NO_EXTENSION);
     }
 }

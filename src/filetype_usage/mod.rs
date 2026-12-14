@@ -35,6 +35,13 @@ pub struct ExtensionUsage {
     pub percent: f64,
 }
 
+#[derive(Clone, Debug, PartialEq)]
+pub struct ExtensionReport {
+    pub summary: ExtensionUsage,
+    /// Matching files, ordered by logical size descending and then full path.
+    pub files: Vec<crate::FileEntry>,
+}
+
 /// Summarize selected files by normalized extension, largest first.
 pub fn summarize_extensions(files: &[crate::FileEntry]) -> Vec<ExtensionUsage> {
     let total_bytes = files
@@ -66,6 +73,35 @@ pub fn summarize_extensions(files: &[crate::FileEntry]) -> Vec<ExtensionUsage> {
     usages
 }
 
+/// Summarize selected extensions together with their complete matching files.
+/// Group totals and percentages use the same selected files as
+/// [`summarize_extensions`].
+pub fn summarize_extension_files(files: &[crate::FileEntry]) -> Vec<ExtensionReport> {
+    let mut files_by_extension = BTreeMap::<String, Vec<crate::FileEntry>>::new();
+    for file in files {
+        files_by_extension
+            .entry(filetype_map::extension_for_path(&file.path))
+            .or_default()
+            .push(file.clone());
+    }
+
+    summarize_extensions(files)
+        .into_iter()
+        .map(|summary| {
+            let mut files = files_by_extension
+                .remove(&summary.extension)
+                .unwrap_or_default();
+            files.sort_by(|left, right| {
+                right
+                    .size
+                    .cmp(&left.size)
+                    .then_with(|| left.path.cmp(&right.path))
+            });
+            ExtensionReport { summary, files }
+        })
+        .collect()
+}
+
 /// Export an extension summary as a UTF-8 BOM CSV.
 pub fn extensions_to_csv(scan_root: &Path, usages: &[ExtensionUsage]) -> String {
     let mut csv = String::from("\u{feff}扫描范围,扩展名,文件数,占用字节,占比\r\n");
@@ -81,6 +117,45 @@ pub fn extensions_to_csv(scan_root: &Path, usages: &[ExtensionUsage]) -> String 
                 format_percent(usage.percent),
             ],
         );
+    }
+    csv
+}
+
+/// Export extension summaries and their matching files as a UTF-8 BOM CSV.
+/// Percentages retain the summaries' selected-file denominator when callers
+/// filter the supplied groups.
+pub fn extension_files_to_csv(scan_root: &Path, reports: &[ExtensionReport]) -> String {
+    let mut csv = String::from("\u{feff}统计行,扫描范围,扩展名,文件数,占用字节,占比,文件路径\r\n");
+    let root = scan_root.display().to_string();
+    for report in reports {
+        let summary = &report.summary;
+        push_csv_row(
+            &mut csv,
+            &[
+                "汇总".to_owned(),
+                root.clone(),
+                summary.extension.clone(),
+                summary.files.to_string(),
+                summary.bytes.to_string(),
+                format_percent(summary.percent),
+                String::new(),
+            ],
+        );
+        for file in &report.files {
+            let percent = share(file.size, summary.bytes) * summary.percent / 100.0;
+            push_csv_row(
+                &mut csv,
+                &[
+                    "文件".to_owned(),
+                    root.clone(),
+                    summary.extension.clone(),
+                    "1".to_owned(),
+                    file.size.to_string(),
+                    format_percent(percent),
+                    file.path.display().to_string(),
+                ],
+            );
+        }
     }
     csv
 }
@@ -272,10 +347,38 @@ fn escape_csv(value: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{extensions_to_csv, summarize, summarize_extensions, to_csv, ExtensionUsage};
+    use super::{
+        extension_files_to_csv, extensions_to_csv, summarize, summarize_extension_files,
+        summarize_extensions, to_csv, ExtensionUsage,
+    };
     use crate::{filetype_map::FileCategory, FileEntry, ScanReport};
     use std::collections::BTreeMap;
+    use std::fs;
     use std::path::PathBuf;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    struct TempDir(PathBuf);
+
+    impl TempDir {
+        fn new() -> Self {
+            let id = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos();
+            let path = std::env::temp_dir().join(format!(
+                "spacehound-filetype-usage-{}-{id}",
+                std::process::id()
+            ));
+            fs::create_dir_all(&path).unwrap();
+            Self(path)
+        }
+    }
+
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
 
     fn file(path: &str, size: u64) -> FileEntry {
         FileEntry {
@@ -423,5 +526,59 @@ mod tests {
             extensions_to_csv(&root, &usages),
             "\u{feff}扫描范围,扩展名,文件数,占用字节,占比\r\n\"/scan/quoted,\"\"root\",\".odd,\n\"\"ext\",2,12,50.00%\r\n"
         );
+    }
+
+    #[test]
+    fn extension_reports_keep_real_file_paths_sizes_and_deterministic_order() {
+        let temp = TempDir::new();
+        let nested = temp.0.join("nested");
+        fs::create_dir_all(&nested).unwrap();
+        fs::write(temp.0.join("clip.MP4"), vec![b'v'; 4]).unwrap();
+        fs::write(nested.join("movie.mp4"), vec![b'm'; 7]).unwrap();
+        fs::write(nested.join("archive.TAR.GZ"), vec![b'a'; 9]).unwrap();
+        fs::write(temp.0.join("README"), []).unwrap();
+
+        let report = crate::scan(&temp.0).unwrap();
+        let root = &report.root;
+        let reports = summarize_extension_files(&report.files);
+
+        assert_eq!(
+            reports
+                .iter()
+                .map(|report| (
+                    report.summary.extension.as_str(),
+                    report.summary.files,
+                    report.summary.bytes
+                ))
+                .collect::<Vec<_>>(),
+            vec![(".mp4", 2, 11), (".tar.gz", 1, 9), ("[无扩展名]", 1, 0),]
+        );
+        let mp4 = &reports[0];
+        assert_eq!(
+            mp4.files
+                .iter()
+                .map(|file| (file.path.clone(), file.size))
+                .collect::<Vec<_>>(),
+            vec![
+                (root.join("nested/movie.mp4"), 7),
+                (root.join("clip.MP4"), 4),
+            ]
+        );
+
+        let csv = extension_files_to_csv(root, &reports);
+        assert!(csv.starts_with("\u{feff}统计行,扫描范围,扩展名,文件数,占用字节,占比,文件路径\r\n"));
+        assert!(csv.contains(&format!("汇总,{},.mp4,2,11,55.00%,\r\n", root.display())));
+        assert!(csv.contains(",.mp4,2,11,55.00%,\r\n"));
+        assert!(csv.contains(&format!(
+            "文件,{},.mp4,1,7,35.00%,{}\r\n",
+            root.display(),
+            root.join("nested/movie.mp4").display()
+        )));
+        assert!(csv.contains(&format!(
+            "文件,{},[无扩展名],1,0,0.00%,{}\r\n",
+            root.display(),
+            root.join("README").display()
+        )));
+        assert!(csv.ends_with("\r\n"));
     }
 }
