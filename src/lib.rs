@@ -13,6 +13,7 @@ pub mod folder_treemap;
 pub mod growth_compare;
 pub mod hardlink_inspect;
 pub mod large_file_review;
+pub mod open_deleted;
 pub mod snapshots;
 pub mod web;
 
