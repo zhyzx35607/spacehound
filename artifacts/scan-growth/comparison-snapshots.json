@@ -1,0 +1,22 @@
+{
+  "root": "/data/factory-tmp/auto-20261218-spacehound-scan-growth-comparison/spacehound-growth-fixture.tpyWKP/扫描目录",
+  "old_total_bytes": 9437184,
+  "current_total_bytes": 17825792,
+  "total_delta": 8388608,
+  "directories": [
+    {"type": "修改", "path": "/data/factory-tmp/auto-20261218-spacehound-scan-growth-comparison/spacehound-growth-fixture.tpyWKP/扫描目录", "previous_size": 9437184, "current_size": 17825792, "delta": 8388608},
+    {"type": "新增", "path": "/data/factory-tmp/auto-20261218-spacehound-scan-growth-comparison/spacehound-growth-fixture.tpyWKP/扫描目录/缓存", "previous_size": 0, "current_size": 8388608, "delta": 8388608},
+    {"type": "新增", "path": "/data/factory-tmp/auto-20261218-spacehound-scan-growth-comparison/spacehound-growth-fixture.tpyWKP/扫描目录/缓存/构建", "previous_size": 0, "current_size": 8388608, "delta": 8388608},
+    {"type": "修改", "path": "/data/factory-tmp/auto-20261218-spacehound-scan-growth-comparison/spacehound-growth-fixture.tpyWKP/扫描目录/日志", "previous_size": 1048576, "current_size": 5242880, "delta": 4194304},
+    {"type": "删除", "path": "/data/factory-tmp/auto-20261218-spacehound-scan-growth-comparison/spacehound-growth-fixture.tpyWKP/扫描目录/归档", "previous_size": 2097152, "current_size": 0, "delta": -2097152},
+    {"type": "修改", "path": "/data/factory-tmp/auto-20261218-spacehound-scan-growth-comparison/spacehound-growth-fixture.tpyWKP/扫描目录/硬链接", "previous_size": 6291456, "current_size": 4194304, "delta": -2097152}
+  ],
+  "file_changes": [
+    {"type": "新增", "path": "/data/factory-tmp/auto-20261218-spacehound-scan-growth-comparison/spacehound-growth-fixture.tpyWKP/扫描目录/缓存/构建/新包.bin", "previous_size": null, "current_size": 8388608, "delta": 8388608},
+    {"type": "大小变化", "path": "/data/factory-tmp/auto-20261218-spacehound-scan-growth-comparison/spacehound-growth-fixture.tpyWKP/扫描目录/日志/应用.log", "previous_size": 1048576, "current_size": 5242880, "delta": 4194304},
+    {"type": "删除", "path": "/data/factory-tmp/auto-20261218-spacehound-scan-growth-comparison/spacehound-growth-fixture.tpyWKP/扫描目录/归档/旧文件.bin", "previous_size": 2097152, "current_size": null, "delta": -2097152},
+    {"type": "删除", "path": "/data/factory-tmp/auto-20261218-spacehound-scan-growth-comparison/spacehound-growth-fixture.tpyWKP/扫描目录/硬链接/别名二.bin", "previous_size": 2097152, "current_size": null, "delta": -2097152}
+  ],
+  "incomplete_directories": [
+  ]
+}
