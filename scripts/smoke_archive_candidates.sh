@@ -4,8 +4,7 @@ set -euo pipefail
 export LC_ALL=C.UTF-8
 
 repository_root=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd -P)
-: "${TMPDIR:?TMPDIR must be set}"
-temporary_root=$(mktemp -d "$TMPDIR/spacehound-archive-candidates.XXXXXX")
+temporary_root=$(mktemp -d "${TMPDIR:-/tmp}/spacehound-archive-candidates.XXXXXX")
 cleanup() {
   rm -rf -- "$temporary_root"
 }
