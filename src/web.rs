@@ -26,6 +26,31 @@ struct FileTypeFilters {
     min_size: u64,
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum DuplicateSort {
+    Reclaimable,
+    Occupied,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+struct DuplicateFilters {
+    path: String,
+    min_size: u64,
+    sort: DuplicateSort,
+    descending: bool,
+}
+
+impl Default for DuplicateFilters {
+    fn default() -> Self {
+        Self {
+            path: String::new(),
+            min_size: 0,
+            sort: DuplicateSort::Reclaimable,
+            descending: true,
+        }
+    }
+}
+
 /// 在本机启动用于检查磁盘空间的轻量 Web 工作台。
 pub fn serve(root: impl AsRef<Path>, bind: &str) -> io::Result<()> {
     serve_with_compare(root, bind, None)
@@ -276,11 +301,24 @@ fn handle_connection(
             )
         }
         ("GET", "/duplicates.csv") => {
+            let filters = match duplicate_filters(&query) {
+                Ok(filters) => filters,
+                Err(error) => {
+                    return respond(
+                        &mut stream,
+                        "400 Bad Request",
+                        error,
+                        "text/plain; charset=utf-8",
+                        "",
+                    )
+                }
+            };
             let report = scan(root)?;
+            let groups = duplicate_groups_for_filters(&report, &filters);
             respond(
                 &mut stream,
                 "200 OK",
-                crate::duplicate_files::csv_manifest(&report),
+                crate::duplicate_files::csv_manifest_groups(&groups),
                 "text/csv; charset=utf-8",
                 "Content-Disposition: attachment; filename=spacehound-duplicates.csv\r\n",
             )
@@ -1180,6 +1218,98 @@ fn parse_query(query: &str) -> std::collections::HashMap<String, String> {
         .collect()
 }
 
+fn query_param<'a>(
+    query: &'a std::collections::HashMap<String, String>,
+    name: &str,
+    alias: &str,
+) -> Option<&'a str> {
+    query
+        .get(name)
+        .or_else(|| query.get(alias))
+        .map(String::as_str)
+}
+
+fn duplicate_filters(
+    query: &std::collections::HashMap<String, String>,
+) -> Result<DuplicateFilters, String> {
+    let path = query_param(query, "path", "duplicate_path")
+        .unwrap_or_default()
+        .to_owned();
+    let min_size = query_param(query, "min_size", "duplicate_min_size")
+        .filter(|value| !value.is_empty())
+        .map(|value| {
+            value
+                .parse::<u64>()
+                .map_err(|_| "最小文件大小必须是非负整数（字节）。".to_owned())
+        })
+        .transpose()?
+        .unwrap_or(0);
+    let sort = match query_param(query, "sort", "duplicate_sort") {
+        None | Some("") | Some("reclaimable") => DuplicateSort::Reclaimable,
+        Some("occupied") => DuplicateSort::Occupied,
+        Some(_) => return Err("重复文件排序依据必须是 reclaimable 或 occupied。".to_owned()),
+    };
+    let descending = match query_param(query, "order", "duplicate_order") {
+        None | Some("") | Some("desc") => true,
+        Some("asc") => false,
+        Some(_) => return Err("重复文件排序方向必须是 desc 或 asc。".to_owned()),
+    };
+    Ok(DuplicateFilters {
+        path,
+        min_size,
+        sort,
+        descending,
+    })
+}
+
+fn duplicate_groups_for_filters<'a>(
+    report: &'a ScanReport,
+    filters: &DuplicateFilters,
+) -> Vec<&'a DuplicateGroup> {
+    if *filters == DuplicateFilters::default() {
+        return crate::duplicate_files::ordered_groups(report);
+    }
+
+    let path_filter = filters.path.to_lowercase();
+    let mut groups = report
+        .duplicate_groups
+        .iter()
+        .filter(|group| {
+            group.size >= filters.min_size
+                && (path_filter.is_empty()
+                    || group.files.iter().any(|file| {
+                        file.path
+                            .display()
+                            .to_string()
+                            .to_lowercase()
+                            .contains(&path_filter)
+                    }))
+        })
+        .collect::<Vec<_>>();
+    groups.sort_by(|left, right| {
+        let left_value = match filters.sort {
+            DuplicateSort::Reclaimable => left.reclaimable_bytes,
+            DuplicateSort::Occupied => left.duplicate_bytes,
+        };
+        let right_value = match filters.sort {
+            DuplicateSort::Reclaimable => right.reclaimable_bytes,
+            DuplicateSort::Occupied => right.duplicate_bytes,
+        };
+        let value_order = if filters.descending {
+            right_value.cmp(&left_value)
+        } else {
+            left_value.cmp(&right_value)
+        };
+        value_order.then_with(|| {
+            left.files
+                .first()
+                .map(|file| &file.path)
+                .cmp(&right.files.first().map(|file| &file.path))
+        })
+    });
+    groups
+}
+
 fn file_type_filters(
     query: &std::collections::HashMap<String, String>,
 ) -> Result<FileTypeFilters, String> {
@@ -1714,7 +1844,7 @@ fn render_page(
         "<section id=\"duplicate-groups\"><h2>重复文件</h2><p class=\"muted\">扫描范围：<span class=\"file\">{}</span>，递归扫描普通文件，不跟随目录内的符号链接（根路径若为符号链接则先解析目标）。按文件大小预筛选，再以内容哈希确认。文件大小为逻辑长度；可释放空间按逻辑大小、保留一份副本并排除已识别的硬链接重复路径估算，不等同实际物理磁盘块回收量。</p>",
         escape(&report.root.display().to_string())
     ));
-    html.push_str("<div class=\"controls\"><a class=\"button\" href=\"/duplicates.csv\">下载重复文件 CSV</a><label for=\"dupe-sort\">排序依据</label><select id=\"dupe-sort\"><option value=\"reclaimable\">可释放空间</option><option value=\"occupied\">重复文件占用</option></select><button id=\"dupe-sort-direction\" type=\"button\" data-order=\"desc\">从多到少 ↓</button><label for=\"dupe-filter\">路径筛选</label><input id=\"dupe-filter\" type=\"search\" placeholder=\"输入文件名或路径\"><label for=\"min-size\">最小文件大小</label><input id=\"min-size\" type=\"number\" min=\"0\" value=\"0\" style=\"width:130px\"><span class=\"muted\">字节</span></div><p class=\"copy-notice\" aria-live=\"polite\"></p>");
+    html.push_str("<div class=\"controls\"><a id=\"duplicate-export\" class=\"button\" href=\"/duplicates.csv\">下载重复文件 CSV</a><label for=\"dupe-sort\">排序依据</label><select id=\"dupe-sort\"><option value=\"reclaimable\">可释放空间</option><option value=\"occupied\">重复文件占用</option></select><button id=\"dupe-sort-direction\" type=\"button\" data-order=\"desc\">从多到少 ↓</button><label for=\"dupe-filter\">路径筛选</label><input id=\"dupe-filter\" type=\"search\" placeholder=\"输入文件名或路径\"><label for=\"min-size\">最小文件大小</label><input id=\"min-size\" type=\"number\" min=\"0\" value=\"0\" style=\"width:130px\"><span class=\"muted\">字节</span></div><p class=\"copy-notice\" aria-live=\"polite\"></p>");
     let duplicate_groups = crate::duplicate_files::ordered_groups(report);
     if duplicate_groups.is_empty() {
         html.push_str("<p class=\"muted\">没有发现内容相同的重复文件。</p>");
@@ -1823,6 +1953,28 @@ duplicateSortDirection.dataset.order=direction;
 duplicateSortDirection.textContent=direction==='desc'?'从多到少 ↓':'从少到多 ↑';
 sortDuplicateGroups();
 });
+const duplicateExport=document.getElementById('duplicate-export');
+const updateDuplicateExport=()=>{
+const parameters=new URLSearchParams();
+const path= document.getElementById('dupe-filter').value;
+const minimum=document.getElementById('min-size').value.trim();
+if(path)parameters.set('path',path);
+if(/^\d+$/.test(minimum)){
+try{
+const value=BigInt(minimum);
+if(value>0n&&value<=18446744073709551615n)parameters.set('min_size',value.toString());
+}catch{}
+}
+if(duplicateSort.value==='occupied')parameters.set('sort','occupied');
+if(duplicateSortDirection.dataset.order==='asc')parameters.set('order','asc');
+const query=parameters.toString();
+duplicateExport.href=query?`/duplicates.csv?${query}`:'/duplicates.csv';
+};
+document.getElementById('dupe-filter').addEventListener('input',updateDuplicateExport);
+document.getElementById('min-size').addEventListener('input',updateDuplicateExport);
+duplicateSort.addEventListener('change',updateDuplicateExport);
+duplicateSortDirection.addEventListener('click',updateDuplicateExport);
+updateDuplicateExport();
 document.getElementById('large-select-visible').addEventListener('click',()=>{
 document.querySelectorAll('.large-row:not([hidden]) .large-select').forEach(checkbox=>checkbox.checked=true);
 document.getElementById('large-selection-notice').textContent='已勾选当前筛选结果。';
