@@ -33,37 +33,18 @@ cargo fmt --check
 cargo clippy --all-targets --all-features -- -D warnings
 cargo test --all --locked
 cargo build --release --locked --bin spacehound
+cargo install --path . --locked
 ```
 
-### 用临时目录验证扫描
+### 安装后实测扫描
 
-在仓库根目录运行以下命令（需要已安装 Rust 和 Cargo）。首次运行会构建程序；命令创建两份大小已知的文件，不需要先准备下载目录或个人数据，并会自动核对扫描摘要和大文件排行：
+在仓库根目录运行以下命令。脚本会在临时目录中创建 10 B 和 25 B 文件，使用独立临时安装根目录构建并安装正式 `spacehound` 命令，再实际扫描该目录，核对总占用、目录路径和文件路径。测试数据和构建产物会自动清理；命令输出及退出码保存在 `$TMPDIR` 下的实测日志目录中：
 
-```sh
-(
-set -eu
-tmp=$(mktemp -d)
-trap 'find "$tmp" -depth -delete' EXIT
-tmp=$(cd "$tmp" && pwd -P)
-mkdir "$tmp/资料"
-printf 'small-file' > "$tmp/readme.txt"
-printf 'large-file-for-scan-smoke' > "$tmp/资料/large.bin"
-output=$(cargo run --locked --quiet -- scan "$tmp")
-if ! printf '%s\n' "$output" | grep -Fq '总占用 35 B · 2 个文件 · 2 个目录'; then
-    printf '%s\n' "$output" >&2
-    echo '扫描摘要与预期不符' >&2
-    exit 1
-fi
-if ! printf '%s\n' "$output" | grep -F "$tmp/资料/large.bin" | grep -Fq '25 B'; then
-    printf '%s\n' "$output" >&2
-    echo '大文件排行与预期不符' >&2
-    exit 1
-fi
-printf '%s\n' "$output"
-)
+```bash
+bash scripts/smoke_format_scan_recovery.sh
 ```
 
-预期输出为 `总占用 35 B · 2 个文件 · 2 个目录`。目录数包括扫描根目录和 `资料`。目录排行中，根目录为 35 B，`资料` 为 25 B；大文件排行首项是 25 B 的 `资料/large.bin`。命令退出时会自动清理临时目录。
+通过时输出应包含 `总占用 35 B · 2 个文件 · 2 个目录`。目录数包括扫描根目录和 `资料`；目录排行中 `资料` 占用 25 B，文件排行中 `资料/large.bin` 占用 25 B。日志目录内的 `install.stdout`、`install.exit-code`、`scan.stdout` 和 `scan.exit-code` 分别记录安装和真实扫描命令的输出及退出码。
 
 也可以安装为命令：
 
