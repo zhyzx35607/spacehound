@@ -38,14 +38,14 @@ impl Drop for Server {
     }
 }
 
-fn post(address: &str, body: &str) -> String {
+fn post(address: &str, endpoint: &str, body: &str) -> String {
     let mut stream = TcpStream::connect(address).unwrap();
     stream
         .set_read_timeout(Some(Duration::from_secs(3)))
         .unwrap();
     write!(
         stream,
-        "POST /large-files.csv HTTP/1.1\r\nHost: {address}\r\nContent-Type: application/x-www-form-urlencoded\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        "POST {endpoint} HTTP/1.1\r\nHost: {address}\r\nContent-Type: application/x-www-form-urlencoded\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
         body.len()
     )
     .unwrap();
@@ -113,8 +113,9 @@ fn cli_filters_and_exports_a_manifest_while_web_displays_selectable_large_files(
         String::from_utf8_lossy(&cli.stderr)
     );
     let cli_stdout = String::from_utf8_lossy(&cli.stdout);
-    assert!(cli_stdout.contains("清理候选清单已写入"), "{cli_stdout}");
-    assert!(cli_stdout.contains("不会删除"), "{cli_stdout}");
+    assert!(cli_stdout.contains("大文件报告已写入"), "{cli_stdout}");
+    assert!(cli_stdout.contains("格式：CSV"), "{cli_stdout}");
+    assert!(cli_stdout.contains("仅报告，不删除文件"), "{cli_stdout}");
 
     let csv = fs::read_to_string(&manifest).unwrap();
     assert!(csv.contains("路径"), "{csv}");
@@ -128,6 +129,59 @@ fn cli_filters_and_exports_a_manifest_while_web_displays_selectable_large_files(
     assert!(
         csv.find(largest.to_str().unwrap()).unwrap() < csv.find(next.to_str().unwrap()).unwrap(),
         "清单应按文件大小从大到小排列：{csv}"
+    );
+
+    let markdown_manifest = temp.0.join("清理候选.md");
+    let markdown_cli = Command::new(env!("CARGO_BIN_EXE_spacehound"))
+        .args([
+            "large-files",
+            root.to_str().unwrap(),
+            "--min-size",
+            "10",
+            "--directory",
+            "保留目录",
+            "--type",
+            ".txt",
+            "--output",
+            markdown_manifest.to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        markdown_cli.status.success(),
+        "{}",
+        String::from_utf8_lossy(&markdown_cli.stderr)
+    );
+    let markdown_cli_stdout = String::from_utf8_lossy(&markdown_cli.stdout);
+    assert!(
+        markdown_cli_stdout.contains("格式：Markdown"),
+        "{markdown_cli_stdout}"
+    );
+    let markdown = fs::read_to_string(&markdown_manifest).unwrap();
+    assert!(
+        markdown.contains("| 文件路径 | 大小_字节 | 文件类型 |"),
+        "{markdown}"
+    );
+    assert!(
+        markdown.contains(&format!("| {} | 20 | .txt |", largest.display())),
+        "{markdown}"
+    );
+    assert!(
+        markdown.contains(&format!("| {} | 12 | .txt |", next.display())),
+        "{markdown}"
+    );
+    assert!(
+        !markdown.contains(wrong_type.to_str().unwrap()),
+        "{markdown}"
+    );
+    assert!(
+        !markdown.contains(too_small.to_str().unwrap()),
+        "{markdown}"
+    );
+    assert!(
+        markdown.find(largest.to_str().unwrap()).unwrap()
+            < markdown.find(next.to_str().unwrap()).unwrap(),
+        "Markdown 清单应按文件大小从大到小排列：{markdown}"
     );
 
     let hard_link_alias = temp.0.join("扫描文件的外部硬链接.csv");
@@ -190,7 +244,9 @@ fn cli_filters_and_exports_a_manifest_while_web_displays_selectable_large_files(
         "id=\"large-type\"",
         "class=\"large-row\"",
         "class=\"large-select\"",
-        "导出所选清理清单",
+        "id=\"large-export-markdown\"",
+        "导出所选 CSV 清单",
+        "导出所选 Markdown 清单",
         "不会删除文件",
     ] {
         assert!(
@@ -207,7 +263,7 @@ fn cli_filters_and_exports_a_manifest_while_web_displays_selectable_large_files(
         .map(|path| format!("path={}", form_encode(path.to_str().unwrap())))
         .collect::<Vec<_>>()
         .join("&");
-    let exported = post(&address, &body);
+    let exported = post(&address, "/large-files.csv", &body);
     assert!(exported.starts_with("HTTP/1.1 200 OK"), "{exported}");
     assert!(
         exported.contains("Content-Disposition: attachment"),
@@ -229,6 +285,33 @@ fn cli_filters_and_exports_a_manifest_while_web_displays_selectable_large_files(
     assert!(
         !exported_csv.contains(wrong_directory.to_str().unwrap()),
         "{exported_csv}"
+    );
+
+    let exported_markdown = post(&address, "/large-files.md", &body);
+    assert!(
+        exported_markdown.starts_with("HTTP/1.1 200 OK"),
+        "{exported_markdown}"
+    );
+    assert!(
+        exported_markdown.contains("Content-Type: text/markdown; charset=utf-8"),
+        "{exported_markdown}"
+    );
+    assert!(
+        exported_markdown.contains("filename=spacehound-large-files.md"),
+        "{exported_markdown}"
+    );
+    let exported_markdown_body = exported_markdown.split_once("\r\n\r\n").unwrap().1;
+    assert!(
+        exported_markdown_body.contains(&format!("| {} | 20 | .txt |", largest.display())),
+        "{exported_markdown_body}"
+    );
+    assert!(
+        exported_markdown_body.contains(&format!("| {} | 40 | .bin |", wrong_type.display())),
+        "{exported_markdown_body}"
+    );
+    assert!(
+        !exported_markdown_body.contains(next.to_str().unwrap()),
+        "{exported_markdown_body}"
     );
 
     // Export creates a review list only; the source files must remain intact.

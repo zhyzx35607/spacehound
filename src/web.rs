@@ -12,7 +12,7 @@ use crate::{
     folder_treemap::{self, EntryKind, TreemapEntry},
     growth_compare::{self, GrowthReport},
     hardlink_inspect::{self, HardlinkInspection},
-    large_file_review::{cleaning_manifest, file_type, filter_files, Filters},
+    large_file_review::{cleaning_manifest, file_type, filter_files, markdown_manifest, Filters},
     scan,
     snapshots::{NamedSnapshot, Snapshot},
     DuplicateGroup, ScanReport,
@@ -441,7 +441,7 @@ fn handle_connection(
                 &format!("Content-Disposition: attachment; filename={filename}\r\n"),
             )
         }
-        ("POST", "/large-files.csv") => {
+        ("POST", "/large-files.csv" | "/large-files.md") => {
             if content_length > 2 * 1024 * 1024 {
                 return respond(
                     &mut stream,
@@ -470,12 +470,25 @@ fn handle_connection(
             .into_iter()
             .filter(|file| selected_paths.contains(&file.path))
             .collect::<Vec<_>>();
+            let (manifest, content_type, filename) = if path.ends_with(".md") {
+                (
+                    markdown_manifest(&files),
+                    "text/markdown; charset=utf-8",
+                    "spacehound-large-files.md",
+                )
+            } else {
+                (
+                    cleaning_manifest(&files),
+                    "text/csv; charset=utf-8",
+                    "spacehound-large-files.csv",
+                )
+            };
             respond(
                 &mut stream,
                 "200 OK",
-                cleaning_manifest(&files),
-                "text/csv; charset=utf-8",
-                "Content-Disposition: attachment; filename=spacehound-large-files.csv\r\n",
+                manifest,
+                content_type,
+                &format!("Content-Disposition: attachment; filename={filename}\r\n"),
             )
         }
         ("GET", "/open") => open_location(&mut stream, target, root),
@@ -1790,7 +1803,7 @@ fn render_page(
         .iter()
         .map(|file| file_type(&file.path))
         .collect::<std::collections::BTreeSet<_>>();
-    html.push_str("<section><h2>大文件筛选</h2><p class=\"muted\">按所选大小依据从高到低显示本次扫描的全部文件。文件大小是逻辑长度；实际占用是文件系统报告的分配空间，可能因稀疏文件、压缩及分配单位而不同，也不等同于删除后可释放的空间。平台未提供实际占用数据时显示“不可用”，排序时置于末尾；实际占用模式下，最小值为 0 时仍会显示，设置大于 0 的最小值后无法判定的文件会被排除。筛选后勾选候选项，可导出清理清单供你核对；清单 CSV 的“大小_字节”列始终是逻辑文件大小，与筛选依据无关。导出不会删除文件。</p><div class=\"controls\"><label for=\"large-size-mode\">大小依据</label><select id=\"large-size-mode\"><option value=\"logical\">文件大小（逻辑）</option><option value=\"allocated\">实际占用</option></select><label id=\"large-min-size-label\" for=\"large-min-size\">最小文件大小</label><input id=\"large-min-size\" type=\"number\" min=\"0\" step=\"1\" value=\"0\" style=\"width:130px\"><span class=\"muted\">字节</span><label for=\"large-directory\">目录筛选</label><input id=\"large-directory\" type=\"search\" placeholder=\"输入目录名或路径\"><label for=\"large-type\">文件类型</label><select id=\"large-type\"><option value=\"\">全部类型</option>");
+    html.push_str("<section><h2>大文件筛选</h2><p class=\"muted\">按所选大小依据从高到低显示本次扫描的全部文件。文件大小是逻辑长度；实际占用是文件系统报告的分配空间，可能因稀疏文件、压缩及分配单位而不同，也不等同于删除后可释放的空间。平台未提供实际占用数据时显示“不可用”，排序时置于末尾；实际占用模式下，最小值为 0 时仍会显示，设置大于 0 的最小值后无法判定的文件会被排除。筛选后勾选候选项，可导出 CSV 或 Markdown 清理清单供你核对；两种清单均保留完整路径和逻辑文件大小（字节），与筛选依据无关。导出不会删除文件。</p><div class=\"controls\"><label for=\"large-size-mode\">大小依据</label><select id=\"large-size-mode\"><option value=\"logical\">文件大小（逻辑）</option><option value=\"allocated\">实际占用</option></select><label id=\"large-min-size-label\" for=\"large-min-size\">最小文件大小</label><input id=\"large-min-size\" type=\"number\" min=\"0\" step=\"1\" value=\"0\" style=\"width:130px\"><span class=\"muted\">字节</span><label for=\"large-directory\">目录筛选</label><input id=\"large-directory\" type=\"search\" placeholder=\"输入目录名或路径\"><label for=\"large-type\">文件类型</label><select id=\"large-type\"><option value=\"\">全部类型</option>");
     for kind in file_types {
         html.push_str(&format!(
             "<option value=\"{}\">{}</option>",
@@ -1798,7 +1811,7 @@ fn render_page(
             escape(&kind)
         ));
     }
-    html.push_str("</select><label for=\"large-filter\">路径筛选</label><input id=\"large-filter\" type=\"search\" placeholder=\"输入文件名或完整路径\"></div><div class=\"controls\"><button id=\"large-select-visible\" type=\"button\">勾选筛选结果</button><button id=\"large-clear-selected\" type=\"button\">清除勾选</button><button id=\"large-export\" type=\"button\">导出所选清理清单</button><span id=\"large-result-count\" class=\"muted\" aria-live=\"polite\"></span></div><p id=\"large-selection-notice\" class=\"copy-notice\" aria-live=\"polite\"></p><div class=\"large-table-wrap\"><table class=\"large-table\"><thead><tr><th>选择</th><th>文件</th><th id=\"large-size-header\">文件大小（逻辑）</th><th>类型</th><th>完整路径</th></tr></thead><tbody>");
+    html.push_str("</select><label for=\"large-filter\">路径筛选</label><input id=\"large-filter\" type=\"search\" placeholder=\"输入文件名或完整路径\"></div><div class=\"controls\"><button id=\"large-select-visible\" type=\"button\">勾选筛选结果</button><button id=\"large-clear-selected\" type=\"button\">清除勾选</button><button id=\"large-export\" type=\"button\">导出所选 CSV 清单</button><button id=\"large-export-markdown\" type=\"button\">导出所选 Markdown 清单</button><span id=\"large-result-count\" class=\"muted\" aria-live=\"polite\"></span></div><p id=\"large-selection-notice\" class=\"copy-notice\" aria-live=\"polite\"></p><div class=\"large-table-wrap\"><table class=\"large-table\"><thead><tr><th>选择</th><th>文件</th><th id=\"large-size-header\">文件大小（逻辑）</th><th>类型</th><th>完整路径</th></tr></thead><tbody>");
     for file in &large_files {
         let path = file.path.display().to_string();
         let directory = file
@@ -1988,26 +2001,28 @@ document.getElementById('large-filter').dispatchEvent(new Event('input'));
 document.querySelectorAll('.large-select').forEach(checkbox=>checkbox.addEventListener('change',()=>{
 document.getElementById('large-filter').dispatchEvent(new Event('input'));
 }));
-document.getElementById('large-export').addEventListener('click',async()=>{
+const exportLargeFiles=async(format)=>{
 const notice=document.getElementById('large-selection-notice');
 const selected=[...document.querySelectorAll('.large-select:checked')].map(checkbox=>checkbox.value);
 if(!selected.length){notice.textContent='请先勾选要列入清单的文件。';return;}
 const form=new URLSearchParams();
 selected.forEach(path=>form.append('path',path));
 try{
-const response=await fetch('/large-files.csv',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded;charset=UTF-8'},body:form});
+const response=await fetch(`/large-files.${format}`,{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded;charset=UTF-8'},body:form});
 if(!response.ok)throw new Error('导出失败');
 const url=URL.createObjectURL(await response.blob());
 const link=document.createElement('a');
 link.href=url;
-link.download='spacehound-large-files.csv';
+link.download=`spacehound-large-files.${format}`;
 link.click();
 setTimeout(()=>URL.revokeObjectURL(url),1000);
-notice.textContent=`已导出 ${selected.length} 项清理清单；文件未被删除。`;
+notice.textContent=`已导出 ${selected.length} 项 ${format==='md'?'Markdown':'CSV'} 清理清单；文件未被删除。`;
 }catch{
 notice.textContent='清单导出失败，请重试。';
 }
-});
+};
+document.getElementById('large-export').addEventListener('click',()=>exportLargeFiles('csv'));
+document.getElementById('large-export-markdown').addEventListener('click',()=>exportLargeFiles('md'));
 document.addEventListener('click',async event=>{
 const location=event.target.closest('.location-link');
 if(location){
