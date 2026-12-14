@@ -144,6 +144,65 @@ fn handle_connection(
                 "",
             )
         }
+        ("GET", "/directory-usage") => {
+            let (depth, sort) = match directory_usage_options(&query) {
+                Ok(options) => options,
+                Err(error) => {
+                    return respond(
+                        &mut stream,
+                        "400 Bad Request",
+                        error,
+                        "text/plain; charset=utf-8",
+                        "",
+                    )
+                }
+            };
+            let report = scan(root)?;
+            let rows = crate::directory_usage::summarize(&report, depth, sort);
+            respond(
+                &mut stream,
+                "200 OK",
+                render_directory_usage_page(root, &report, &rows, depth, sort),
+                "text/html; charset=utf-8",
+                "",
+            )
+        }
+        ("GET", "/directory-usage.csv" | "/directory-usage.md") => {
+            let (depth, sort) = match directory_usage_options(&query) {
+                Ok(options) => options,
+                Err(error) => {
+                    return respond(
+                        &mut stream,
+                        "400 Bad Request",
+                        error,
+                        "text/plain; charset=utf-8",
+                        "",
+                    )
+                }
+            };
+            let report = scan(root)?;
+            let rows = crate::directory_usage::summarize(&report, depth, sort);
+            let (body, content_type, filename) = if path.ends_with(".csv") {
+                (
+                    crate::directory_usage::to_csv(&report.root, &rows),
+                    "text/csv; charset=utf-8",
+                    "spacehound-directory-usage.csv",
+                )
+            } else {
+                (
+                    crate::directory_usage::to_markdown(&report.root, &rows),
+                    "text/markdown; charset=utf-8",
+                    "spacehound-directory-usage.md",
+                )
+            };
+            respond(
+                &mut stream,
+                "200 OK",
+                body,
+                content_type,
+                &format!("Content-Disposition: attachment; filename={filename}\r\n"),
+            )
+        }
         ("GET", "/types.csv") => {
             let filters = match file_type_filters(&query) {
                 Ok(filters) => filters,
@@ -1344,6 +1403,148 @@ struct GrowthRenderOptions<'a> {
     directory_snapshots: Option<(&'a Snapshot, &'a Snapshot)>,
 }
 
+fn directory_usage_options(
+    query: &std::collections::HashMap<String, String>,
+) -> Result<(usize, crate::directory_usage::SortBy), String> {
+    let depth = query
+        .get("depth")
+        .filter(|value| !value.is_empty())
+        .map(|value| {
+            value
+                .parse::<usize>()
+                .map_err(|_| "目录层级必须是非负整数。".to_owned())
+        })
+        .transpose()?
+        .unwrap_or(3);
+    let sort = match query.get("sort").map(String::as_str).unwrap_or("size") {
+        "size" => crate::directory_usage::SortBy::Size,
+        "path" => crate::directory_usage::SortBy::Path,
+        _ => return Err("目录排序方式只能是 size 或 path。".to_owned()),
+    };
+    Ok((depth, sort))
+}
+
+fn render_directory_usage_page(
+    root: &Path,
+    report: &ScanReport,
+    rows: &[crate::directory_usage::DirectoryUsage],
+    depth: usize,
+    sort: crate::directory_usage::SortBy,
+) -> String {
+    let (size_selected, path_selected, sort_label) = match sort {
+        crate::directory_usage::SortBy::Size => (" selected", "", "同级目录按大小从大到小排序"),
+        crate::directory_usage::SortBy::Path => ("", " selected", "同级目录按路径排序"),
+    };
+    let csv_url = format!(
+        "/directory-usage.csv?depth={depth}&sort={}",
+        directory_usage_sort_key(sort)
+    );
+    let markdown_url = format!(
+        "/directory-usage.md?depth={depth}&sort={}",
+        directory_usage_sort_key(sort)
+    );
+    let mut html = String::from(
+        r#"<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>目录占用层级报告 - Spacehound</title><style>
+*{box-sizing:border-box}body{margin:0;background:#f3f5f7;color:#202a33;font:15px/1.55 system-ui,-apple-system,"Segoe UI",sans-serif}header{background:#172b3a;color:#fff;padding:24px max(24px,calc((100% - 1100px)/2))}header h1{margin:0 0 5px;font-size:25px}header p{margin:0;color:#c8d6df;overflow-wrap:anywhere}main{max-width:1100px;margin:22px auto;padding:0 20px}section{background:#fff;border:1px solid #dce2e7;border-radius:9px;padding:16px;margin-bottom:16px}h2{font-size:19px;margin:0 0 12px}.muted{color:#687782}.file,.path{font-family:ui-monospace,monospace;font-size:13px;overflow-wrap:anywhere}.controls{display:flex;flex-wrap:wrap;gap:9px;align-items:center;margin:10px 0}input[type=number],select{padding:9px;border:1px solid #bac5ce;border-radius:6px;max-width:100%;background:#fff}button,.button{border:0;border-radius:6px;padding:8px 11px;background:#176b87;color:#fff;font:inherit;font-size:13px;font-weight:650;cursor:pointer}.button{display:inline-block;text-decoration:none;font-size:15px;padding:10px 15px}.usage-tree{margin-top:12px}.usage-node{border-top:1px solid #e6eaed;padding:6px 0 6px 12px}.usage-node>summary,.usage-node-row{display:grid;grid-template-columns:minmax(160px,1fr) minmax(0,2fr) auto auto;gap:12px;align-items:baseline;padding:6px;cursor:pointer}.usage-node-row{cursor:default}.usage-node>summary:hover{background:#f5f8fa}.usage-name{font-weight:650;overflow-wrap:anywhere}.usage-stats{white-space:nowrap;color:#596a76;font-size:13px}.usage-children{margin-left:8px;border-left:2px solid #ccdade}.back{color:#176b87}@media(max-width:700px){main{padding:0 12px}.usage-node>summary,.usage-node-row{grid-template-columns:minmax(0,1fr);gap:2px}.usage-stats{white-space:normal}}
+</style></head><body><header><h1>目录占用层级报告</h1><p>来自本次实时扫描；父目录统计包含子目录占用，请勿将父子目录行相加。</p></header><main>"#,
+    );
+    html.push_str(&format!(
+        "<p><a class=\"back\" href=\"/\">返回工作台</a></p><section><h2>扫描范围</h2><p class=\"path\">{}</p><p class=\"muted\">本次扫描 {} 个文件，总占用 {}（{} 字节）；{}</p>",
+        escape(&report.root.display().to_string()),
+        report.files.len(),
+        human_bytes(report.total_bytes),
+        report.total_bytes,
+        sort_label
+    ));
+    html.push_str(
+        "<form method=\"get\" action=\"/directory-usage\" class=\"controls\"><label for=\"directory-usage-depth\">显示层级</label><select id=\"directory-usage-depth\" name=\"depth\">",
+    );
+    for option_depth in [1, 2, 3, 4, 5, 8, 12] {
+        let selected = if depth == option_depth {
+            " selected"
+        } else {
+            ""
+        };
+        html.push_str(&format!(
+            "<option value=\"{option_depth}\"{selected}>{option_depth} 层</option>"
+        ));
+    }
+    if depth > 12 {
+        html.push_str(&format!(
+            "<option value=\"{depth}\" selected>{depth} 层</option>"
+        ));
+    }
+    html.push_str(&format!(
+        "</select><label for=\"directory-usage-sort\">同级目录排序</label><select id=\"directory-usage-sort\" name=\"sort\"><option value=\"size\"{size_selected}>占用大小</option><option value=\"path\"{path_selected}>路径</option></select><button type=\"submit\">应用</button><a class=\"button\" href=\"{}\">下载 CSV</a><a class=\"button\" href=\"{}\">下载 Markdown</a></form><div id=\"directory-usage-tree\" class=\"usage-tree\">",
+        escape(&csv_url),
+        escape(&markdown_url)
+    ));
+    if let Some(root_row) = rows.iter().find(|row| row.path == root) {
+        render_directory_usage_node(&mut html, root_row, rows, true);
+    } else {
+        html.push_str("<p class=\"muted\">本次扫描结果不包含根目录汇总。</p>");
+    }
+    html.push_str("</div></section></main></body></html>");
+    html
+}
+
+fn directory_usage_sort_key(sort: crate::directory_usage::SortBy) -> &'static str {
+    match sort {
+        crate::directory_usage::SortBy::Size => "size",
+        crate::directory_usage::SortBy::Path => "path",
+    }
+}
+
+fn render_directory_usage_node(
+    html: &mut String,
+    row: &crate::directory_usage::DirectoryUsage,
+    rows: &[crate::directory_usage::DirectoryUsage],
+    is_root: bool,
+) {
+    let path = row.path.display().to_string();
+    let label = row
+        .path
+        .file_name()
+        .unwrap_or(row.path.as_os_str())
+        .to_string_lossy();
+    let has_children = rows.iter().any(|candidate| {
+        candidate.depth == row.depth.saturating_add(1)
+            && candidate.path.parent() == Some(row.path.as_path())
+    });
+    let class = if is_root {
+        "usage-node usage-root"
+    } else {
+        "usage-node"
+    };
+    if has_children {
+        let open = if is_root { " open" } else { "" };
+        html.push_str(&format!(
+            "<details class=\"{class}\"{open}><summary><span class=\"usage-name\">{}</span><span class=\"path\">{}</span><span class=\"usage-stats\">{} 个文件</span><span class=\"usage-stats\">{}（{} 字节）</span></summary><div class=\"usage-children\">",
+            escape(&label),
+            escape(&path),
+            row.files,
+            human_bytes(row.bytes),
+            row.bytes
+        ));
+        for child in rows.iter().filter(|candidate| {
+            candidate.depth == row.depth.saturating_add(1)
+                && candidate.path.parent() == Some(row.path.as_path())
+        }) {
+            render_directory_usage_node(html, child, rows, false);
+        }
+        html.push_str("</div></details>");
+    } else {
+        html.push_str(&format!(
+            "<div class=\"{class} usage-node-row\"><span class=\"usage-name\">{}</span><span class=\"path\">{}</span><span class=\"usage-stats\">{} 个文件</span><span class=\"usage-stats\">{}（{} 字节）</span></div>",
+            escape(&label),
+            escape(&path),
+            row.files,
+            human_bytes(row.bytes),
+            row.bytes
+        ));
+    }
+}
+
 fn render_page(
     root: &Path,
     report: &ScanReport,
@@ -1377,6 +1578,9 @@ fn render_page(
     if let Some(notice) = options.notice {
         html.push_str(&format!("<p class=\"warning\">{}</p>", escape(notice)));
     }
+    html.push_str(
+        "<nav class=\"controls\" aria-label=\"空间分析工具\"><a class=\"button\" href=\"/directory-usage\">查看目录占用层级报告</a></nav>",
+    );
     render_snapshot_selector(
         &mut html,
         options.named_snapshots,

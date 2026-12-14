@@ -68,6 +68,8 @@ jobs:
         run: bash scripts/smoke_duplicate_file_report.sh
       - name: 文件类型报告实跑
         run: bash scripts/smoke_file_type_report.sh
+      - name: 目录占用报告实跑
+        run: bash scripts/smoke_directory_usage.sh
       - name: 长期未修改大文件实跑
         run: bash scripts/smoke_stale_large_files.sh
       - name: 扫描快照对比实跑
