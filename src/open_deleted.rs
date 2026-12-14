@@ -213,6 +213,8 @@ fn record_descriptor(files: &mut BTreeMap<(u64, u64), OpenDeletedFile>, record: 
 mod tests {
     use super::{record_descriptor, DescriptorRecord, OpenDeletedFile};
     use std::collections::BTreeMap;
+    use std::os::fd::AsRawFd;
+    use std::os::unix::ffi::OsStrExt;
     use std::path::PathBuf;
 
     #[cfg(target_os = "linux")]
@@ -229,6 +231,7 @@ mod tests {
         std::fs::create_dir_all(&temporary_root).unwrap();
         let file = OpenOptions::new()
             .create(true)
+            .truncate(true)
             .read(true)
             .write(true)
             .open(&path)
