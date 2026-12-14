@@ -20,6 +20,14 @@ enum CompareFormat {
     Csv,
 }
 
+#[derive(Clone, Copy, Debug, Default, ValueEnum)]
+enum ScanFormat {
+    #[default]
+    Table,
+    Csv,
+    Markdown,
+}
+
 #[derive(Clone, Copy, Debug, ValueEnum)]
 enum LargeFilesSortBy {
     Size,
@@ -93,6 +101,18 @@ enum Command {
         /// 将扫描结果保存为快照文件（.json 为 JSON，其他扩展名沿用二进制格式）
         #[arg(short, long, value_name = "文件")]
         output: Option<PathBuf>,
+        /// 按最后修改时间筛选文件，支持 YYYY-MM-DD 或相对天数 Nd
+        #[arg(long, value_name = "YYYY-MM-DD|Nd")]
+        modified_after: Option<String>,
+        /// 按最后修改时间筛选文件，支持 YYYY-MM-DD 或相对天数 Nd
+        #[arg(long, value_name = "YYYY-MM-DD|Nd")]
+        modified_before: Option<String>,
+        /// 输出格式；CSV 和 Markdown 输出候选文件清单
+        #[arg(long, value_enum, default_value_t = ScanFormat::Table, value_name = "格式")]
+        format: ScanFormat,
+        /// 将候选文件清单写入文件；Markdown 扩展名使用 Markdown，其它扩展名使用 CSV
+        #[arg(long = "export", alias = "candidate-export", value_name = "文件")]
+        candidate_export: Option<PathBuf>,
         /// 按扩展名列出本次扫描的全部文件及大小
         #[arg(long)]
         files: bool,
@@ -421,29 +441,87 @@ fn main() -> Result<(), Box<dyn Error>> {
             path,
             path_option,
             output,
+            modified_after,
+            modified_before,
+            format,
+            candidate_export,
             files,
             ..
         } => {
             let path = path.or(path_option).expect("clap requires a scan path");
             let report = spacehound::scan(&path)?;
-            print_scan_report(&report, files);
-            if files {
-                let extensions =
-                    spacehound::filetype_usage::summarize_extension_files(&report.files);
-                print_extension_files(&extensions);
-            }
-            if let Some(output) = output {
-                let output = output_path_outside_root(&report.root, &output, "快照")?;
-                if output.extension().and_then(|extension| extension.to_str()) == Some("json") {
-                    let snapshot = spacehound::snapshots::Snapshot::from_report(&report);
-                    fs::write(&output, snapshot_json(&snapshot)?)?;
-                } else {
-                    spacehound::snapshots::save(&report, &output)?;
+            let has_modified_filter = modified_after.is_some() || modified_before.is_some();
+            let candidate_filter = spacehound::archive_candidates::parse_filter(
+                modified_after.as_deref(),
+                modified_before.as_deref(),
+                SystemTime::now(),
+            )
+            .map_err(|error| io::Error::new(io::ErrorKind::InvalidInput, error))?;
+            let candidate_files =
+                spacehound::archive_candidates::filter_files(&report, &candidate_filter);
+
+            if !matches!(format, ScanFormat::Table) {
+                if candidate_export.is_some() && output.is_some() {
+                    return Err(io::Error::new(
+                        io::ErrorKind::InvalidInput,
+                        "CSV 或 Markdown 格式下，--output 与 --export 不能同时使用。",
+                    )
+                    .into());
                 }
-                println!("\n快照已保存：{}", output.display());
+                let manifest = match format {
+                    ScanFormat::Csv => {
+                        spacehound::archive_candidates::csv_manifest(&candidate_files)
+                    }
+                    ScanFormat::Markdown => {
+                        spacehound::archive_candidates::markdown_manifest(&candidate_files)
+                    }
+                    ScanFormat::Table => unreachable!(),
+                };
+                if let Some(export) = candidate_export.or(output) {
+                    let export = output_path_outside_root(&report.root, &export, "候选文件清单")?;
+                    fs::write(&export, &manifest)?;
+                    eprintln!("候选文件清单已导出：{}", export.display());
+                }
+                print!("{manifest}");
+            } else {
+                print_scan_report(&report, files);
+                if files {
+                    let extensions =
+                        spacehound::filetype_usage::summarize_extension_files(&report.files);
+                    print_extension_files(&extensions);
+                }
+                if has_modified_filter {
+                    print_archive_candidates(&candidate_files);
+                }
+                if let Some(export) = candidate_export {
+                    let format = candidate_manifest_format(&export);
+                    let manifest = match format {
+                        ScanFormat::Csv => {
+                            spacehound::archive_candidates::csv_manifest(&candidate_files)
+                        }
+                        ScanFormat::Markdown => {
+                            spacehound::archive_candidates::markdown_manifest(&candidate_files)
+                        }
+                        ScanFormat::Table => unreachable!(),
+                    };
+                    let export = output_path_outside_root(&report.root, &export, "候选文件清单")?;
+                    fs::write(&export, manifest)?;
+                    eprintln!("候选文件清单已导出：{}", export.display());
+                }
+                if let Some(output) = output {
+                    let output = output_path_outside_root(&report.root, &output, "快照")?;
+                    if output.extension().and_then(|extension| extension.to_str()) == Some("json") {
+                        let snapshot = spacehound::snapshots::Snapshot::from_report(&report);
+                        fs::write(&output, snapshot_json(&snapshot)?)?;
+                    } else {
+                        spacehound::snapshots::save(&report, &output)?;
+                    }
+                    println!("\n快照已保存：{}", output.display());
+                }
+                let empty_folders =
+                    spacehound::empty_folder_finder::find_empty_folders(&report.root)?;
+                print_empty_folders(&empty_folders);
             }
-            let empty_folders = spacehound::empty_folder_finder::find_empty_folders(&report.root)?;
-            print_empty_folders(&empty_folders);
         }
         Command::EmptyFolders {
             path,
@@ -1988,6 +2066,35 @@ fn print_scan_report(report: &spacehound::ScanReport, show_files: bool) {
             "运行 `spacehound duplicates {}` 查看详情。",
             report.root.display()
         );
+    }
+}
+
+fn print_archive_candidates(files: &[spacehound::FileEntry]) {
+    println!("\n按最后修改时间筛选的候选文件：{} 个", files.len());
+    if files.is_empty() {
+        println!("  （没有符合筛选条件的文件）");
+        return;
+    }
+    println!("{:>12}  {:<25}  文件路径", "大小", "最后修改时间");
+    for file in files {
+        println!(
+            "{:>12}  {:<25}  {}",
+            format_bytes(file.size),
+            spacehound::file_age::format_modified(file.modified),
+            file.path.display()
+        );
+    }
+}
+
+fn candidate_manifest_format(path: &Path) -> ScanFormat {
+    match path
+        .extension()
+        .and_then(|extension| extension.to_str())
+        .map(str::to_ascii_lowercase)
+        .as_deref()
+    {
+        Some("md" | "markdown") => ScanFormat::Markdown,
+        _ => ScanFormat::Csv,
     }
 }
 

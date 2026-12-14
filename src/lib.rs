@@ -4,6 +4,7 @@ use std::io::{self, BufReader, Read};
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
+pub mod archive_candidates;
 pub mod directory_usage;
 pub mod duplicate_files;
 pub mod empty_folder_finder;

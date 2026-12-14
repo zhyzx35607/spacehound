@@ -117,6 +117,18 @@ fn handle_connection(
     let query = parse_query(query);
     match (method, path) {
         ("GET", "/") => {
+            let archive_filters = match archive_candidate_filters(&query, SystemTime::now()) {
+                Ok(filters) => filters,
+                Err(error) => {
+                    return respond(
+                        &mut stream,
+                        "400 Bad Request",
+                        error,
+                        "text/plain; charset=utf-8",
+                        "",
+                    )
+                }
+            };
             let type_filters = match file_type_filters(&query) {
                 Ok(filters) => filters,
                 Err(error) => {
@@ -160,10 +172,13 @@ fn handle_connection(
                     root,
                     snapshot,
                     &query,
-                    &type_filters,
-                    &filters,
-                    &growth_filters,
-                    SystemTime::now(),
+                    PageFilters {
+                        type_filters: &type_filters,
+                        age_filters: &filters,
+                        growth_filters: &growth_filters,
+                        archive_filters: &archive_filters,
+                        age_now: SystemTime::now(),
+                    },
                 ),
                 "text/html; charset=utf-8",
                 "",
@@ -298,6 +313,42 @@ fn handle_connection(
                 file_age::csv_manifest(&files),
                 "text/csv; charset=utf-8",
                 "Content-Disposition: attachment; filename=spacehound-file-age.csv\r\n",
+            )
+        }
+        ("GET", "/archive-candidates.csv" | "/archive-candidates.md") => {
+            let filters = match archive_candidate_filters(&query, SystemTime::now()) {
+                Ok(filters) => filters,
+                Err(error) => {
+                    return respond(
+                        &mut stream,
+                        "400 Bad Request",
+                        error,
+                        "text/plain; charset=utf-8",
+                        "",
+                    )
+                }
+            };
+            let report = scan(root)?;
+            let files = crate::archive_candidates::filter_files(&report, &filters);
+            let (body, content_type, filename) = if path.ends_with(".csv") {
+                (
+                    crate::archive_candidates::csv_manifest(&files),
+                    "text/csv; charset=utf-8",
+                    "spacehound-archive-candidates.csv",
+                )
+            } else {
+                (
+                    crate::archive_candidates::markdown_manifest(&files),
+                    "text/markdown; charset=utf-8",
+                    "spacehound-archive-candidates.md",
+                )
+            };
+            respond(
+                &mut stream,
+                "200 OK",
+                body,
+                content_type,
+                &format!("Content-Disposition: attachment; filename={filename}\r\n"),
             )
         }
         ("GET", "/duplicates.csv") => {
@@ -664,15 +715,27 @@ fn respond(
     )
 }
 
+struct PageFilters<'a> {
+    type_filters: &'a FileTypeFilters,
+    age_filters: &'a FileAgeFilters,
+    growth_filters: &'a GrowthFilters,
+    archive_filters: &'a crate::archive_candidates::ModifiedTimeFilter,
+    age_now: SystemTime,
+}
+
 fn page(
     root: &Path,
     snapshot: Option<&Snapshot>,
     query: &std::collections::HashMap<String, String>,
-    type_filters: &FileTypeFilters,
-    age_filters: &FileAgeFilters,
-    growth_filters: &GrowthFilters,
-    age_now: SystemTime,
+    filters: PageFilters<'_>,
 ) -> String {
+    let PageFilters {
+        type_filters,
+        age_filters,
+        growth_filters,
+        archive_filters,
+        age_now,
+    } = filters;
     let report = match scan(root) {
         Ok(report) => report,
         Err(error) => return format!("<h1>扫描失败</h1><p>{}</p>", escape(&error.to_string())),
@@ -693,6 +756,7 @@ fn page(
                     growth_description: None,
                     directory_snapshots: None,
                     growth_filters,
+                    archive_filters,
                     type_filters,
                     age_filters,
                     age_now,
@@ -717,6 +781,7 @@ fn page(
                     growth_description: None,
                     directory_snapshots: None,
                     growth_filters,
+                    archive_filters,
                     type_filters,
                     age_filters,
                     age_now,
@@ -748,6 +813,7 @@ fn page(
                     type_filters,
                     age_filters,
                     growth_filters,
+                    archive_filters,
                     age_now,
                 },
             ),
@@ -764,6 +830,7 @@ fn page(
                     growth_description: None,
                     directory_snapshots: None,
                     growth_filters,
+                    archive_filters,
                     type_filters,
                     age_filters,
                     age_now,
@@ -782,6 +849,7 @@ fn page(
                     growth_description: None,
                     directory_snapshots: None,
                     growth_filters,
+                    archive_filters,
                     type_filters,
                     age_filters,
                     age_now,
@@ -806,6 +874,7 @@ fn page(
                 type_filters,
                 age_filters,
                 growth_filters,
+                archive_filters,
                 age_now,
             },
         );
@@ -823,6 +892,7 @@ fn page(
             growth_description: None,
             directory_snapshots: None,
             growth_filters,
+            archive_filters,
             type_filters,
             age_filters,
             age_now,
@@ -842,6 +912,7 @@ struct ComparisonPageOptions<'a> {
     type_filters: &'a FileTypeFilters,
     age_filters: &'a FileAgeFilters,
     growth_filters: &'a GrowthFilters,
+    archive_filters: &'a crate::archive_candidates::ModifiedTimeFilter,
     age_now: SystemTime,
 }
 
@@ -866,6 +937,7 @@ fn render_comparison_page(
                     growth_description: None,
                     directory_snapshots: None,
                     growth_filters: options.growth_filters,
+                    archive_filters: options.archive_filters,
                     type_filters: options.type_filters,
                     age_filters: options.age_filters,
                     age_now: options.age_now,
@@ -899,6 +971,7 @@ fn render_comparison_page(
             growth_description: Some(options.description),
             directory_snapshots: Some((options.previous, options.current)),
             growth_filters: options.growth_filters,
+            archive_filters: options.archive_filters,
             type_filters: options.type_filters,
             age_filters: options.age_filters,
             age_now: options.age_now,
@@ -980,6 +1053,19 @@ fn growth_filters(
         Some(_) => return Err("变化方向必须是 all、growth 或 shrink。".to_owned()),
     };
     Ok(GrowthFilters { path, direction })
+}
+
+fn archive_candidate_filters(
+    query: &std::collections::HashMap<String, String>,
+    now: SystemTime,
+) -> Result<crate::archive_candidates::ModifiedTimeFilter, String> {
+    let after = query.get("after").filter(|value| !value.is_empty());
+    let before = query.get("before").filter(|value| !value.is_empty());
+    crate::archive_candidates::parse_filter(
+        after.map(String::as_str),
+        before.map(String::as_str),
+        now,
+    )
 }
 
 fn filter_growth(growth: &GrowthReport, filters: &GrowthFilters) -> GrowthReport {
@@ -1468,6 +1554,70 @@ fn file_age_csv_url(filters: &FileAgeFilters) -> String {
     file_age_url(filters, filters.bucket).replacen("/?", "/file-age.csv?", 1)
 }
 
+fn archive_candidates_url(
+    format: &str,
+    filters: &crate::archive_candidates::ModifiedTimeFilter,
+) -> String {
+    let mut parameters = Vec::new();
+    if let Some(after) = filters
+        .after_value
+        .as_deref()
+        .filter(|value| !value.is_empty())
+    {
+        parameters.push(format!("after={}", percent_encode_component(after)));
+    }
+    if let Some(before) = filters
+        .before_value
+        .as_deref()
+        .filter(|value| !value.is_empty())
+    {
+        parameters.push(format!("before={}", percent_encode_component(before)));
+    }
+    if parameters.is_empty() {
+        format!("/archive-candidates.{format}")
+    } else {
+        format!("/archive-candidates.{format}?{}", parameters.join("&"))
+    }
+}
+
+fn render_archive_candidates(
+    html: &mut String,
+    report: &ScanReport,
+    filters: &crate::archive_candidates::ModifiedTimeFilter,
+) {
+    let files = crate::archive_candidates::filter_files(report, filters);
+    html.push_str("<section id=\"archive-candidates\"><h2>归档候选文件</h2><p class=\"muted\">按文件最后修改时间筛选并导出候选清单。此功能只读扫描，不会移动或删除文件；日期格式为 YYYY-MM-DD，也可输入相对天数 Nd。</p>");
+    html.push_str("<form method=\"get\" action=\"/\" class=\"controls\"><label for=\"archive-after\">修改时间从</label><input id=\"archive-after\" name=\"after\" type=\"text\" value=\"");
+    if let Some(after) = &filters.after_value {
+        html.push_str(&escape(after));
+    }
+    html.push_str("\" placeholder=\"YYYY-MM-DD 或 Nd\"><label for=\"archive-before\">到</label><input id=\"archive-before\" name=\"before\" type=\"text\" value=\"");
+    if let Some(before) = &filters.before_value {
+        html.push_str(&escape(before));
+    }
+    html.push_str("\" placeholder=\"YYYY-MM-DD 或 Nd\"><button type=\"submit\">应用筛选</button></form><p class=\"controls\"><a class=\"button\" href=\"");
+    html.push_str(&escape(&archive_candidates_url("csv", filters)));
+    html.push_str("\">下载当前结果 CSV</a><a class=\"button\" href=\"");
+    html.push_str(&escape(&archive_candidates_url("md", filters)));
+    html.push_str("\">下载当前结果 Markdown</a></p>");
+    if files.is_empty() {
+        html.push_str("<p class=\"muted\">当前条件下没有候选文件。</p>");
+    }
+    html.push_str(
+        "<table><thead><tr><th>路径</th><th>大小</th><th>最后修改时间</th></tr></thead><tbody>",
+    );
+    for file in files {
+        html.push_str(&format!(
+            "<tr><td class=\"path\">{}</td><td>{}（{} 字节）</td><td>{}</td></tr>",
+            escape(&file.path.display().to_string()),
+            human_bytes(file.size),
+            file.size,
+            escape(&file_age::format_modified(file.modified))
+        ));
+    }
+    html.push_str("</tbody></table></section>");
+}
+
 fn selected_paths_from_form(body: &[u8]) -> Vec<std::path::PathBuf> {
     let Ok(body) = std::str::from_utf8(body) else {
         return Vec::new();
@@ -1530,6 +1680,7 @@ struct PageOptions<'a> {
     growth_description: Option<&'a str>,
     directory_snapshots: Option<(&'a Snapshot, &'a Snapshot)>,
     growth_filters: &'a GrowthFilters,
+    archive_filters: &'a crate::archive_candidates::ModifiedTimeFilter,
     type_filters: &'a FileTypeFilters,
     age_filters: &'a FileAgeFilters,
     age_now: SystemTime,
@@ -1757,6 +1908,7 @@ fn render_page(
 
     render_folder_treemap(&mut html, root, report);
     render_file_age(&mut html, report, options.age_filters, options.age_now);
+    render_archive_candidates(&mut html, report, options.archive_filters);
 
     if let Some(growth) = filtered_growth.as_ref() {
         let description = options
