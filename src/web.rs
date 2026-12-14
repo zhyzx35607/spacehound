@@ -406,7 +406,7 @@ fn render_hardlink_inspection(inspection: &HardlinkInspection) -> String {
     let mut html = String::from(
         "<!doctype html><html lang=\"zh-CN\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>硬链接路径 · Spacehound</title><style>body{margin:0;background:#f3f5f7;color:#202a33;font:15px/1.55 system-ui,-apple-system,\"Segoe UI\",sans-serif}main{max-width:900px;margin:28px auto;padding:0 20px}section{background:#fff;border:1px solid #dce2e7;border-radius:9px;padding:18px;margin:16px 0}h1{font-size:24px}.muted{color:#687782}.path{font:13px/1.6 ui-monospace,monospace;overflow-wrap:anywhere}.warning{border-left:4px solid #bd7432;background:#fff9f2;padding:12px}.path-list{padding-left:22px}.path-list li{margin:8px 0}.back{color:#176b87}</style></head><body><main>",
     );
-    html.push_str("<p><a class=\"back\" href=\"/\">返回工作台</a></p><h1>硬链接路径</h1><p class=\"muted\">硬链接是多个路径指向同一文件对象。以下结果列出在扫描目录内确认指向所选文件的路径。扫描不会跟随符号链接；内容相同但属于独立文件的副本不属于硬链接，也不会列在此处。</p><section><h2>所选文件</h2><p class=\"path\">");
+    html.push_str("<p><a class=\"back\" href=\"/\">返回工作台</a></p><h1>硬链接路径与共享占用</h1><p class=\"muted\">硬链接组中的多个路径指向同一文件对象，并共享同一份数据。以下列出在扫描目录内确认指向所选文件的路径。扫描不会跟随符号链接；内容相同但属于独立文件的副本不属于硬链接，也不会列在此处。</p><section><h2>所选文件对象</h2><p class=\"path\">");
     html.push_str(&escape(&target));
     html.push_str("</p><p>逻辑大小：");
     html.push_str(&format!(
@@ -414,17 +414,19 @@ fn render_hardlink_inspection(inspection: &HardlinkInspection) -> String {
         human_bytes(inspection.logical_size),
         inspection.logical_size
     ));
-    html.push_str("</p><p>实际占用：");
+    html.push_str("</p><p>共享数据实际占用（同一文件对象只计一次）：");
     match inspection.allocated_size {
         Some(size) => html.push_str(&format!("{}（{} 字节）", human_bytes(size), size)),
         None => html.push_str("不可用"),
     }
-    html.push_str("</p><p class=\"muted\">文件大小是逻辑长度；实际占用是文件系统报告的分配空间，可能受稀疏文件、压缩和分配单位影响，并不等同于删除文件后可释放的空间。硬链接共享同一文件数据。</p><p>系统链接数（可能包含扫描目录外的路径）：");
+    html.push_str("</p><p class=\"muted\">文件大小是逻辑长度；实际占用是文件系统报告的分配空间，可能受稀疏文件、压缩和分配单位影响。这里显示的是共享文件对象本身的占用，不是删除后可释放空间的预测。</p><p>系统链接数（可能包含扫描目录外的路径）：");
     match inspection.system_link_count {
         Some(count) => html.push_str(&count.to_string()),
         None => html.push_str("此平台未提供"),
     }
-    html.push_str("</p><p class=\"muted\">当系统链接数大于 1 时，删除所选路径只会删除这个路径名，其他硬链接仍可访问同一文件数据。数据空间通常要等最后一个硬链接删除且文件不再打开后才释放。</p></section><section><h2>扫描目录内匹配的路径</h2>");
+    html.push_str("</p><p class=\"muted\">删除所选路径只会删除这个路径名，通常不会释放共享数据块；其他硬链接仍可访问同一文件数据。数据块通常要等最后一个硬链接删除且文件不再打开后才释放。</p></section><section><h2>扫描目录内共享路径</h2><p class=\"muted\">确认路径数：");
+    html.push_str(&inspection.matching_paths.len().to_string());
+    html.push_str("</p>");
     if inspection.matching_paths.is_empty() {
         html.push_str("<p class=\"muted\">没有找到可确认匹配的路径。</p>");
     } else {
