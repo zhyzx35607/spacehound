@@ -15,9 +15,16 @@ use std::path::{Path, PathBuf};
 pub struct HardlinkGroup {
     /// The file's logical size in bytes.
     pub logical_size: u64,
+    /// Filesystem-reported allocated bytes for the shared file, counted once.
+    pub unique_allocated_size: Option<u64>,
+    /// Number of paths to this file found under the scan root.
+    pub observed_link_count: u64,
     /// The filesystem's link count, including links outside the scan root.
     /// This is `None` when the platform exposes identity but not link count.
     pub system_link_count: Option<u64>,
+    /// System links not observed under the scan root. If traversal was
+    /// incomplete, this can also include links missed inside the scan root.
+    pub links_not_found_under_root: Option<u64>,
     /// Matching paths found inside the scan root, sorted lexicographically.
     pub paths: Vec<PathBuf>,
 }
@@ -83,8 +90,29 @@ pub struct HardlinkInspection {
 /// promise reclaimable space.
 pub fn scan(root: impl AsRef<Path>) -> io::Result<HardlinkReport> {
     let inventory = crate::scan_inventory(root)?;
-    let root = inventory.root;
-    let collected = collect(inventory.files, inventory.incomplete_directories);
+    Ok(from_files(
+        inventory.root,
+        &inventory.files,
+        inventory.incomplete_directories,
+    ))
+}
+
+/// Builds a hard-link report from files already included in a scan report.
+/// This avoids recursively scanning the same directory tree a second time.
+pub fn from_scan_report(report: &crate::ScanReport) -> HardlinkReport {
+    from_files(
+        report.root.clone(),
+        &report.files,
+        report.incomplete_directories.clone(),
+    )
+}
+
+fn from_files(
+    root: PathBuf,
+    files: &[crate::FileEntry],
+    incomplete_directories: Vec<PathBuf>,
+) -> HardlinkReport {
+    let collected = collect(files, incomplete_directories);
     let mut groups = collected
         .paths_by_identity
         .into_values()
@@ -93,19 +121,24 @@ pub fn scan(root: impl AsRef<Path>) -> io::Result<HardlinkReport> {
             observed.paths.sort();
             HardlinkGroup {
                 logical_size: observed.logical_size,
+                unique_allocated_size: observed.unique_allocated_size,
+                observed_link_count: observed.paths.len() as u64,
                 system_link_count: observed.system_link_count,
+                links_not_found_under_root: observed
+                    .system_link_count
+                    .map(|count| count.saturating_sub(observed.paths.len() as u64)),
                 paths: observed.paths,
             }
         })
         .collect::<Vec<_>>();
     groups.sort_by(|left, right| left.paths[0].cmp(&right.paths[0]));
 
-    Ok(HardlinkReport {
+    HardlinkReport {
         root,
         groups,
         incomplete_directories: collected.incomplete_directories,
         identity_unavailable_paths: collected.identity_unavailable_paths,
-    })
+    }
 }
 
 /// Inspects a target file and finds paths to the same filesystem object under
@@ -131,7 +164,7 @@ pub fn inspect(target: impl AsRef<Path>, root: impl AsRef<Path>) -> io::Result<H
     let system_link_count = target_identity
         .as_ref()
         .and_then(|(_, link_count)| *link_count);
-    let collected = collect(inventory.files, inventory.incomplete_directories);
+    let collected = collect(&inventory.files, inventory.incomplete_directories);
     let matching_paths = target_identity
         .as_ref()
         .and_then(|(identity, _)| collected.paths_by_identity.get(identity))
@@ -165,10 +198,7 @@ struct CollectedFiles {
     identity_unavailable_paths: Vec<PathBuf>,
 }
 
-fn collect(
-    files: Vec<crate::FileEntry>,
-    mut incomplete_directories: Vec<PathBuf>,
-) -> CollectedFiles {
+fn collect(files: &[crate::FileEntry], mut incomplete_directories: Vec<PathBuf>) -> CollectedFiles {
     let mut collected = CollectedFiles {
         paths_by_identity: HashMap::new(),
         incomplete_directories: Vec::new(),
@@ -185,15 +215,16 @@ fn collect(
             }
         };
         let Some((identity, system_link_count)) = file_identity(&metadata) else {
-            collected.identity_unavailable_paths.push(file.path);
+            collected.identity_unavailable_paths.push(file.path.clone());
             continue;
         };
         let observed = collected.paths_by_identity.entry(identity).or_default();
         if observed.paths.is_empty() {
             observed.logical_size = metadata.len();
+            observed.unique_allocated_size = crate::allocated_size(&metadata);
             observed.system_link_count = system_link_count;
         }
-        observed.paths.push(file.path);
+        observed.paths.push(file.path.clone());
     }
     collected.incomplete_directories = incomplete_directories;
     collected.incomplete_directories.sort();
@@ -205,6 +236,7 @@ fn collect(
 #[derive(Default)]
 struct ObservedFile {
     logical_size: u64,
+    unique_allocated_size: Option<u64>,
     system_link_count: Option<u64>,
     paths: Vec<PathBuf>,
 }
@@ -298,8 +330,14 @@ mod tests {
         assert_eq!(report.groups.len(), 1);
         let group = &report.groups[0];
         assert_eq!(group.logical_size, 12);
+        assert_eq!(group.observed_link_count, 2);
         assert_eq!(group.paths, [nested_link, original]);
         assert_eq!(group.system_link_count, Some(3));
+        assert_eq!(group.links_not_found_under_root, Some(1));
+        assert_eq!(
+            group.unique_allocated_size,
+            crate::allocated_size(&fs::metadata(&group.paths[0]).unwrap())
+        );
         assert!(report.incomplete_directories.is_empty());
         assert!(!report.search_may_be_incomplete());
     }

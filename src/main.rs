@@ -48,7 +48,7 @@ struct Args {
 
 #[derive(Debug, Subcommand)]
 enum Command {
-    /// 扫描目录并显示空间统计、文件类型、大文件和重复组
+    /// 扫描目录并显示空间统计、硬链接共享占用、文件类型、大文件和重复组
     #[command(
         disable_help_flag = true,
         help_template = "{before-help}{about-with-newline}用法：{usage}\n\n参数：\n{positionals}\n\n选项：\n{options}{after-help}"
@@ -116,7 +116,7 @@ enum Command {
         #[arg(short, long, value_name = "文件")]
         output: Option<PathBuf>,
     },
-    /// 查找指定文件在目录中的硬链接路径
+    /// 检查指定文件的硬链接路径、共享占用和系统链接数；不预测可释放空间
     #[command(
         disable_help_flag = true,
         override_usage = "spacehound links <文件路径> --root <查找目录>",
@@ -125,10 +125,10 @@ enum Command {
     Links {
         #[command(flatten)]
         _help: HelpFlags,
-        /// 要检查硬链接的文件
+        /// 要检查共享占用的文件
         #[arg(value_name = "文件路径")]
         file: PathBuf,
-        /// 递归查找硬链接的目录
+        /// 递归查找硬链接的目录；系统链接数可能包含此目录之外的路径
         #[arg(long, value_name = "查找目录")]
         root: PathBuf,
     },
@@ -1629,6 +1629,8 @@ fn print_scan_report(report: &spacehound::ScanReport) {
         }
     }
 
+    print_hardlink_groups(report);
+
     println!("\n大文件排行：");
     if report.largest_files.is_empty() {
         println!("  （没有文件）");
@@ -1840,6 +1842,14 @@ fn print_hardlink_inspection(report: &spacehound::hardlink_inspect::HardlinkInsp
         format_bytes(report.logical_size),
         report.logical_size
     );
+    match report.allocated_size {
+        Some(size) => println!(
+            "共享数据实际占用（同一文件对象只计一次）：{}（{} 字节）",
+            format_bytes(size),
+            size
+        ),
+        None => println!("共享数据实际占用（同一文件对象只计一次）：不可用"),
+    }
     match report.system_link_count {
         Some(link_count) => println!("文件系统报告的硬链接总数：{link_count}"),
         None => println!("文件系统报告的硬链接总数：未知"),
@@ -1879,6 +1889,42 @@ fn print_hardlink_inspection(report: &spacehound::hardlink_inspect::HardlinkInsp
         }
     }
     println!("此检查不会修改文件，也不估算可释放空间。");
+}
+
+fn print_hardlink_groups(report: &spacehound::ScanReport) {
+    let hardlink_report = spacehound::hardlink_inspect::from_scan_report(report);
+    println!("\n硬链接共享占用（按文件身份识别）：");
+    if hardlink_report.groups.is_empty() {
+        println!("  （本次扫描范围内未发现包含多个路径的硬链接组）");
+    } else {
+        println!("  本次扫描范围内发现 {} 组：", hardlink_report.groups.len());
+        for group in &hardlink_report.groups {
+            let allocated_size = group
+                .unique_allocated_size
+                .map(|size| format!("{}（{} 字节）", format_bytes(size), size))
+                .unwrap_or_else(|| "不可用".to_owned());
+            let system_link_count = group
+                .system_link_count
+                .map(|count| count.to_string())
+                .unwrap_or_else(|| "未知".to_owned());
+            println!(
+                "  共享数据实际占用（同一文件对象只计一次）：{allocated_size} · 扫描内找到 {} 个路径 · 系统报告链接数：{system_link_count}",
+                group.observed_link_count
+            );
+            for path in &group.paths {
+                println!("    {}", path.display());
+            }
+            if let Some(count) = group.links_not_found_under_root.filter(|count| *count > 0) {
+                println!(
+                    "    至少 {count} 个系统链接未在本次扫描中定位；它们可能位于扫描范围外或未完整读取的位置。"
+                );
+            }
+        }
+    }
+    if hardlink_report.search_may_be_incomplete() {
+        println!("  警告：扫描可能不完整，硬链接组或路径可能有遗漏。");
+    }
+    println!("  删除其中一个路径通常不会释放共享数据块；本报告不预测可回收空间，也不会删除文件。");
 }
 
 fn candidate_manifest(report: &spacehound::ScanReport) -> String {

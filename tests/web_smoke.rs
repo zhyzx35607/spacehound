@@ -251,7 +251,7 @@ fn real_web_server_renders_duplicate_paths_and_downloads_csv() {
         "{hardlink_detail}"
     );
     assert!(
-        hardlink_detail.contains("<h1>硬链接路径</h1>"),
+        hardlink_detail.contains("<h1>硬链接路径与共享占用</h1>"),
         "{hardlink_detail}"
     );
     assert!(
