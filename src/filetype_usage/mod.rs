@@ -1,5 +1,5 @@
 use std::collections::BTreeMap;
-use std::path::{Component, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 use crate::filetype_map::{self, ExtensionStat, FileCategory};
 use crate::ScanReport;
@@ -26,6 +26,65 @@ pub struct DirectoryUsage {
     pub percent: f64,
 }
 
+#[derive(Clone, Debug, PartialEq)]
+pub struct ExtensionUsage {
+    pub extension: String,
+    pub files: u64,
+    pub bytes: u64,
+    /// This extension's share of the selected file bytes, in percent.
+    pub percent: f64,
+}
+
+/// Summarize selected files by normalized extension, largest first.
+pub fn summarize_extensions(files: &[crate::FileEntry]) -> Vec<ExtensionUsage> {
+    let total_bytes = files
+        .iter()
+        .fold(0_u64, |total, file| total.saturating_add(file.size));
+    let mut totals = BTreeMap::<String, (u64, u64)>::new();
+    for file in files {
+        let entry = totals
+            .entry(filetype_map::extension_for_path(&file.path))
+            .or_default();
+        entry.0 = entry.0.saturating_add(1);
+        entry.1 = entry.1.saturating_add(file.size);
+    }
+    let mut usages = totals
+        .into_iter()
+        .map(|(extension, (files, bytes))| ExtensionUsage {
+            extension,
+            files,
+            bytes,
+            percent: share(bytes, total_bytes),
+        })
+        .collect::<Vec<_>>();
+    usages.sort_by(|left, right| {
+        right
+            .bytes
+            .cmp(&left.bytes)
+            .then_with(|| left.extension.cmp(&right.extension))
+    });
+    usages
+}
+
+/// Export an extension summary as a UTF-8 BOM CSV.
+pub fn extensions_to_csv(scan_root: &Path, usages: &[ExtensionUsage]) -> String {
+    let mut csv = String::from("\u{feff}扫描范围,扩展名,文件数,占用字节,占比\r\n");
+    let root = scan_root.display().to_string();
+    for usage in usages {
+        push_csv_row(
+            &mut csv,
+            &[
+                root.clone(),
+                usage.extension.clone(),
+                usage.files.to_string(),
+                usage.bytes.to_string(),
+                format_percent(usage.percent),
+            ],
+        );
+    }
+    csv
+}
+
 #[derive(Default)]
 struct DirectoryTotal {
     name: String,
@@ -36,7 +95,12 @@ struct DirectoryTotal {
 /// Summarize the file categories and their non-overlapping top-level directory
 /// distribution from an existing scan report.
 pub fn summarize(report: &ScanReport) -> Vec<CategoryUsage> {
-    let categories = filetype_map::summarize(&report.files);
+    summarize_files(report, &report.files)
+}
+
+/// Summarize categories and directory buckets for a selected subset of files.
+pub fn summarize_files(report: &ScanReport, files: &[crate::FileEntry]) -> Vec<CategoryUsage> {
+    let categories = filetype_map::summarize(files);
     let mut category_by_extension = BTreeMap::<String, FileCategory>::new();
     for category in &categories {
         for extension in &category.extensions {
@@ -45,7 +109,7 @@ pub fn summarize(report: &ScanReport) -> Vec<CategoryUsage> {
     }
 
     let mut directory_totals = BTreeMap::<FileCategory, BTreeMap<PathBuf, DirectoryTotal>>::new();
-    for file in &report.files {
+    for file in files {
         let extension = filetype_map::extension_for_path(&file.path);
         let Some(category) = category_by_extension.get(&extension).copied() else {
             continue;
@@ -208,10 +272,19 @@ fn escape_csv(value: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{summarize, to_csv};
+    use super::{extensions_to_csv, summarize, summarize_extensions, to_csv, ExtensionUsage};
     use crate::{filetype_map::FileCategory, FileEntry, ScanReport};
     use std::collections::BTreeMap;
     use std::path::PathBuf;
+
+    fn file(path: &str, size: u64) -> FileEntry {
+        FileEntry {
+            path: PathBuf::from(path),
+            size,
+            allocated_size: None,
+            modified: std::time::UNIX_EPOCH,
+        }
+    }
 
     fn report() -> ScanReport {
         let root = PathBuf::from("/scan");
@@ -301,5 +374,54 @@ mod tests {
         assert!(csv.contains("目录分布,图片,,\"a,\"\"b\",1,2,7.14%,28.57%"));
         assert!(csv.ends_with("\r\n"));
         assert!(!csv.replace("\r\n", "").contains('\n'));
+    }
+
+    #[test]
+    fn summarizes_normalized_extensions_by_bytes_with_counts_and_shares() {
+        let files = [
+            file("/scan/PHOTO.JPG", 30),
+            file("/scan/other.jpg", 10),
+            file("/scan/archive.TAR.GZ", 30),
+            file("/scan/README", 20),
+            file("/scan/subtitle.SRT", 10),
+        ];
+        let usages = summarize_extensions(&files);
+
+        assert_eq!(
+            usages
+                .iter()
+                .map(|usage| (
+                    usage.extension.as_str(),
+                    usage.files,
+                    usage.bytes,
+                    usage.percent
+                ))
+                .collect::<Vec<_>>(),
+            vec![
+                (".jpg", 2, 40, 40.0),
+                (".tar.gz", 1, 30, 30.0),
+                ("[无扩展名]", 1, 20, 20.0),
+                (".srt", 1, 10, 10.0),
+            ]
+        );
+        assert_eq!(usages.iter().map(|usage| usage.files).sum::<u64>(), 5);
+        assert_eq!(usages.iter().map(|usage| usage.bytes).sum::<u64>(), 100);
+        assert_eq!(usages.iter().map(|usage| usage.percent).sum::<f64>(), 100.0);
+    }
+
+    #[test]
+    fn extension_csv_includes_scan_root_and_escapes_fields() {
+        let root = PathBuf::from("/scan/quoted,\"root");
+        let usages = [ExtensionUsage {
+            extension: ".odd,\n\"ext".to_owned(),
+            files: 2,
+            bytes: 12,
+            percent: 50.0,
+        }];
+
+        assert_eq!(
+            extensions_to_csv(&root, &usages),
+            "\u{feff}扫描范围,扩展名,文件数,占用字节,占比\r\n\"/scan/quoted,\"\"root\",\".odd,\n\"\"ext\",2,12,50.00%\r\n"
+        );
     }
 }
