@@ -20,10 +20,16 @@ pub fn ordered_groups(report: &ScanReport) -> Vec<&DuplicateGroup> {
 
 /// Build a CSV inventory of duplicate groups for manual review.
 pub fn csv_manifest(report: &ScanReport) -> String {
+    let groups = ordered_groups(report);
+    csv_manifest_groups(&groups)
+}
+
+/// Build a CSV inventory from an already filtered and ordered set of groups.
+pub fn csv_manifest_groups(groups: &[&DuplicateGroup]) -> String {
     let mut csv = String::from(
         "\u{feff}重复组,单个文件大小_字节,文件数,文件占用合计_字节,可释放空间_字节,硬链接关系,文件路径\r\n",
     );
-    for (index, group) in ordered_groups(report).into_iter().enumerate() {
+    for (index, group) in groups.iter().enumerate() {
         for file in &group.files {
             let relation = group
                 .identity_for_path(&file.path)

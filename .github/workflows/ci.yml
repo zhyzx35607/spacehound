@@ -26,6 +26,8 @@ jobs:
         run: cargo test --all --locked
       - name: 构建
         run: cargo build --locked --bin spacehound
+      - name: 重复文件 Python 冒烟验证
+        run: python3 scripts/smoke_duplicate_files.py
       - name: 硬链接共享占用实跑
         run: bash scripts/smoke_hardlink_accounting.sh
       - name: 已删除文件描述符实跑

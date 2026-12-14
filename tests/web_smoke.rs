@@ -408,6 +408,41 @@ fn real_web_server_renders_duplicate_paths_and_downloads_csv() {
         first_group_row < second_group_row,
         "CSV 应遵循默认可释放空间顺序：{csv}"
     );
+
+    let filtered_csv = get(
+        &address,
+        &format!(
+            "/duplicates.csv?path={}&min_size=24&sort=occupied&order=asc",
+            encode_query_component("another-copy")
+        ),
+    );
+    assert!(
+        filtered_csv.starts_with("HTTP/1.1 200 OK"),
+        "{filtered_csv}"
+    );
+    assert!(
+        filtered_csv.contains(another_first.to_str().unwrap()),
+        "{filtered_csv}"
+    );
+    assert!(
+        filtered_csv.contains(another_second.to_str().unwrap()),
+        "{filtered_csv}"
+    );
+    assert!(
+        !filtered_csv.contains(first.to_str().unwrap()),
+        "{filtered_csv}"
+    );
+    assert!(
+        !filtered_csv.contains(second.to_str().unwrap()),
+        "{filtered_csv}"
+    );
+
+    let invalid_sort = get(&address, "/duplicates.csv?sort=unknown");
+    assert!(
+        invalid_sort.starts_with("HTTP/1.1 400 Bad Request"),
+        "{invalid_sort}"
+    );
+
     for row in [
         format!(
             "1,{},2,56,28,\"独立文件（本组内未发现其他硬链接路径）\",\"{}\"",
