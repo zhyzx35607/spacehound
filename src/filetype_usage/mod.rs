@@ -95,7 +95,12 @@ struct DirectoryTotal {
 /// Summarize the file categories and their non-overlapping top-level directory
 /// distribution from an existing scan report.
 pub fn summarize(report: &ScanReport) -> Vec<CategoryUsage> {
-    let categories = filetype_map::summarize(&report.files);
+    summarize_files(report, &report.files)
+}
+
+/// Summarize categories and directory buckets for a selected subset of files.
+pub fn summarize_files(report: &ScanReport, files: &[crate::FileEntry]) -> Vec<CategoryUsage> {
+    let categories = filetype_map::summarize(files);
     let mut category_by_extension = BTreeMap::<String, FileCategory>::new();
     for category in &categories {
         for extension in &category.extensions {
@@ -104,7 +109,7 @@ pub fn summarize(report: &ScanReport) -> Vec<CategoryUsage> {
     }
 
     let mut directory_totals = BTreeMap::<FileCategory, BTreeMap<PathBuf, DirectoryTotal>>::new();
-    for file in &report.files {
+    for file in files {
         let extension = filetype_map::extension_for_path(&file.path);
         let Some(category) = category_by_extension.get(&extension).copied() else {
             continue;

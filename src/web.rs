@@ -20,6 +20,12 @@ use crate::{
 
 const CURRENT_SCAN: &str = "@current";
 
+#[derive(Clone, Debug, Default)]
+struct FileTypeFilters {
+    path: String,
+    min_size: u64,
+}
+
 /// 在本机启动用于检查磁盘空间的轻量 Web 工作台。
 pub fn serve(root: impl AsRef<Path>, bind: &str) -> io::Result<()> {
     serve_with_compare(root, bind, None)
@@ -1091,6 +1097,50 @@ fn parse_query(query: &str) -> std::collections::HashMap<String, String> {
         .collect()
 }
 
+fn file_type_filters(
+    query: &std::collections::HashMap<String, String>,
+) -> Result<FileTypeFilters, String> {
+    let min_size = query
+        .get("type_min_size")
+        .filter(|value| !value.is_empty())
+        .map(|value| {
+            value
+                .parse::<u64>()
+                .map_err(|_| "最小文件大小必须是非负整数（字节）。".to_owned())
+        })
+        .transpose()?
+        .unwrap_or(0);
+    let path = query.get("type_path").cloned().unwrap_or_default();
+    Ok(FileTypeFilters { path, min_size })
+}
+
+fn filter_type_files(report: &ScanReport, filters: &FileTypeFilters) -> Vec<crate::FileEntry> {
+    let path_filter = filters.path.to_lowercase();
+    report
+        .files
+        .iter()
+        .filter(|file| {
+            file.size >= filters.min_size
+                && (path_filter.is_empty()
+                    || file
+                        .path
+                        .display()
+                        .to_string()
+                        .to_lowercase()
+                        .contains(&path_filter))
+        })
+        .cloned()
+        .collect()
+}
+
+fn file_type_csv_url(filters: &FileTypeFilters) -> String {
+    format!(
+        "/types.csv?type_path={}&type_min_size={}",
+        percent_encode_component(&filters.path),
+        filters.min_size
+    )
+}
+
 fn file_age_filters(
     query: &std::collections::HashMap<String, String>,
 ) -> Result<FileAgeFilters, String> {
@@ -1446,8 +1496,9 @@ fn render_page(
         }
     }
     html.push_str("</section>");
-    render_extension_usage(&mut html, report, options.type_filters);
-    render_file_types(&mut html, report);
+    let type_files = filter_type_files(report, options.type_filters);
+    render_extension_usage(&mut html, report, options.type_filters, &type_files);
+    render_file_types(&mut html, report, &type_files);
     html.push_str("<p class=\"muted\">扫描根目录：<span class=\"file\">");
     html.push_str(&escape(&root.display().to_string()));
     html.push_str("</span></p></main><script>");
@@ -1834,23 +1885,70 @@ fn render_treemap_entry(html: &mut String, entry: &TreemapEntry, report: &ScanRe
     html.push_str("</li>");
 }
 
-fn render_file_types(html: &mut String, report: &ScanReport) {
-    html.push_str("<section><h2>文件类型占用</h2><p class=\"muted\">统计直接来自本次扫描结果。展开类型查看目录分布、占用较大的文件和扩展名明细；目录分布按直属文件与各直属子目录互斥归类。</p>");
-    let categories = filetype_usage::summarize(report);
+fn render_extension_usage(
+    html: &mut String,
+    report: &ScanReport,
+    filters: &FileTypeFilters,
+    files: &[crate::FileEntry],
+) {
+    let usages = filetype_usage::summarize_extensions(files);
+    let total_bytes = files
+        .iter()
+        .fold(0_u64, |total, file| total.saturating_add(file.size));
+    let csv_url = file_type_csv_url(filters);
+    html.push_str(&format!(
+        "<section id=\"file-type-usage\"><h2>按扩展名占用</h2><p class=\"muted\">当前筛选结果：<span data-type-filtered-files=\"{}\">{} 个文件</span>，占用 <span data-type-filtered-bytes=\"{}\">{}（{} 字节）</span>，占全部扫描空间 {:.2}%。扩展名占比按当前筛选结果计算，按占用从大到小排序。</p><form method=\"get\" action=\"/#file-type-usage\" class=\"controls\"><label for=\"type-path\">路径筛选</label><input id=\"type-path\" name=\"type_path\" type=\"search\" value=\"{}\" placeholder=\"输入文件名或路径片段\"><label for=\"type-min-size\">最小文件大小</label><input id=\"type-min-size\" name=\"type_min_size\" type=\"number\" min=\"0\" step=\"1\" value=\"{}\" style=\"width:130px\"><span class=\"muted\">字节</span><button type=\"submit\">筛选</button><a class=\"button\" href=\"{}\">下载当前结果 CSV</a></form><table class=\"extension-usage-table\"><thead><tr><th>扩展名</th><th>文件数</th><th>占用</th><th>占筛选结果空间</th></tr></thead><tbody>",
+        files.len(),
+        files.len(),
+        total_bytes,
+        human_bytes(total_bytes),
+        total_bytes,
+        share(total_bytes, report.total_bytes),
+        escape(&filters.path),
+        filters.min_size,
+        csv_url
+    ));
+    for usage in usages {
+        html.push_str(&format!(
+            "<tr data-type-extension=\"{}\" data-files=\"{}\" data-bytes=\"{}\" data-percent=\"{:.2}\"><td class=\"file\">{}</td><td>{}</td><td>{}（{} 字节）</td><td>{:.2}%</td></tr>",
+            escape(&usage.extension),
+            usage.files,
+            usage.bytes,
+            usage.percent,
+            escape(&usage.extension),
+            usage.files,
+            human_bytes(usage.bytes),
+            usage.bytes,
+            usage.percent
+        ));
+    }
+    if files.is_empty() {
+        html.push_str("<tr><td colspan=\"4\" class=\"muted\">没有符合筛选条件的文件。</td></tr>");
+    }
+    html.push_str("</tbody></table></section>");
+}
+
+fn render_file_types(html: &mut String, report: &ScanReport, files: &[crate::FileEntry]) {
+    html.push_str("<section><h2>文件类型占用</h2><p class=\"muted\">与上方扩展名清单使用相同的路径与最小大小筛选结果。展开类型查看目录分布、占用较大的文件和扩展名明细；目录分布按直属文件与各直属子目录互斥归类。</p>");
+    let categories = filetype_usage::summarize_files(report, files);
     for category in &categories {
-        render_file_type_category(html, category, report);
+        render_file_type_category(html, category, report, files);
     }
     html.push_str("</section>");
 }
 
-fn render_file_type_category(html: &mut String, category: &CategoryUsage, report: &ScanReport) {
+fn render_file_type_category(
+    html: &mut String,
+    category: &CategoryUsage,
+    report: &ScanReport,
+    selected_files: &[crate::FileEntry],
+) {
     let extensions = category
         .extensions
         .iter()
         .map(|stat| stat.extension.as_str())
         .collect::<std::collections::BTreeSet<_>>();
-    let mut files = report
-        .files
+    let mut files = selected_files
         .iter()
         .filter(|file| extensions.contains(filetype_map::extension_for_path(&file.path).as_str()))
         .collect::<Vec<_>>();

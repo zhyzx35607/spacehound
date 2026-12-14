@@ -810,7 +810,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                         spacehound::filetype_usage::extensions_to_csv(&report.root, &extensions);
                     if let Some(export) = export {
                         fs::write(&export, &csv)?;
-                        eprint!("文件类型 CSV 已导出：{}\n", export.display());
+                        eprintln!("文件类型 CSV 已导出：{}", export.display());
                     }
                     print!("{csv}");
                 }
