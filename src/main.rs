@@ -132,6 +132,18 @@ enum Command {
         #[arg(long, value_name = "查找目录")]
         root: PathBuf,
     },
+    /// 查找指定文件系统中仍被进程持有的已删除普通文件（仅 Linux）
+    #[command(
+        disable_help_flag = true,
+        help_template = "{before-help}{about-with-newline}用法：{usage}\n\n参数：\n{positionals}\n\n选项：\n{options}{after-help}"
+    )]
+    OpenDeleted {
+        #[command(flatten)]
+        _help: HelpFlags,
+        /// 用于确定要检查的文件系统；会检查该文件系统中当前可观察到的进程
+        #[arg(long, value_name = "路径")]
+        path: PathBuf,
+    },
     /// 扫描目录并保存磁盘快照，供之后比较增长和缩减
     #[command(
         disable_help_flag = true,
@@ -410,6 +422,20 @@ fn main() -> Result<(), Box<dyn Error>> {
                 )
             })?;
             print_hardlink_inspection(&report);
+        }
+        Command::OpenDeleted { path, .. } => {
+            let report = spacehound::open_deleted::scan(&path).map_err(|error| {
+                let message = if error.kind() == io::ErrorKind::PermissionDenied {
+                    format!(
+                        "读取文件系统路径或进程信息时权限不足（路径：{}）。请在符合本机权限策略的前提下提高权限后重试；结果始终只覆盖当前可观察到的进程。",
+                        path.display()
+                    )
+                } else {
+                    format!("已删除文件检查失败（文件系统路径：{}）：{error}", path.display())
+                };
+                io::Error::new(error.kind(), message)
+            })?;
+            print_open_deleted_report(&report);
         }
         Command::Snapshot {
             path, output, name, ..
@@ -1960,6 +1986,98 @@ fn candidate_manifest(report: &spacehound::ScanReport) -> String {
 
 fn escaped_path(path: &Path) -> String {
     path.to_string_lossy().escape_debug().to_string()
+}
+
+fn print_open_deleted_report(report: &spacehound::open_deleted::OpenDeletedReport) {
+    if !report.supported {
+        println!("open-deleted 目前仅支持 Linux；本次未检查进程文件描述符。");
+        return;
+    }
+
+    println!(
+        "检查文件系统路径：{}",
+        escaped_path(&report.filesystem_path)
+    );
+    println!("只读扫描 Linux 进程文件描述符；按设备号与 inode 合并同一文件对象。");
+    println!("范围限制：仅显示当前权限可观察到的进程，结果可能不完整。没有结果不代表磁盘空间已完全释放或文件系统状态正常。");
+    if report.inaccessible_entries > 0 {
+        println!(
+            "读取受限：{} 个进程或文件描述符条目无法读取；请在适当权限下重新检查。",
+            report.inaccessible_entries
+        );
+    }
+
+    if report.files.is_empty() {
+        println!("当前可观察范围内未发现仍被进程持有的已删除普通文件。");
+        return;
+    }
+
+    let logical_total = report
+        .files
+        .iter()
+        .fold(0u64, |total, file| total.saturating_add(file.logical_size));
+    let allocated_total = report.files.iter().fold(0u64, |total, file| {
+        total.saturating_add(file.allocated_size.unwrap_or_default())
+    });
+    let unknown_allocated = report
+        .files
+        .iter()
+        .filter(|file| file.allocated_size.is_none())
+        .count();
+    if unknown_allocated == 0 {
+        println!(
+            "发现 {} 个已删除普通文件对象；逻辑大小合计 {}，实际分配空间合计 {}。",
+            report.files.len(),
+            format_bytes_with_exact(logical_total),
+            format_bytes_with_exact(allocated_total)
+        );
+    } else {
+        println!(
+            "发现 {} 个已删除普通文件对象；逻辑大小合计 {}，实际分配空间可观测小计 {}（{} 个对象不可用）。",
+            report.files.len(),
+            format_bytes_with_exact(logical_total),
+            format_bytes_with_exact(allocated_total),
+            unknown_allocated
+        );
+    }
+
+    for (index, file) in report.files.iter().enumerate() {
+        println!("\n{}. 原路径：{}", index + 1, escaped_path(&file.paths[0]));
+        for path in file.paths.iter().skip(1) {
+            println!("   同一文件对象的其他路径：{}", escaped_path(path));
+        }
+        println!(
+            "   逻辑大小：{}",
+            format_bytes_with_exact(file.logical_size)
+        );
+        match file.allocated_size {
+            Some(size) => println!("   实际分配空间：{}", format_bytes_with_exact(size)),
+            None => println!("   实际分配空间：不可用"),
+        }
+        println!("   持有进程：");
+        for process in &file.processes {
+            let name = process
+                .name
+                .as_deref()
+                .map(|name| format!("（{}）", name.escape_debug()))
+                .unwrap_or_else(|| "（名称不可获取）".to_owned());
+            let descriptors = process
+                .file_descriptors
+                .iter()
+                .map(u32::to_string)
+                .collect::<Vec<_>>()
+                .join(", ");
+            println!(
+                "     PID {}{} · 文件描述符：{}",
+                process.pid, name, descriptors
+            );
+        }
+    }
+    println!("\n排查建议：核对原路径、PID 对应应用及日志轮转或文件替换配置；确认业务影响后，通过应用或服务自身支持的方式让进程关闭该文件，再重新查询。本命令不会关闭文件、结束进程或修改文件。",);
+}
+
+fn format_bytes_with_exact(bytes: u64) -> String {
+    format!("{}（{} 字节）", format_bytes(bytes), bytes)
 }
 
 fn format_bytes(bytes: u64) -> String {

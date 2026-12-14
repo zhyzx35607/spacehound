@@ -28,6 +28,8 @@ jobs:
         run: cargo build --locked --bin spacehound
       - name: 硬链接共享占用实跑
         run: bash scripts/smoke_hardlink_accounting.sh
+      - name: 已删除文件描述符实跑
+        run: bash scripts/smoke_open_deleted_files.sh
       - name: 临时目录磁盘扫描实跑
         shell: bash
         run: |
