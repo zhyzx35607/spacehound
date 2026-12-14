@@ -77,3 +77,37 @@ fn scan_command_reports_files_sizes_directories_and_empty_folders() {
         "{stdout}"
     );
 }
+
+#[test]
+fn scan_command_summarizes_duplicate_groups_and_reclaimable_space() {
+    let temp = TempDir::new();
+    let root = temp.0.join("scan");
+    fs::create_dir_all(&root).unwrap();
+    fs::write(root.join("first.bin"), b"duplicate-data").unwrap();
+    fs::write(root.join("second.bin"), b"duplicate-data").unwrap();
+    fs::write(root.join("different.bin"), b"unique-data").unwrap();
+
+    let output = Command::new(env!("CARGO_BIN_EXE_spacehound"))
+        .args(["scan"])
+        .arg(&root)
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let stdout = String::from_utf8(output.stdout).unwrap();
+
+    assert!(
+        stdout.contains("重复文件：1 组，可释放空间 14 B"),
+        "{stdout}"
+    );
+    assert!(
+        stdout.contains(&format!(
+            "运行 `spacehound duplicates {}` 查看详情。",
+            root.canonicalize().unwrap().display()
+        )),
+        "{stdout}"
+    );
+}

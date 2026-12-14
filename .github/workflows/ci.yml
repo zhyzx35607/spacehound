@@ -64,3 +64,5 @@ jobs:
           ! grep -Fq "$sample_dir/照片/旅行计划.txt" <<<"$output"
           after="$(sha256sum "$sample_dir/备份/2026年发票.txt" "$sample_dir/下载/发票-副本.txt" "$sample_dir/备份/旅行计划.txt" "$sample_dir/照片/旅行计划.txt")"
           test "$before" = "$after"
+      - name: 重复文件报告实跑
+        run: bash scripts/smoke_duplicate_file_report.sh
