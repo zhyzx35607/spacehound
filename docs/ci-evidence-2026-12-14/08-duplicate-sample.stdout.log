@@ -1,0 +1,11 @@
+已创建硬链接样例：/data/factory-workspaces/auto-20280315-spacehound-format-ci-recovery/examples/duplicates/.runtime/2026年发票-硬链接.txt
+重复文件扫描：/data/factory-workspaces/auto-20280315-spacehound-format-ci-recovery/examples/duplicates · 1 组 · 重复文件占用 234 B · 可释放空间 78 B
+扫描范围：从根目录递归扫描普通文件；不跟随目录内的符号链接（若根路径本身是符号链接，则扫描其目标）。
+估算口径：文件大小为逻辑长度，可释放空间为估算值，不等同实际物理磁盘块回收量；本命令只报告，不会修改或删除文件。
+
+第 1 组：3 个文件 · 单个 78 B · 文件占用合计 234 B · 可释放 78 B
+  /data/factory-workspaces/auto-20280315-spacehound-format-ci-recovery/examples/duplicates/.runtime/2026年发票-硬链接.txt · 硬链接：本组内 2 个路径指向同一文件；系统链接数 2
+  /data/factory-workspaces/auto-20280315-spacehound-format-ci-recovery/examples/duplicates/下载/发票-副本.txt · 独立文件（本组内未发现其他硬链接路径）
+  /data/factory-workspaces/auto-20280315-spacehound-format-ci-recovery/examples/duplicates/备份/2026年发票.txt · 硬链接：本组内 2 个路径指向同一文件；系统链接数 2
+
+可用 `spacehound candidates /data/factory-workspaces/auto-20280315-spacehound-format-ci-recovery/examples/duplicates` 生成供人工检查的清单；本命令不会修改或删除文件。

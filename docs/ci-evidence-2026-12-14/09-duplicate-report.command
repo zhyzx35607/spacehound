@@ -1,0 +1,1 @@
+bash scripts/smoke_duplicate_file_report.sh

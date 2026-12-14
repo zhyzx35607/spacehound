@@ -1,0 +1,1 @@
+bash scripts/smoke_stale_large_files.sh

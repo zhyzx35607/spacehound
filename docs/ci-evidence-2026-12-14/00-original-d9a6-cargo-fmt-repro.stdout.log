@@ -1,0 +1,35 @@
+Diff in /tmp/spacehound-format-original-repro.czu5Rs/src/main.rs:791:
+             if let Some(export) = &export {
+                 output_path_outside_root(&report.root, export, "类型占用表")?;
+             }
+-            let mut extensions =
+-                spacehound::filetype_usage::summarize_extensions(&report.files);
++            let mut extensions = spacehound::filetype_usage::summarize_extensions(&report.files);
+             match sort {
+                 TypesSortBy::Size => extensions.sort_by(|left, right| {
+                     right
+Diff in /tmp/spacehound-format-original-repro.czu5Rs/src/main.rs:807:
+ 
+             match format {
+                 TypesFormat::Csv => {
+-                    let csv = spacehound::filetype_usage::extensions_to_csv(
+-                        &report.root,
+-                        &extensions,
+-                    );
++                    let csv =
++                        spacehound::filetype_usage::extensions_to_csv(&report.root, &extensions);
+                     if let Some(export) = export {
+                         fs::write(&export, &csv)?;
+                         eprint!("文件类型 CSV 已导出：{}\n", export.display());
+Diff in /tmp/spacehound-format-original-repro.czu5Rs/src/main.rs:1855:
+         format_bytes(report.total_bytes),
+         report.total_bytes
+     );
+-    println!("\n{:<18} {:>10} {:>14} {:>12}", "扩展名", "文件数", "占用", "占比");
++    println!(
++        "\n{:<18} {:>10} {:>14} {:>12}",
++        "扩展名", "文件数", "占用", "占比"
++    );
+     for extension in extensions {
+         println!(
+             "{:<18} {:>10} {:>8} ({:>5} B) {:>11.2}%",

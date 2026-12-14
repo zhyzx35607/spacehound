@@ -1,0 +1,2 @@
+PASS: duplicate group reports two 2 MiB files and 2.0 MiB reclaimable
+PASS: non-duplicate 2 MiB file is excluded from duplicate groups

@@ -1,0 +1,6 @@
+PASS: scan deduplicates allocated bytes by file identity (8192 bytes)
+PASS: duplicates groups the two hard links and independent copy together
+PASS: links scopes paths and reports one out-of-scope system link
+PASS: links explicitly reports one unlocated link for a one-path scan scope
+PASS: web reports shared allocation once (4096 bytes) and in-scope paths only
+PASS: original source remains unchanged

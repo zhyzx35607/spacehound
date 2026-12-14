@@ -1,0 +1,14 @@
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.36s
+     Running unittests src/lib.rs (/data/factory-tmp/auto-20280315-spacehound-format-ci-recovery/cargo-target/debug/build/spacehound/b9e2a6c70c19e089/out/spacehound-b9e2a6c70c19e089)
+     Running unittests src/main.rs (/data/factory-tmp/auto-20280315-spacehound-format-ci-recovery/cargo-target/debug/build/spacehound/bd5bd8eda3d4436c/out/spacehound-bd5bd8eda3d4436c)
+     Running tests/duplicates_smoke.rs (/data/factory-tmp/auto-20280315-spacehound-format-ci-recovery/cargo-target/debug/build/spacehound/3e1b853ee7a67b9b/out/duplicates_smoke-3e1b853ee7a67b9b)
+     Running tests/empty_folder_finder_smoke.rs (/data/factory-tmp/auto-20280315-spacehound-format-ci-recovery/cargo-target/debug/build/spacehound/fd3066749d333f54/out/empty_folder_finder_smoke-fd3066749d333f54)
+     Running tests/file_age_smoke.rs (/data/factory-tmp/auto-20280315-spacehound-format-ci-recovery/cargo-target/debug/build/spacehound/958f85c16b0127b2/out/file_age_smoke-958f85c16b0127b2)
+     Running tests/filetype_map_smoke.rs (/data/factory-tmp/auto-20280315-spacehound-format-ci-recovery/cargo-target/debug/build/spacehound/cb39b0ac2d220773/out/filetype_map_smoke-cb39b0ac2d220773)
+     Running tests/folder_treemap_smoke.rs (/data/factory-tmp/auto-20280315-spacehound-format-ci-recovery/cargo-target/debug/build/spacehound/23ede81686fe2656/out/folder_treemap_smoke-23ede81686fe2656)
+     Running tests/growth_compare_smoke.rs (/data/factory-tmp/auto-20280315-spacehound-format-ci-recovery/cargo-target/debug/build/spacehound/840d4d9c7abb879b/out/growth_compare_smoke-840d4d9c7abb879b)
+     Running tests/hardlink_cli_smoke.rs (/data/factory-tmp/auto-20280315-spacehound-format-ci-recovery/cargo-target/debug/build/spacehound/8085d6adee0b8721/out/hardlink_cli_smoke-8085d6adee0b8721)
+     Running tests/large_file_review_smoke.rs (/data/factory-tmp/auto-20280315-spacehound-format-ci-recovery/cargo-target/debug/build/spacehound/fe025420ae74593d/out/large_file_review_smoke-fe025420ae74593d)
+     Running tests/scan_cli_smoke.rs (/data/factory-tmp/auto-20280315-spacehound-format-ci-recovery/cargo-target/debug/build/spacehound/0926c969eedbb3bf/out/scan_cli_smoke-0926c969eedbb3bf)
+     Running tests/web_smoke.rs (/data/factory-tmp/auto-20280315-spacehound-format-ci-recovery/cargo-target/debug/build/spacehound/cd7862155eae816b/out/web_smoke-cd7862155eae816b)
+   Doc-tests spacehound

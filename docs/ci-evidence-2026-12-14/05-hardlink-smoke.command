@@ -1,0 +1,1 @@
+bash scripts/smoke_hardlink_accounting.sh

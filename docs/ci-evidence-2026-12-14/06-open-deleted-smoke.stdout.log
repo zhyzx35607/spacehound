@@ -1,0 +1,24 @@
+$ CARGO_TARGET_DIR=/data/factory-tmp/auto-20280315-spacehound-format-ci-recovery/cargo-target cargo build --locked --bin spacehound
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.08s
+退出码：0
+$ /data/factory-tmp/auto-20280315-spacehound-format-ci-recovery/cargo-target/debug/spacehound open-deleted --path /data/factory-tmp/auto-20280315-spacehound-format-ci-recovery/spacehound-open-deleted.78fQIS
+检查文件系统路径：/data/factory-tmp/auto-20280315-spacehound-format-ci-recovery/spacehound-open-deleted.78fQIS
+只读扫描 Linux 进程文件描述符；按设备号与 inode 合并同一文件对象。
+范围限制：仅显示当前权限可观察到的进程，结果可能不完整。没有结果不代表磁盘空间已完全释放或文件系统状态正常。
+发现 4 个已删除普通文件对象；逻辑大小合计 1.0 MiB（1048806 字节），实际分配空间合计 1.0 MiB（1052672 字节）。
+2. 原路径：/data/factory-tmp/auto-20280315-spacehound-format-ci-recovery/spacehound-open-deleted.78fQIS/held-open.bin
+   逻辑大小：1.0 MiB（1048576 字节）
+   实际分配空间：1.0 MiB（1048576 字节）
+   持有进程：
+     PID 722284（bash） · 文件描述符：3, 4
+
+排查建议：核对原路径、PID 对应应用及日志轮转或文件替换配置；确认业务影响后，通过应用或服务自身支持的方式让进程关闭该文件，再重新查询。本命令不会关闭文件、结束进程或修改文件。
+退出码：0
+$ /data/factory-tmp/auto-20280315-spacehound-format-ci-recovery/cargo-target/debug/spacehound open-deleted --path /data/factory-tmp/auto-20280315-spacehound-format-ci-recovery/spacehound-open-deleted.78fQIS
+检查文件系统路径：/data/factory-tmp/auto-20280315-spacehound-format-ci-recovery/spacehound-open-deleted.78fQIS
+只读扫描 Linux 进程文件描述符；按设备号与 inode 合并同一文件对象。
+范围限制：仅显示当前权限可观察到的进程，结果可能不完整。没有结果不代表磁盘空间已完全释放或文件系统状态正常。
+发现 3 个已删除普通文件对象；逻辑大小合计 230 B（230 字节），实际分配空间合计 4.0 KiB（4096 字节）。
+排查建议：核对原路径、PID 对应应用及日志轮转或文件替换配置；确认业务影响后，通过应用或服务自身支持的方式让进程关闭该文件，再重新查询。本命令不会关闭文件、结束进程或修改文件。
+退出码：0
+PASS：真实子进程的两个文件描述符合并为一个文件对象，逻辑大小与分配空间匹配；进程退出后目标文件不再出现。

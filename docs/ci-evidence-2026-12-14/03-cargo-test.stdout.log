@@ -1,0 +1,119 @@
+
+running 37 tests
+test filetype_usage::tests::extension_csv_includes_scan_root_and_escapes_fields ... ok
+test file_age::tests::distribution_includes_every_group_and_uses_exact_day_boundaries ... ok
+test filetype_map::tests::summarizes_nested_files_case_insensitively_and_preserves_compound_extensions ... ok
+test file_age::tests::modified_sort_is_descending_with_path_tie_breaker ... ok
+test file_age::tests::filters_by_root_relative_directory_size_dates_bucket_and_sort ... ok
+test filetype_usage::tests::groups_nested_files_into_non_overlapping_directories_and_keeps_root_files_separate ... ok
+test file_age::tests::parses_and_formats_utc_dates_and_csv_escapes_path ... ok
+test filetype_usage::tests::csv_has_bom_crlf_all_three_row_kinds_and_escapes_fields ... ok
+test growth_compare::tests::refuses_snapshots_from_different_roots ... ok
+test growth_compare::tests::incomplete_prefix_suppresses_uncertain_files_and_related_directory_deltas ... ok
+test growth_compare::tests::reports_sorted_growth_new_removed_and_resized_files ... ok
+test filetype_usage::tests::summarizes_normalized_extensions_by_bytes_with_counts_and_shares ... ok
+test hardlink_inspect::tests::includes_a_single_target_path_found_under_root ... ok
+test growth_compare::tests::directory_status_uses_presence_even_when_size_is_zero ... ok
+test hardlink_inspect::tests::inspects_one_path_inside_root_for_a_target_outside_root ... ok
+test hardlink_inspect::tests::rejects_a_file_as_scan_root ... ok
+test large_file_review::tests::allocated_size_sort_is_descending_with_path_tiebreaker ... ok
+test hardlink_inspect::tests::rejects_a_symbolic_link_as_target ... ok
+test hardlink_inspect::tests::groups_same_file_paths_and_reports_size_and_system_link_count ... ok
+test snapshots::tests::reads_v3_snapshots_without_allocated_sizes ... ok
+test stale_large_files::tests::zero_age_uses_now_and_unrepresentable_age_does_not_panic ... ok
+test hardlink_inspect::tests::does_not_follow_or_report_symbolic_links ... ok
+test stale_large_files::tests::filters_inclusive_size_and_strict_age_cutoffs_and_sorts_by_allocated_size ... ok
+test open_deleted::tests::linked_file_named_deleted_is_not_reported_as_deleted ... ok
+test tests::hard_links_are_not_counted_as_reclaimable_bytes ... ok
+test snapshots::tests::reads_v2_snapshots_without_per_file_modification_times ... ok
+test tests::allocated_directory_totals_deduplicate_hard_links_per_subtree ... ok
+test open_deleted::tests::descriptors_for_the_same_file_are_grouped_and_counted_once ... ok
+test tests::outside_hard_links_are_not_counted_as_reclaimable_bytes ... ok
+test tests::scans_real_files_and_finds_content_duplicates ... ok
+test web::tests::json_and_html_are_escaped ... ok
+test web::tests::snapshot_directory_comparison_reports_added_removed_and_unchanged_sizes ... ok
+test web::tests::directory_change_links_only_directories_in_the_current_scan ... ok
+test web::tests::snapshot_directory_comparison_excludes_incomplete_paths_and_ancestors ... ok
+test tests::duplicate_groups_sort_by_reclaimable_bytes_then_size_and_path ... ok
+test snapshots::tests::named_snapshot_can_be_listed_and_deleted ... ok
+test snapshots::tests::snapshot_round_trip_preserves_root_paths_sizes_and_directories ... ok
+
+test result: ok. 37 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+
+running 2 tests
+test tests::allocated_sort_uses_cached_size_then_path_and_puts_unknown_last ... ok
+test tests::json_snapshot_round_trip_preserves_allocated_size_and_reads_legacy_files ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 1 test
+test duplicates_command_reports_content_and_hardlink_reclaimable_space ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.18s
+
+
+running 1 test
+test empty_folders_finds_exports_and_interactively_deletes_only_confirmed_directories ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.10s
+
+
+running 2 tests
+test cli_reports_all_age_buckets_filters_sorts_and_exports_csv ... ok
+test web_file_age_filters_groups_and_csv_share_the_same_result ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.15s
+
+
+running 1 test
+test scan_and_web_report_file_type_space_from_the_same_file_set ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.11s
+
+
+running 1 test
+test treemap_command_and_embedded_web_show_size_sorted_folder_tree ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.08s
+
+
+running 1 test
+test snapshots_compare_exact_growth_resize_and_deletion_and_reject_different_roots ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.12s
+
+
+running 1 test
+test links_command_reports_scope_and_surviving_paths_without_promising_space_savings ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.07s
+
+
+running 2 tests
+test cli_filters_and_exports_a_manifest_while_web_displays_selectable_large_files ... ok
+test allocated_sort_displays_metadata_and_orders_sparse_files_by_allocated_size ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.29s
+
+
+running 2 tests
+test scan_command_summarizes_duplicate_groups_and_reclaimable_space ... ok
+test scan_command_reports_files_sizes_directories_and_empty_folders ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+
+running 3 tests
+test hardlink_detail_warns_when_a_root_subdirectory_cannot_be_read ... ok
+test real_web_server_renders_duplicate_paths_and_downloads_csv ... ok
+test named_snapshot_added_file_in_removed_directory_has_no_treemap_link ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.08s
+
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+

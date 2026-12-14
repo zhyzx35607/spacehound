@@ -1,0 +1,32 @@
+Spacehound 扫描结果：/data/factory-tmp/auto-20280315-spacehound-format-ci-recovery/tmp.9fqauLefyF
+总占用 35 B · 2 个文件 · 2 个目录
+
+目录占用排行：
+        35 B  /data/factory-tmp/auto-20280315-spacehound-format-ci-recovery/tmp.9fqauLefyF
+        25 B  /data/factory-tmp/auto-20280315-spacehound-format-ci-recovery/tmp.9fqauLefyF/资料
+
+目录实际分配空间排行（子树内按文件身份去重；不代表删除后可释放空间）：
+     8.0 KiB  /data/factory-tmp/auto-20280315-spacehound-format-ci-recovery/tmp.9fqauLefyF
+     4.0 KiB  /data/factory-tmp/auto-20280315-spacehound-format-ci-recovery/tmp.9fqauLefyF/资料
+
+硬链接共享占用（按文件身份识别）：
+  （本次扫描范围内未发现包含多个路径的硬链接组）
+  删除其中一个路径通常不会释放共享数据块；本报告不预测可回收空间，也不会删除文件。
+
+大文件排行：
+        25 B  /data/factory-tmp/auto-20280315-spacehound-format-ci-recovery/tmp.9fqauLefyF/资料/large.bin
+        10 B  /data/factory-tmp/auto-20280315-spacehound-format-ci-recovery/tmp.9fqauLefyF/readme.txt
+
+文件类型汇总（按占用从高到低）：
+  其他          2 个文件        35 B  100.0%
+    .bin                1 个文件        25 B   71.4%
+    .txt                1 个文件        10 B   28.6%
+  视频          0 个文件         0 B    0.0%
+  图片          0 个文件         0 B    0.0%
+  音频          0 个文件         0 B    0.0%
+  压缩包         0 个文件         0 B    0.0%
+
+重复文件：0 组，可释放空间 0 B
+
+空目录：
+  （没有找到空目录）

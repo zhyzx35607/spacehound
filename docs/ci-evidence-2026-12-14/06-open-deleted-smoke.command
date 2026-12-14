@@ -1,0 +1,1 @@
+bash scripts/smoke_open_deleted_files.sh

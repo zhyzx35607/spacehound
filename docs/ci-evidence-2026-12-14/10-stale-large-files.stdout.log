@@ -1,0 +1,9 @@
+扫描范围：/data/factory-tmp/auto-20280315-spacehound-format-ci-recovery/spacehound-stale-large-files.Ebk0TC/scan
+筛选条件：逻辑大小不小于 16384 字节；最后修改时间超过 30 天。
+3 个符合条件的文件（按系统报告分配空间从大到小排序；该值仅作潜在回收空间参考；不会删除文件）：
+        逻辑大小          分配大小  最后修改时间                     文件路径
+    32.0 KiB      32.0 KiB  2026-10-30T13:42:27.878813974Z  /data/factory-tmp/auto-20280315-spacehound-format-ci-recovery/spacehound-stale-large-files.Ebk0TC/scan/medium-old.bin
+    16.0 KiB      16.0 KiB  2026-11-13T13:42:27.881024705Z  /data/factory-tmp/auto-20280315-spacehound-format-ci-recovery/spacehound-stale-large-files.Ebk0TC/scan/minimum-old.bin
+    64.0 KiB           0 B  2026-09-15T13:42:27.875276903Z  /data/factory-tmp/auto-20280315-spacehound-format-ci-recovery/spacehound-stale-large-files.Ebk0TC/scan/large-old.bin
+PASS: minimum size and stale-age filters include only qualifying files
+PASS: eligible files are ordered by allocated size descending
