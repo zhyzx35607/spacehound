@@ -115,9 +115,10 @@ fn handle_connection(
 
     let (path, query) = target.split_once('?').unwrap_or((target, ""));
     let query = parse_query(query);
+    let now = SystemTime::now();
     match (method, path) {
         ("GET", "/") => {
-            let archive_filters = match archive_candidate_filters(&query, SystemTime::now()) {
+            let archive_filters = match archive_candidate_filters(&query, now) {
                 Ok(filters) => filters,
                 Err(error) => {
                     return respond(
@@ -177,7 +178,7 @@ fn handle_connection(
                         age_filters: &filters,
                         growth_filters: &growth_filters,
                         archive_filters: &archive_filters,
-                        age_now: SystemTime::now(),
+                        age_now: now,
                     },
                 ),
                 "text/html; charset=utf-8",
@@ -306,7 +307,7 @@ fn handle_connection(
                 }
             };
             let report = scan(root)?;
-            let files = file_age::filter_files(&report, &filters, SystemTime::now());
+            let files = file_age::filter_files(&report, &filters, now);
             respond(
                 &mut stream,
                 "200 OK",
@@ -316,7 +317,7 @@ fn handle_connection(
             )
         }
         ("GET", "/archive-candidates.csv" | "/archive-candidates.md") => {
-            let filters = match archive_candidate_filters(&query, SystemTime::now()) {
+            let filters = match archive_candidate_filters(&query, now) {
                 Ok(filters) => filters,
                 Err(error) => {
                     return respond(

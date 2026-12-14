@@ -207,6 +207,29 @@ spacehound scan ~/Downloads --modified-after 730d --modified-before 365d --forma
 
 `--export` 用于写出候选清单；默认表格输出模式下，`--output` 用于保存扫描快照。示例显式使用 `--export`，避免与快照路径混淆。CSV 适合在表格软件中筛选，Markdown 适合嵌入文档。网页工作台的文件年龄视图也支持按起止修改日期、目录和大小筛选，并可下载当前结果 CSV。筛选与导出只读取文件和元数据，不会移动或删除内容；修改时间可能被复制、解压或同步操作改变，因此不要仅凭日期决定清理。
 
+#### 复制即跑验证
+
+想在不使用个人数据的情况下验证归档候选筛选和两种导出格式，可在仓库根目录运行：
+
+```sh
+bash scripts/smoke_archive_candidates.sh
+```
+
+脚本会在临时目录创建约 60 天、45 天和 5 天前修改的文件，使用 `--modified-before 30d` 分别导出 CSV 和 Markdown，确认前两个旧文件进入清单、最近文件被排除，并核对扫描前后的内容、大小和修改时间未改变；结束时会自动清理临时目录。脚本依赖 Bash 以及 GNU `touch -d`、`find -printf`、`stat -c` 和 `sha256sum`，更适合 Linux/GNU 环境；成功退出即表示这条筛选与导出路径通过。
+
+也可以直接用 Cargo 运行程序。导出文件应放在扫描目录之外：
+
+```sh
+cargo run --locked --quiet --bin spacehound -- scan ~/Downloads --modified-before 30d --format csv --export ~/Desktop/归档候选.csv
+cargo run --locked --quiet --bin spacehound -- scan ~/Downloads --modified-before 30d --format markdown --export ~/Desktop/归档候选.md
+```
+
+修改代码或准备提交前，在仓库根目录运行项目的完整测试套件：
+
+```sh
+cargo test --all --locked
+```
+
 删除前先逐项核对完整路径、文件用途和内容，排除仍被应用、项目、同步工具或备份流程需要的文件。将确认要清理的文件复制到扫描目录之外、最好位于独立磁盘或备份位置；检查副本可读取且内容完整，并尝试恢复到另一个临时位置。保留原件和候选清单，直到确认备份可恢复；之后如仍决定清理，再通过系统文件管理器手动删除选定文件。Spacehound 不执行这一步。
 
 ### 目录占用层级报告
