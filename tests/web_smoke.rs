@@ -62,6 +62,119 @@ fn encode_query_component(value: &str) -> String {
 }
 
 #[test]
+fn archive_candidate_page_and_exports_preserve_time_filters_without_mutating_files() {
+    let temp = TempDir::new();
+    let root = temp.0.join("scan");
+    fs::create_dir_all(&root).unwrap();
+    let old = root.join("older-than-range.bin");
+    let candidate = root.join("in-range-candidate.txt");
+    let recent = root.join("newer-than-range.mp4");
+    let now = SystemTime::now();
+    let fixtures = [
+        (&old, b"old file".as_slice(), 12),
+        (&candidate, b"candidate file".as_slice(), 8),
+        (&recent, b"recent file".as_slice(), 3),
+    ];
+    let mut original = Vec::new();
+    for (path, contents, days_ago) in fixtures {
+        fs::write(path, contents).unwrap();
+        let modified = now - Duration::from_secs(days_ago * 24 * 60 * 60);
+        fs::File::open(path)
+            .unwrap()
+            .set_times(fs::FileTimes::new().set_modified(modified))
+            .unwrap();
+        let actual_modified = fs::metadata(path).unwrap().modified().unwrap();
+        original.push((path.to_path_buf(), contents.to_vec(), actual_modified));
+    }
+
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap().to_string();
+    drop(listener);
+    let mut server = Server(
+        Command::new(env!("CARGO_BIN_EXE_spacehound"))
+            .args(["web", root.to_str().unwrap(), "--bind", &address])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap(),
+    );
+
+    let mut ready = false;
+    for _ in 0..60 {
+        if server.0.try_wait().unwrap().is_some() {
+            panic!("内嵌网页服务意外退出");
+        }
+        if TcpStream::connect(&address).is_ok() {
+            ready = true;
+            break;
+        }
+        thread::sleep(Duration::from_millis(50));
+    }
+    assert!(ready, "内嵌网页服务未能启动");
+
+    let page = get(&address, "/?after=10d&before=5d");
+    assert!(page.starts_with("HTTP/1.1 200 OK"), "{page}");
+    let candidates = page
+        .split_once("<section id=\"archive-candidates\">")
+        .unwrap()
+        .1
+        .split_once("</section>")
+        .unwrap()
+        .0;
+    assert!(candidates.contains("name=\"after\" type=\"text\" value=\"10d\""));
+    assert!(candidates.contains("name=\"before\" type=\"text\" value=\"5d\""));
+    assert!(candidates.contains("href=\"/archive-candidates.csv?after=10d&amp;before=5d\""));
+    assert!(candidates.contains("href=\"/archive-candidates.md?after=10d&amp;before=5d\""));
+    assert!(candidates.contains("路径</th><th>大小</th><th>最后修改时间</th>"));
+    assert!(candidates.contains(candidate.file_name().unwrap().to_str().unwrap()));
+    assert!(!candidates.contains(old.file_name().unwrap().to_str().unwrap()));
+    assert!(!candidates.contains(recent.file_name().unwrap().to_str().unwrap()));
+
+    let csv = get(&address, "/archive-candidates.csv?after=10d&before=5d");
+    assert!(csv.starts_with("HTTP/1.1 200 OK"), "{csv}");
+    assert!(csv.contains("路径,大小_字节,最后修改时间"), "{csv}");
+    assert!(
+        csv.contains(candidate.file_name().unwrap().to_str().unwrap()),
+        "{csv}"
+    );
+    assert!(
+        !csv.contains(old.file_name().unwrap().to_str().unwrap()),
+        "{csv}"
+    );
+    assert!(
+        !csv.contains(recent.file_name().unwrap().to_str().unwrap()),
+        "{csv}"
+    );
+
+    let markdown = get(&address, "/archive-candidates.md?after=10d&before=5d");
+    assert!(markdown.starts_with("HTTP/1.1 200 OK"), "{markdown}");
+    assert!(
+        markdown.contains("| 路径 | 大小_字节 | 最后修改时间 |"),
+        "{markdown}"
+    );
+    assert!(
+        markdown.contains(candidate.file_name().unwrap().to_str().unwrap()),
+        "{markdown}"
+    );
+    assert!(
+        !markdown.contains(old.file_name().unwrap().to_str().unwrap()),
+        "{markdown}"
+    );
+    assert!(
+        !markdown.contains(recent.file_name().unwrap().to_str().unwrap()),
+        "{markdown}"
+    );
+
+    let invalid = get(&address, "/?after=not-a-date");
+    assert!(invalid.starts_with("HTTP/1.1 400 Bad Request"), "{invalid}");
+
+    for (path, contents, modified) in original {
+        assert_eq!(fs::read(&path).unwrap(), contents);
+        assert_eq!(fs::metadata(&path).unwrap().modified().unwrap(), modified);
+    }
+}
+
+#[test]
 fn directory_usage_page_and_exports_use_live_scan_results() {
     let temp = TempDir::new();
     let root = temp.0.join("目录占用");
