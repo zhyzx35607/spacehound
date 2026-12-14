@@ -1678,11 +1678,14 @@ if(!body)return;
 const direction=table.dataset.order==='desc'?'asc':'desc';
 table.dataset.order=direction;
 const rows=[...body.rows];
+const byMagnitude=table.classList.contains('file-change-table');
 rows.sort((left,right)=>{
 const leftDelta=BigInt(left.dataset.delta);
 const rightDelta=BigInt(right.dataset.delta);
-if(leftDelta!==rightDelta)return direction==='desc'?(leftDelta>rightDelta?-1:1):(leftDelta<rightDelta?-1:1);
-            return left.cells[4].textContent.localeCompare(right.cells[4].textContent);
+const leftValue=byMagnitude&&leftDelta<0n?-leftDelta:leftDelta;
+const rightValue=byMagnitude&&rightDelta<0n?-rightDelta:rightDelta;
+if(leftValue!==rightValue)return direction==='desc'?(leftValue>rightValue?-1:1):(leftValue<rightValue?-1:1);
+return left.cells[left.cells.length-1].textContent.localeCompare(right.cells[right.cells.length-1].textContent);
 });
 body.append(...rows);
 deltaSort.textContent=direction==='desc'?'变化字节 ↓':'变化字节 ↑';
@@ -2270,11 +2273,12 @@ fn render_growth(
     if growth.new_files.is_empty() {
         html.push_str("<p class=\"muted\">没有新增文件。</p>");
     } else {
-        html.push_str("<table><thead><tr><th>文件大小</th><th>完整路径</th><th>当前位置</th></tr></thead><tbody>");
+        html.push_str("<table class=\"file-change-table\" data-order=\"desc\"><thead><tr><th><button class=\"sort-by-delta\" type=\"button\">变化字节 ↓</button></th><th>完整路径</th><th>当前位置</th></tr></thead><tbody>");
         for file in &growth.new_files {
             let parent = file.path.parent().unwrap_or(&growth.root);
             html.push_str(&format!(
-                "<tr><td>{}（{} 字节）</td><td class=\"path\">{}</td><td>",
+                "<tr data-delta=\"{}\"><td>{}（{} 字节）</td><td class=\"path\">{}</td><td>",
+                file.size,
                 human_bytes(file.size),
                 file.size,
                 escape(&file.path.display().to_string())
@@ -2320,10 +2324,11 @@ fn render_file_changes(
         html.push_str(&format!("<p class=\"muted\">没有{empty_label}文件。</p>"));
         return;
     }
-    html.push_str("<table><thead><tr><th>之前大小</th><th>当前大小</th><th>变化</th><th>完整路径</th></tr></thead><tbody>");
+    html.push_str("<table class=\"file-change-table\" data-order=\"desc\"><thead><tr><th>之前大小</th><th>当前大小</th><th><button class=\"sort-by-delta\" type=\"button\">变化字节 ↓</button></th><th>完整路径</th></tr></thead><tbody>");
     for change in changes {
         html.push_str(&format!(
-            "<tr><td>{}</td><td>{}</td><td class=\"{}\">{}</td><td class=\"path\">{}</td></tr>",
+            "<tr data-delta=\"{}\"><td>{}</td><td>{}</td><td class=\"{}\">{}</td><td class=\"path\">{}</td></tr>",
+            change.delta,
             change
                 .previous_size
                 .map(|size| format!("{}（{size} 字节）", human_bytes(size)))
