@@ -1,0 +1,254 @@
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+
+use crate::ScanReport;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum SortBy {
+    Size,
+    Path,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct DirectoryUsage {
+    pub path: PathBuf,
+    pub depth: usize,
+    pub files: u64,
+    pub bytes: u64,
+}
+
+/// Build a depth-limited directory tree, sorting sibling directories by size or path.
+pub fn summarize(report: &ScanReport, max_depth: usize, sort_by: SortBy) -> Vec<DirectoryUsage> {
+    let mut children = HashMap::<PathBuf, Vec<PathBuf>>::new();
+    let mut file_counts = HashMap::<PathBuf, u64>::new();
+    for directory in &report.directories {
+        children.entry(directory.clone()).or_default();
+        file_counts.entry(directory.clone()).or_default();
+        if directory != &report.root {
+            if let Some(parent) = directory.parent() {
+                children
+                    .entry(parent.to_path_buf())
+                    .or_default()
+                    .push(directory.clone());
+            }
+        }
+    }
+
+    for file in &report.files {
+        let mut directory = file.path.parent();
+        while let Some(path) = directory {
+            if !path.starts_with(&report.root) {
+                break;
+            }
+            let count = file_counts.entry(path.to_path_buf()).or_default();
+            *count = count.saturating_add(1);
+            if path == report.root {
+                break;
+            }
+            directory = path.parent();
+        }
+    }
+
+    for directories in children.values_mut() {
+        directories.sort_by(|left, right| {
+            let left_size = report.dir_sizes.get(left).copied().unwrap_or_default();
+            let right_size = report.dir_sizes.get(right).copied().unwrap_or_default();
+            match sort_by {
+                SortBy::Size => right_size.cmp(&left_size).then_with(|| left.cmp(right)),
+                SortBy::Path => left.cmp(right),
+            }
+        });
+    }
+
+    let mut rows = Vec::new();
+    let mut pending = vec![(report.root.clone(), 0_usize)];
+    while let Some((path, depth)) = pending.pop() {
+        rows.push(DirectoryUsage {
+            bytes: report.dir_sizes.get(&path).copied().unwrap_or_default(),
+            files: file_counts.get(&path).copied().unwrap_or_default(),
+            path: path.clone(),
+            depth,
+        });
+        if depth < max_depth {
+            if let Some(directories) = children.get(&path) {
+                pending.extend(
+                    directories
+                        .iter()
+                        .rev()
+                        .map(|directory| (directory.clone(), depth + 1)),
+                );
+            }
+        }
+    }
+    rows
+}
+
+/// Export a directory tree as a UTF-8 BOM CSV for spreadsheet applications.
+pub fn to_csv(_scan_root: &Path, rows: &[DirectoryUsage]) -> String {
+    let mut csv = String::from("\u{feff}路径,层级,文件数,总大小_字节\r\n");
+    for row in rows {
+        push_csv_row(
+            &mut csv,
+            &[
+                row.path.display().to_string(),
+                row.depth.to_string(),
+                row.files.to_string(),
+                row.bytes.to_string(),
+            ],
+        );
+    }
+    csv
+}
+
+/// Export a directory tree as a Chinese Markdown table.
+pub fn to_markdown(scan_root: &Path, rows: &[DirectoryUsage]) -> String {
+    let mut markdown = format!(
+        "# 目录占用报告\n\n扫描范围：{}\n\n| 路径 | 层级 | 文件数 | 总大小（字节） |\n| --- | ---: | ---: | ---: |\n",
+        markdown_cell(&scan_root.display().to_string())
+    );
+    for row in rows {
+        markdown.push_str(&format!(
+            "| {} | {} | {} | {} |\n",
+            markdown_cell(&row.path.display().to_string()),
+            row.depth,
+            row.files,
+            row.bytes
+        ));
+    }
+    markdown
+}
+
+fn push_csv_row(csv: &mut String, columns: &[String]) {
+    for (index, column) in columns.iter().enumerate() {
+        if index > 0 {
+            csv.push(',');
+        }
+        if column
+            .chars()
+            .any(|character| matches!(character, ',' | '"' | '\r' | '\n'))
+        {
+            csv.push('"');
+            csv.push_str(&column.replace('"', "\"\""));
+            csv.push('"');
+        } else {
+            csv.push_str(column);
+        }
+    }
+    csv.push_str("\r\n");
+}
+
+fn markdown_cell(value: &str) -> String {
+    value.replace('|', "\\|").replace(['\r', '\n'], " ")
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeMap;
+    use std::time::SystemTime;
+
+    use crate::{FileEntry, ScanReport};
+
+    use super::{summarize, to_csv, to_markdown, DirectoryUsage, SortBy};
+
+    fn report() -> ScanReport {
+        let root = PathBuf::from("/scan");
+        let alpha = root.join("alpha");
+        let deep = alpha.join("deep");
+        let beta = root.join("beta");
+        let file = |path: PathBuf, size| FileEntry {
+            path,
+            size,
+            allocated_size: None,
+            modified: SystemTime::UNIX_EPOCH,
+        };
+        ScanReport {
+            root: root.clone(),
+            files: vec![
+                file(root.join("root.txt"), 3),
+                file(alpha.join("a.txt"), 4),
+                file(deep.join("d.txt"), 8),
+                file(beta.join("b.txt"), 2),
+            ],
+            directories: vec![root.clone(), alpha.clone(), deep.clone(), beta.clone()],
+            incomplete_directories: Vec::new(),
+            dir_sizes: BTreeMap::from([
+                (root.clone(), 17),
+                (alpha.clone(), 12),
+                (deep.clone(), 8),
+                (beta.clone(), 2),
+            ]),
+            allocated_dir_sizes: BTreeMap::new(),
+            total_bytes: 17,
+            type_stats: BTreeMap::new(),
+            largest_files: Vec::new(),
+            duplicate_groups: Vec::new(),
+        }
+    }
+
+    use std::path::{Path, PathBuf};
+
+    #[test]
+    fn summarizes_file_counts_depth_and_sibling_order() {
+        let fixture = report();
+        let rows = summarize(&fixture, 1, SortBy::Size);
+        assert_eq!(
+            rows,
+            vec![
+                DirectoryUsage {
+                    path: fixture.root.clone(),
+                    depth: 0,
+                    files: 4,
+                    bytes: 17,
+                },
+                DirectoryUsage {
+                    path: fixture.root.join("alpha"),
+                    depth: 1,
+                    files: 2,
+                    bytes: 12,
+                },
+                DirectoryUsage {
+                    path: fixture.root.join("beta"),
+                    depth: 1,
+                    files: 1,
+                    bytes: 2,
+                },
+            ]
+        );
+        assert_eq!(
+            summarize(&fixture, 0, SortBy::Path)
+                .iter()
+                .map(|row| row.path.clone())
+                .collect::<Vec<_>>(),
+            vec![fixture.root]
+        );
+        assert_eq!(
+            summarize(&report(), 2, SortBy::Path)
+                .iter()
+                .map(|row| row.path.clone())
+                .collect::<Vec<_>>(),
+            vec![
+                PathBuf::from("/scan"),
+                PathBuf::from("/scan/alpha"),
+                PathBuf::from("/scan/alpha/deep"),
+                PathBuf::from("/scan/beta"),
+            ]
+        );
+    }
+
+    #[test]
+    fn exports_chinese_csv_and_markdown_with_escaped_paths() {
+        let row = DirectoryUsage {
+            path: PathBuf::from("/scan/视频,\"一\""),
+            depth: 1,
+            files: 2,
+            bytes: 42,
+        };
+        assert_eq!(
+            to_csv(Path::new("/scan"), std::slice::from_ref(&row)),
+            "\u{feff}路径,层级,文件数,总大小_字节\r\n\"/scan/视频,\"\"一\"\"\",1,2,42\r\n"
+        );
+        assert!(
+            to_markdown(Path::new("/scan"), &[row]).contains("| /scan/视频,\"一\" | 1 | 2 | 42 |")
+        );
+    }
+}

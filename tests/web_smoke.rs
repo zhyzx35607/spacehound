@@ -62,6 +62,104 @@ fn encode_query_component(value: &str) -> String {
 }
 
 #[test]
+fn directory_usage_page_and_exports_use_live_scan_results() {
+    let temp = TempDir::new();
+    let root = temp.0.join("目录占用");
+    let fixtures = [
+        ("根目录文件.txt", 7),
+        ("zeta/大文件.bin", 43),
+        ("zeta/nested/深层.bin", 12),
+        ("alpha/小文件.bin", 23),
+    ];
+    for (relative, size) in fixtures {
+        let path = root.join(relative);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, vec![b'x'; size]).unwrap();
+    }
+
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap().to_string();
+    drop(listener);
+    let mut server = Server(
+        Command::new(env!("CARGO_BIN_EXE_spacehound"))
+            .args(["web", root.to_str().unwrap(), "--bind", &address])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap(),
+    );
+
+    let mut ready = false;
+    for _ in 0..60 {
+        if server.0.try_wait().unwrap().is_some() {
+            panic!("内嵌网页服务意外退出");
+        }
+        if TcpStream::connect(&address).is_ok() {
+            ready = true;
+            break;
+        }
+        thread::sleep(Duration::from_millis(50));
+    }
+    assert!(ready, "内嵌网页服务未能启动");
+
+    let home = get(&address, "/");
+    assert!(home.starts_with("HTTP/1.1 200 OK"), "{home}");
+    assert!(
+        home.contains("/directory-usage"),
+        "首页缺少目录占用入口：{home}"
+    );
+
+    let page = get(&address, "/directory-usage?depth=1&sort=size");
+    assert!(page.starts_with("HTTP/1.1 200 OK"), "{page}");
+    assert!(page.contains("目录占用层级报告"), "{page}");
+    assert!(page.contains("同级目录按大小从大到小排序"), "{page}");
+    assert!(
+        !page.contains("zeta/nested"),
+        "深度 1 不应列出深层目录：{page}"
+    );
+    assert!(
+        page.find("zeta").unwrap() < page.find("alpha").unwrap(),
+        "同级目录应按占用大小排序：{page}"
+    );
+    assert!(page.contains("2 个文件"), "{page}");
+    assert!(page.contains("55 B（55 字节）"), "{page}");
+
+    let csv = get(&address, "/directory-usage.csv?depth=1&sort=size");
+    assert!(csv.starts_with("HTTP/1.1 200 OK"), "{csv}");
+    let csv_headers = csv.split("\r\n\r\n").next().unwrap().to_ascii_lowercase();
+    assert!(
+        csv_headers
+            .contains("content-disposition: attachment; filename=spacehound-directory-usage.csv"),
+        "{csv}"
+    );
+    assert!(csv.contains("路径,层级,文件数,总大小_字节"), "{csv}");
+    assert!(csv.contains("zeta"), "{csv}");
+    assert!(csv.contains(",2,55\r\n"), "{csv}");
+
+    let markdown = get(&address, "/directory-usage.md?depth=2&sort=path");
+    assert!(markdown.starts_with("HTTP/1.1 200 OK"), "{markdown}");
+    let markdown_headers = markdown
+        .split("\r\n\r\n")
+        .next()
+        .unwrap()
+        .to_ascii_lowercase();
+    assert!(
+        markdown_headers
+            .contains("content-disposition: attachment; filename=spacehound-directory-usage.md"),
+        "{markdown}"
+    );
+    assert!(
+        markdown.contains("| 路径 | 层级 | 文件数 | 总大小（字节） |"),
+        "{markdown}"
+    );
+    assert!(markdown.contains("zeta/nested"), "{markdown}");
+    assert!(
+        markdown.contains("/zeta/nested | 2 | 1 | 12 |"),
+        "{markdown}"
+    );
+}
+
+#[test]
 fn real_web_server_renders_duplicate_paths_and_downloads_csv() {
     let temp = TempDir::new();
     let root = temp.0.join("scan");

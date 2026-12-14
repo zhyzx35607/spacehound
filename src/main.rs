@@ -38,6 +38,18 @@ enum TypesSortBy {
     Extension,
 }
 
+#[derive(Clone, Copy, Debug, ValueEnum)]
+enum DirectoryUsageFormat {
+    Csv,
+    Markdown,
+}
+
+#[derive(Clone, Copy, Debug, ValueEnum)]
+enum DirectoryUsageSortBy {
+    Size,
+    Path,
+}
+
 #[derive(Debug, Parser)]
 #[command(
     name = "spacehound",
@@ -114,6 +126,30 @@ enum Command {
         /// 要扫描的目录
         #[arg(value_name = "路径")]
         path: PathBuf,
+    },
+    /// 按目录层级汇总空间占用，可导出 CSV 或 Markdown
+    #[command(
+        disable_help_flag = true,
+        help_template = "{before-help}{about-with-newline}用法：{usage}\n\n参数：\n{positionals}\n\n选项：\n{options}{after-help}"
+    )]
+    DirectoryUsage {
+        #[command(flatten)]
+        _help: HelpFlags,
+        /// 要扫描的目录
+        #[arg(value_name = "路径")]
+        path: PathBuf,
+        /// 最多汇总到相对扫描目录的此层级（默认 1）
+        #[arg(long, default_value_t = 1, value_name = "层级")]
+        depth: usize,
+        /// 排序方式：按占用大小从大到小或按路径排序
+        #[arg(long = "sort-by", value_enum, default_value_t = DirectoryUsageSortBy::Size, value_name = "方式")]
+        sort_by: DirectoryUsageSortBy,
+        /// 报告格式
+        #[arg(long, value_enum, default_value_t = DirectoryUsageFormat::Markdown, value_name = "格式")]
+        format: DirectoryUsageFormat,
+        /// 将报告写入指定文件；省略时输出到终端
+        #[arg(short, long, value_name = "文件")]
+        output: Option<PathBuf>,
     },
     /// 按内容查找重复文件并显示副本占用与可释放空间
     #[command(
@@ -458,6 +494,36 @@ fn main() -> Result<(), Box<dyn Error>> {
             let report = spacehound::scan(&path)?;
             let tree = spacehound::folder_treemap::build(&report);
             print_treemap(&tree.root, "", true);
+        }
+        Command::DirectoryUsage {
+            path,
+            depth,
+            sort_by,
+            format,
+            output,
+            ..
+        } => {
+            let report = spacehound::scan(&path)?;
+            let sort = match sort_by {
+                DirectoryUsageSortBy::Size => spacehound::directory_usage::SortBy::Size,
+                DirectoryUsageSortBy::Path => spacehound::directory_usage::SortBy::Path,
+            };
+            let rows = spacehound::directory_usage::summarize(&report, depth, sort);
+            let rendered = match format {
+                DirectoryUsageFormat::Csv => {
+                    spacehound::directory_usage::to_csv(&report.root, &rows)
+                }
+                DirectoryUsageFormat::Markdown => {
+                    spacehound::directory_usage::to_markdown(&report.root, &rows)
+                }
+            };
+            if let Some(output) = output {
+                let output = output_path_outside_root(&report.root, &output, "目录占用报告")?;
+                fs::write(&output, rendered)?;
+                println!("目录占用报告已写入：{}", output.display());
+            } else {
+                print!("{rendered}");
+            }
         }
         Command::Duplicates { path, output, .. } => {
             let report = spacehound::scan(&path)?;
