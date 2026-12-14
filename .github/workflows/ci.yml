@@ -68,3 +68,5 @@ jobs:
         run: bash scripts/smoke_duplicate_file_report.sh
       - name: 长期未修改大文件实跑
         run: bash scripts/smoke_stale_large_files.sh
+      - name: 扫描快照对比实跑
+        run: bash scripts/smoke_scan_comparison.sh

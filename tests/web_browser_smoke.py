@@ -363,6 +363,60 @@ def run_browser_test() -> None:
                         for row in all_file_change_rows
                     )
 
+                    added_table = growth_section.get_by_role(
+                        "heading", name="新增大文件"
+                    ).locator("xpath=following-sibling::table[1]")
+                    added_sort = added_table.locator(".sort-by-delta")
+                    assert [
+                        int(value)
+                        for value in added_table.locator("tbody tr").evaluate_all(
+                            "rows => rows.map(row => row.dataset.delta)"
+                        )
+                    ] == [41, 37]
+                    added_sort.click()
+                    assert [
+                        int(value)
+                        for value in added_table.locator("tbody tr").evaluate_all(
+                            "rows => rows.map(row => row.dataset.delta)"
+                        )
+                    ] == [37, 41]
+                    assert added_sort.inner_text() == "变化字节 ↑"
+                    added_sort.click()
+                    assert [
+                        int(value)
+                        for value in added_table.locator("tbody tr").evaluate_all(
+                            "rows => rows.map(row => row.dataset.delta)"
+                        )
+                    ] == [41, 37]
+                    assert added_sort.inner_text() == "变化字节 ↓"
+
+                    resized_table = growth_section.get_by_role(
+                        "heading", name="大小发生变化的文件"
+                    ).locator("xpath=following-sibling::table[1]")
+                    resized_sort = resized_table.locator(".sort-by-delta")
+                    assert [
+                        int(value)
+                        for value in resized_table.locator("tbody tr").evaluate_all(
+                            "rows => rows.map(row => row.dataset.delta)"
+                        )
+                    ] == [18, -16]
+                    resized_sort.click()
+                    assert [
+                        int(value)
+                        for value in resized_table.locator("tbody tr").evaluate_all(
+                            "rows => rows.map(row => row.dataset.delta)"
+                        )
+                    ] == [-16, 18]
+                    assert resized_sort.inner_text() == "变化字节 ↑"
+                    resized_sort.click()
+                    assert [
+                        int(value)
+                        for value in resized_table.locator("tbody tr").evaluate_all(
+                            "rows => rows.map(row => row.dataset.delta)"
+                        )
+                    ] == [18, -16]
+                    assert resized_sort.inner_text() == "变化字节 ↓"
+
                     with page.expect_download() as csv_download_info:
                         growth_section.locator('a[href^="/changes.csv"]').click()
                     csv_download = csv_download_info.value
