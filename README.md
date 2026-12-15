@@ -173,6 +173,12 @@ dd if=/dev/zero of="$demo_dir/缓存/构建/新包.bin" bs=1048576 count=8
 python3 scripts/smoke_scan_diff.py
 ```
 
+也可运行专门的快照比较冒烟脚本，在真实临时文件上验证新增、删除和大小变化，并核对 CSV 变化清单。省略 `--binary` 时，脚本会自动构建 debug 版本：
+
+```sh
+python3 scripts/smoke_snapshot_compare.py
+```
+
 删除不再需要的快照：
 
 ```sh
