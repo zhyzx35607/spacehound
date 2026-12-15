@@ -21,30 +21,58 @@ Spacehound 在本机扫描目录，帮助你查看空间占用、定位大文件
 
 快照保存扫描根目录、扫描时间、目录信息，以及文件路径、逻辑大小、可用时的分配大小和最后修改时间。`.snapshot` 是 Spacehound 自有的二进制、平台相关格式，不是 JSON 或 CSV 导出文件；具名基线可与同一根目录的本次扫描比较，也可比较对应同一个扫描根目录的两份快照，并由兼容的平台读取。清单用于检查空间变化，不会触发清理操作。
 
-## 安装与运行
+## 安装与快速运行
 
-以下命令面向 Linux 或 macOS 终端。先安装 Git、rustup 和系统的 C 编译工具链；Rust 工具链会提供 `rustc` 和 Cargo。首次安装工具链、下载源码和依赖需要联网，构建前请确认有足够的磁盘空间。在终端中运行以下命令，安装稳定版 Rust 和检查组件，下载锁定的依赖并构建：
+以下步骤适用于 Linux 和 macOS。准备 Git、rustup 提供的稳定版 Rust 与 Cargo，以及系统 C 编译工具链。首次克隆和构建需要网络连接。在终端运行：
 
 ```sh
 git clone https://github.com/zhyzx35607/spacehound.git
 cd spacehound
-rustup toolchain install stable --component rustfmt --component clippy
+rustup toolchain install stable
 rustup override set stable
-cargo fetch --locked
+cargo install --path . --locked
+```
+
+安装后运行 `spacehound --help` 查看命令。扫描下载目录只需一条命令：
+
+```sh
+spacehound scan "$HOME/Downloads"
+```
+
+也可以不安装命令，直接在仓库根目录用 Cargo 构建并扫描。首次运行会自动编译程序：
+
+```sh
+cargo run --locked -- scan "$HOME/Downloads"
+```
+
+扫描只读取文件和目录，不会删除或移动内容。将 `$HOME/Downloads` 换成要检查的目录；路径中含空格时保留双引号。需要保存扫描结果时，使用扫描目录之外的输出位置：
+
+```sh
+mkdir -p "$HOME/spacehound-reports"
+spacehound scan "$HOME/Downloads" --output "$HOME/spacehound-reports/baseline.snapshot"
+```
+
+在临时样例目录中一键验证扫描功能，而不使用个人文件：
+
+```sh
+bash scripts/smoke_scan.sh
+```
+
+该脚本需要 Bash 和 Python 3，会自动编译程序、创建并扫描临时文件、核对结果和源文件未被改动，然后清理临时目录。
+
+如果安装后仍提示找不到 `spacehound`，检查 Cargo 可执行文件目录（默认是 `$HOME/.cargo/bin`）是否已加入 `PATH`，并重新打开终端。也可继续使用 `cargo run --locked -- ...` 在仓库根目录运行。
+
+开发或修改源码时，可在仓库根目录运行完整检查和 release 构建：
+
+```sh
+rustup toolchain install stable --component rustfmt --component clippy
 cargo fmt --check
 cargo clippy --all-targets --all-features -- -D warnings
 cargo test --all --locked
 cargo build --release --locked --bin spacehound
 ```
 
-后续 `cargo run`、构建和检查命令都在包含 `Cargo.toml` 的仓库根目录执行。也可以将当前仓库版本安装为命令：
-
-```sh
-cargo install --path . --locked
-spacehound --help
-```
-
-若安装成功后仍提示找不到 `spacehound`，检查 Cargo 的可执行文件目录（默认是 `$HOME/.cargo/bin`）是否已加入 `PATH`，并重新打开终端；也可暂时使用下面的 `cargo run --locked -- ...` 命令，无需安装到 `PATH`。
+后续 `cargo run`、构建和检查命令均在包含 `Cargo.toml` 的仓库根目录执行。
 
 ### 用临时目录验证扫描
 
@@ -563,6 +591,10 @@ spacehound web "$demo_dir/data" --compare "$demo_dir/web-reference.snapshot"
 
 先保留完整报错和原有快照，确认失败发生在构建、扫描、比较还是写出结果时，再按下列步骤处理。不要通过删除源文件、删除依赖锁定文件或覆盖唯一的旧快照来尝试恢复。
 
+### CI 检查失败
+
+先核对失败 run 检出的提交 SHA、失败步骤和该步骤的完整日志；其他 run 中的旧错误不能直接作为本次失败原因。若无法读取完整日志，先取得日志再判断。`cargo test --all --locked` 失败时，在同一提交重跑并复现失败后再修复；Clippy 通过或其他测试通过，不能单独证明该测试失败已解决。
+
 ### 安装或构建失败
 
 - 提示找不到 `cargo` 或 `rustc`：确认已安装稳定版 Rust，重新打开终端后重试安装与运行步骤。
@@ -575,6 +607,8 @@ spacehound web "$demo_dir/data" --compare "$demo_dir/web-reference.snapshot"
 `scan` 的根路径必须存在且是目录。检查路径拼写、外接磁盘是否挂载、当前目录是否正确，并给含空格的路径加上引号；不要把单个文件路径作为扫描根目录。
 
 遇到权限不足或“未完整扫描”提示时，检查列出的目录是否允许当前用户读取和进入，并确认没有在扫描期间被移走或卸载。仅在符合本机权限策略的前提下调整访问权限，再用同一个根目录重新扫描。未完整扫描的结果不能作为完整占用或删除清单；比较时也不会把这些位置中未读到的文件直接当成已删除。
+
+需要核实扫描功能时，可在仓库根目录运行 `bash scripts/smoke_scan.sh`；脚本会在临时目录创建样例、验证扫描并自动清理。
 
 ### 扫描或导出被中断
 
