@@ -14,6 +14,22 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          # Keep the synthetic PR merge commit and its complete ancestry available for the SHA check.
+          fetch-depth: 0
+      - name: 验证检出提交
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          EXPECTED_SHA: ${{ github.sha }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          actual_sha="$(git rev-parse HEAD)"
+          test "$actual_sha" = "$EXPECTED_SHA"
+          if [ "$EVENT_NAME" = "pull_request" ]; then
+            git merge-base --is-ancestor "$PR_HEAD_SHA" "$actual_sha"
+          fi
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
@@ -48,6 +64,8 @@ jobs:
           grep -Fxq '总占用 35 B · 2 个文件 · 2 个目录' <<<"$output"
           grep -Fxq "$(printf '  %10s  %s' '25 B' "$tmp/资料")" <<<"$output"
           grep -Fxq "$(printf '  %10s  %s' '25 B' "$tmp/资料/large.bin")" <<<"$output"
+      - name: 临时目录扫描脚本实跑
+        run: bash scripts/smoke_scan.sh
       - name: 样例目录重复文件实跑
         shell: bash
         run: |
@@ -56,7 +74,7 @@ jobs:
           trap 'rm -rf "$sample_dir/.runtime"' EXIT
           ./examples/duplicates/创建硬链接样例.sh
           before="$(sha256sum "$sample_dir/备份/2026年发票.txt" "$sample_dir/下载/发票-副本.txt" "$sample_dir/备份/旅行计划.txt" "$sample_dir/照片/旅行计划.txt")"
-          output="$(cargo run --quiet -- duplicates "$sample_dir")"
+          output="$(cargo run --locked --quiet -- duplicates "$sample_dir")"
           printf '%s\n' "$output"
           grep -Fq '1 组' <<<"$output"
           grep -Fq '重复文件占用 234 B' <<<"$output"

@@ -67,6 +67,14 @@ printf '%s\n' "$output"
 
 预期输出为 `总占用 35 B · 2 个文件 · 2 个目录`。目录数包括扫描根目录和 `资料`。目录排行中，根目录为 35 B，`资料` 为 25 B；大文件排行首项是 25 B 的 `资料/large.bin`。命令退出时会自动清理临时目录。
 
+仓库还提供可重复执行的完整冒烟脚本。它会在 `$TMPDIR`（未设置时使用 `/tmp`）创建临时目录，构建当前 CLI，执行真实扫描并核对摘要、目录排行、文件路径和标准错误输出，结束后自动清理：
+
+```sh
+bash scripts/smoke_scan.sh
+```
+
+脚本成功时会打印扫描结果以及两行 `PASS`，失败时会返回非零状态并保留清晰的断言信息。它不读取或修改仓库外的用户文件。
+
 也可以安装为命令：
 
 ```sh
@@ -555,6 +563,7 @@ cargo run -- web examples/filetypes
 
 ```sh
 cargo run -- --help
+cargo run --locked -- scan --help
 cargo run -- snapshot --help
 cargo run -- compare --help
 cargo run -- types --help
