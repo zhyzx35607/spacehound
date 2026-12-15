@@ -9,11 +9,17 @@ struct TempDir(std::path::PathBuf);
 
 impl TempDir {
     fn new() -> Self {
+        Self::new_in(std::env::temp_dir())
+    }
+
+    fn new_in(parent: impl AsRef<std::path::Path>) -> Self {
         let id = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .unwrap()
             .as_nanos();
-        let path = std::env::temp_dir().join(format!("web-smoke-{}-{id}", std::process::id()));
+        let path = parent
+            .as_ref()
+            .join(format!("web-smoke-{}-{id}", std::process::id()));
         fs::create_dir_all(&path).unwrap();
         Self(path)
     }
@@ -776,7 +782,7 @@ fn hardlink_detail_warns_when_a_root_subdirectory_cannot_be_read() {
     use std::os::unix::fs::PermissionsExt;
     use std::os::unix::process::CommandExt;
 
-    let temp = TempDir::new();
+    let temp = TempDir::new_in("/tmp");
     fs::set_permissions(&temp.0, fs::Permissions::from_mode(0o755)).unwrap();
     let root = temp.0.join("scan");
     fs::create_dir(&root).unwrap();
