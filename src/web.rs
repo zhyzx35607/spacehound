@@ -2755,16 +2755,7 @@ fn render_growth(
         ));
     }
     if let Some(change_dir) = options.selected_change_dir {
-        render_directory_contribution_detail(
-            html,
-            growth,
-            report,
-            options.selected_old,
-            options.selected_new,
-            options.filters,
-            change_dir,
-            options.directory_snapshots,
-        );
+        render_directory_contribution_detail(html, growth, report, change_dir, &options);
     }
     if !growth.incomplete_directories.is_empty() {
         html.push_str("<div class=\"warning\"><h3>快照比较涉及未完整扫描的位置</h3><p>这些位置至少在一份快照中未完整读取，相关变化不作删除推断。</p><ul>");
@@ -2893,16 +2884,7 @@ fn render_growth(
         .filter(|change| change.previous_size.is_some() && change.current_size.is_none())
         .collect::<Vec<_>>();
     html.push_str("<h3 style=\"margin-top:16px\">已删除文件</h3>");
-    render_file_changes(
-        html,
-        &deleted_files,
-        "删除",
-        &growth.root,
-        report,
-        options.selected_old,
-        options.selected_new,
-        options.filters,
-    );
+    render_file_changes(html, &deleted_files, "删除", &growth.root, report, &options);
 
     let resized_files = growth
         .file_changes
@@ -2916,9 +2898,7 @@ fn render_growth(
         "大小变化",
         &growth.root,
         report,
-        options.selected_old,
-        options.selected_new,
-        options.filters,
+        &options,
     );
     html.push_str("</section>");
 }
@@ -2929,9 +2909,7 @@ fn render_file_changes(
     empty_label: &str,
     root: &Path,
     report: &ScanReport,
-    selected_old: Option<&str>,
-    selected_new: Option<&str>,
-    filters: &GrowthFilters,
+    options: &GrowthRenderOptions<'_>,
 ) {
     if changes.is_empty() {
         html.push_str(&format!("<p class=\"muted\">没有{empty_label}文件。</p>"));
@@ -2963,9 +2941,9 @@ fn render_file_changes(
             &change.path,
             root,
             report,
-            selected_old,
-            selected_new,
-            filters,
+            options.selected_old,
+            options.selected_new,
+            options.filters,
         );
         html.push_str("</td></tr>");
     }
@@ -3160,14 +3138,11 @@ fn render_directory_contribution_detail(
     html: &mut String,
     growth: &GrowthReport,
     report: &ScanReport,
-    selected_old: Option<&str>,
-    selected_new: Option<&str>,
-    filters: &GrowthFilters,
     directory: &Path,
-    directory_snapshots: Option<(&Snapshot, &Snapshot)>,
+    options: &GrowthRenderOptions<'_>,
 ) {
     let mut items = growth_compare::directory_entries(growth, directory);
-    if let Some((previous, current)) = directory_snapshots {
+    if let Some((previous, current)) = options.directory_snapshots {
         let mut included = items
             .iter()
             .map(|item| item.path.clone())
@@ -3244,13 +3219,21 @@ fn render_directory_contribution_detail(
             .then_with(|| left.path.cmp(&right.path))
     });
 
-    let back_url = growth_navigation_url(selected_old, selected_new, filters, None);
+    let back_url = growth_navigation_url(
+        options.selected_old,
+        options.selected_new,
+        options.filters,
+        None,
+    );
     html.push_str(&format!(
         "<details class=\"contribution-detail\" open><summary><strong>目录变化详情</strong> <span class=\"file\">{}</span></summary><p><a href=\"{}\">返回增长结果</a></p>",
         escape(&relative_snapshot_path(&growth.root, directory)),
         escape(&back_url)
     ));
-    if directory_snapshots.is_some_and(|(previous, _)| previous.directories.is_empty()) {
+    if options
+        .directory_snapshots
+        .is_some_and(|(previous, _)| previous.directories.is_empty())
+    {
         html.push_str("<p class=\"muted\">旧快照未保存目录清单，空目录无法从文件路径中恢复。</p>");
     }
     if items.is_empty() {
@@ -3270,8 +3253,12 @@ fn render_directory_contribution_detail(
         ));
         let path_display = relative_snapshot_path(&growth.root, &item.path);
         if item.kind == "目录" {
-            let change_url =
-                growth_navigation_url(selected_old, selected_new, filters, Some(&item.path));
+            let change_url = growth_navigation_url(
+                options.selected_old,
+                options.selected_new,
+                options.filters,
+                Some(&item.path),
+            );
             if report
                 .directories
                 .iter()
