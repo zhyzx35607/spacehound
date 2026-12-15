@@ -23,7 +23,7 @@ Spacehound 在本机扫描目录，帮助你查看空间占用、定位大文件
 
 ## 安装与运行
 
-先安装 Git、rustup 和系统的 C 编译工具链。在 Linux 或 macOS 终端中运行以下命令，安装稳定版 Rust 和检查组件，下载锁定的依赖并构建：
+以下命令面向 Linux 或 macOS 终端。先安装 Git、rustup 和系统的 C 编译工具链；Rust 工具链会提供 `rustc` 和 Cargo。首次安装工具链、下载源码和依赖需要联网，构建前请确认有足够的磁盘空间。在终端中运行以下命令，安装稳定版 Rust 和检查组件，下载锁定的依赖并构建：
 
 ```sh
 git clone https://github.com/zhyzx35607/spacehound.git
@@ -36,6 +36,15 @@ cargo clippy --all-targets --all-features -- -D warnings
 cargo test --all --locked
 cargo build --release --locked --bin spacehound
 ```
+
+后续 `cargo run`、构建和检查命令都在包含 `Cargo.toml` 的仓库根目录执行。也可以将当前仓库版本安装为命令：
+
+```sh
+cargo install --path . --locked
+spacehound --help
+```
+
+若安装成功后仍提示找不到 `spacehound`，检查 Cargo 的可执行文件目录（默认是 `$HOME/.cargo/bin`）是否已加入 `PATH`，并重新打开终端；也可暂时使用下面的 `cargo run --locked -- ...` 命令，无需安装到 `PATH`。
 
 ### 用临时目录验证扫描
 
@@ -75,13 +84,6 @@ bash scripts/smoke_scan.sh
 
 脚本成功时会打印扫描结果和各项 `PASS`，失败时会返回非零状态并保留清晰的断言信息。它只扫描脚本在临时目录中创建的文件，不读取或修改其他用户文件。
 
-也可以安装为命令：
-
-```sh
-cargo install --path .
-spacehound scan ~/Downloads
-```
-
 ## 保存与比较扫描快照
 
 ### 快速演示
@@ -89,7 +91,7 @@ spacehound scan ~/Downloads
 在仓库根目录运行以下命令。示例安装当前仓库版本，创建一个临时扫描目录，分别保存 JSON 快照和供网页选择的具名快照，并比较前后变化：
 
 ```sh
-cargo install --path .
+cargo install --path . --locked
 demo_dir=$(mktemp -d)
 mkdir -p "$demo_dir/data"
 dd if=/dev/zero of="$demo_dir/data/baseline.bin" bs=1024 count=64
@@ -194,6 +196,27 @@ cargo run -- snapshot-delete ~/Downloads baseline
 ```
 
 ## 扫描与空间浏览
+
+### 最小扫描流程
+
+先选择一个已存在、且你有权读取的目录。以下以下载目录为例；如果实际位置不同，请替换 `scan_dir`。路径使用引号包裹，以兼容空格和中文名称：
+
+```sh
+scan_dir="$HOME/Downloads"
+spacehound scan "$scan_dir"
+```
+
+扫描本身只读取目录和文件，不会删除或移动内容。需要保留本次结果时，将快照保存到扫描目录之外，并先创建可写的输出目录：
+
+```sh
+report_dir="$HOME/spacehound-reports"
+mkdir -p "$report_dir"
+spacehound scan "$scan_dir" --output "$report_dir/baseline.snapshot"
+```
+
+示例中的报告目录与下载目录并列；若改为扫描整个主目录，必须另选主目录之外的输出位置。`--output` 使用 `.json` 扩展名时保存 JSON 快照，其他扩展名保存 Spacehound 快照；它不是 CSV 或 Markdown 报告。无法读取的目录会标记为未完整扫描，此时统计可能不完整，应先修复访问问题再重扫，不能据此判断文件已删除。遇到失败时参见[故障恢复](#故障恢复)。
+
+### 使用 Cargo 扫描
 
 扫描目录并查看总占用、目录排行、文件类型和大文件。位置参数形式同样可用：
 
@@ -535,6 +558,55 @@ spacehound web "$demo_dir/data" --compare "$demo_dir/web-reference.snapshot"
 ```
 
 目录汇总按每个目录的完整树状空间变化展示，父目录汇总已包含子目录，不应将父子行重复相加。网页只在本机提供扫描结果，不会上传文件或执行删除。
+
+## 故障恢复
+
+先保留完整报错和原有快照，确认失败发生在构建、扫描、比较还是写出结果时，再按下列步骤处理。不要通过删除源文件、删除依赖锁定文件或覆盖唯一的旧快照来尝试恢复。
+
+### 安装或构建失败
+
+- 提示找不到 `cargo` 或 `rustc`：确认已安装稳定版 Rust，重新打开终端后重试安装与运行步骤。
+- 提示找不到 `Cargo.toml`：先切换到克隆得到的 `spacehound` 仓库根目录。
+- 下载依赖失败：检查网络后重新运行 `cargo fetch --locked`；提示缺少编译器或链接工具时，安装系统的 C 编译工具链后重新构建。
+- 只有 `spacehound` 命令找不到：检查 Cargo 可执行文件目录是否在 `PATH` 中，或在仓库根目录改用 `cargo run --locked -- scan "$HOME/Downloads"`。
+
+### 路径无效或扫描不完整
+
+`scan` 的根路径必须存在且是目录。检查路径拼写、外接磁盘是否挂载、当前目录是否正确，并给含空格的路径加上引号；不要把单个文件路径作为扫描根目录。
+
+遇到权限不足或“未完整扫描”提示时，检查列出的目录是否允许当前用户读取和进入，并确认没有在扫描期间被移走或卸载。仅在符合本机权限策略的前提下调整访问权限，再用同一个根目录重新扫描。未完整扫描的结果不能作为完整占用或删除清单；比较时也不会把这些位置中未读到的文件直接当成已删除。
+
+### 扫描或导出被中断
+
+当前没有自动断点续扫功能。按 `Ctrl+C` 或终端退出后，修复导致中断的问题，再重新运行原命令即可；扫描不会删除或移动源文件。不要将中断时留下的快照或导出文件视为完整结果。保留之前成功保存的快照，使用新的输出文件名重跑，完成后再核对结果。
+
+### 快照无法读取或比较失败
+
+确认输入是成功保存的 JSON 快照或 Spacehound 快照，而不是 CSV、Markdown 报告或中断写出的文件。Spacehound 快照需由兼容的平台读取；仅修改文件扩展名不会转换格式。比较的两份数据必须对应同一个扫描根目录，第二个参数也可以直接使用该目录。
+
+保留仍可读取的旧快照，修复路径或权限问题后，将当前目录重新扫描到另一个文件，再比较。以下示例沿用最小扫描流程的下载目录和报告目录：
+
+```sh
+mkdir -p "$HOME/spacehound-reports"
+spacehound scan "$HOME/Downloads" --output "$HOME/spacehound-reports/current.snapshot"
+spacehound compare "$HOME/spacehound-reports/baseline.snapshot" "$HOME/spacehound-reports/current.snapshot"
+```
+
+若旧快照已经损坏且没有备份，只能重新建立基线，不能从当前目录还原过去的扫描结果。网页启动参数 `web --compare` 只接受 Spacehound 二进制快照；JSON 快照请用命令行 `compare` 比较。
+
+### 快照、CSV 或 Markdown 写入失败
+
+检查输出文件的父目录是否存在、当前用户是否有写入权限，以及磁盘是否还有可用空间；输出目标应是普通文件路径，而不是目录或符号链接。先创建父目录，再选择新的文件名重试。输出文件必须位于扫描目录之外；父目录中如有符号链接，也要确认它指向的实际位置在扫描范围外。不要为了写出报告而改动被扫描文件。
+
+### 已删除文件仍占用空间
+
+`open-deleted --path` 仅支持 Linux，路径必须存在，且用于选择要检查的文件系统。结果受当前权限、容器可见范围和 `/proc` 访问限制影响；没有发现记录不代表空间已经释放。按本机权限策略扩大访问范围后可以重试，但不要直接结束不明进程。
+
+发现记录时，先核对进程、原路径及对应服务，再通过应用支持的日志重开、重载或正常停止流程关闭旧文件。随后重新运行检查，并用系统磁盘工具复核；Spacehound 不会替你关闭文件或停止服务。
+
+### 空目录删除失败
+
+重新运行不带 `--delete` 的 `empty-folders`，核对失败路径及当前内容。目录可能已新增文件、仍包含子目录，或当前用户无权删除。仅在确认目录仍为空且权限允许后，再用 `--delete` 逐项确认重试；不要改用递归删除来绕过检查。未完整扫描的目录也应先解决访问问题，不能据此认定为空。
 
 ## 示例数据
 
