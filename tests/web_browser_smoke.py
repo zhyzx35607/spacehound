@@ -135,15 +135,25 @@ def run_browser_test() -> None:
         added_growth = comparison_dir / "新增文件.bin"
         resized_shrink = comparison_dir / "缩容文件.bin"
         deleted_shrink = comparison_dir / "删除文件.bin"
+        unchanged_file = comparison_dir / "未变化文件.bin"
         resized_growth.write_bytes(b"g" * 11)
         resized_shrink.write_bytes(b"s" * 23)
         deleted_shrink.write_bytes(b"d" * 19)
+        unchanged_file.write_bytes(b"same")
+        historical_directory = fixture_root / "浏览器历史目录"
+        historical_child_directory = historical_directory / "一级"
+        historical_file = historical_child_directory / "旧文件.bin"
+        historical_child_directory.mkdir(parents=True)
+        historical_file.write_bytes(b"old")
         old_snapshot = create_named_snapshot(fixture_root, "browser-old")
 
         added_growth.write_bytes(b"a" * 37)
         resized_growth.write_bytes(b"G" * 29)
         resized_shrink.write_bytes(b"S" * 7)
         deleted_shrink.unlink()
+        historical_file.unlink()
+        historical_child_directory.rmdir()
+        historical_directory.rmdir()
         nested_growth_root = fixture_root / "浏览器新增目录"
         nested_growth_file = nested_growth_root / "一级" / "二级" / "深层新增.bin"
         nested_growth_file.parent.mkdir(parents=True)
@@ -180,14 +190,15 @@ def run_browser_test() -> None:
         cli_json = json.loads(compare_cli(old_snapshot, new_snapshot, "json"))
         cli_csv = compare_cli(old_snapshot, new_snapshot, "csv")
         cli_table = compare_cli(old_snapshot, new_snapshot, "table")
-        assert cli_json["total_delta"] == 61
-        assert cli_json["current_total_bytes"] - cli_json["old_total_bytes"] == 61
+        assert cli_json["total_delta"] == 58
+        assert cli_json["current_total_bytes"] - cli_json["old_total_bytes"] == 58
         assert {change["path"] for change in cli_json["file_changes"]} == {
             str(added_growth),
             str(resized_growth),
             str(resized_shrink),
             str(deleted_shrink),
             str(nested_growth_file),
+            str(historical_file),
         }
         assert "+37" in cli_table
         assert "-19" in cli_table
@@ -496,20 +507,30 @@ def run_browser_test() -> None:
                     with page.expect_navigation(wait_until="domcontentloaded"):
                         nested_growth_row.get_by_role("link", name="变化详情").click()
                     contribution = page.locator(".contribution-detail")
-                    assert str(nested_growth_root) in contribution.inner_text()
+                    assert contribution.locator("summary .file").inner_text() == str(
+                        nested_growth_root.relative_to(fixture_root)
+                    )
                     first_level_row = contribution.locator("tbody tr").filter(
-                        has_text=str(nested_growth_root / "一级")
+                        has_text=str(
+                            (nested_growth_root / "一级").relative_to(fixture_root)
+                        )
                     )
                     with page.expect_navigation(wait_until="domcontentloaded"):
                         first_level_row.get_by_role("link", name="展开变化").click()
                     contribution = page.locator(".contribution-detail")
                     second_level_row = contribution.locator("tbody tr").filter(
-                        has_text=str(nested_growth_root / "一级" / "二级")
+                        has_text=str(
+                            (nested_growth_root / "一级" / "二级").relative_to(
+                                fixture_root
+                            )
+                        )
                     )
                     with page.expect_navigation(wait_until="domcontentloaded"):
                         second_level_row.get_by_role("link", name="展开变化").click()
                     contribution = page.locator(".contribution-detail")
-                    assert str(nested_growth_file) in contribution.inner_text()
+                    assert str(
+                        nested_growth_file.relative_to(fixture_root)
+                    ) in contribution.inner_text()
                     with page.expect_navigation(wait_until="domcontentloaded"):
                         contribution.get_by_role("link", name="返回增长结果").click()
                     restored_url = urlsplit(page.url)
@@ -524,6 +545,93 @@ def run_browser_test() -> None:
                     assert page.locator("#change-path").input_value() == nested_growth_file.name
                     assert page.locator("#change-direction").input_value() == "growth"
                     print("网页变化详情完成两级下钻，并返回原快照、筛选及增长结果位置。")
+
+                    page.locator("#change-path").fill("")
+                    page.locator("#change-direction").select_option("all")
+                    with page.expect_navigation(wait_until="domcontentloaded"):
+                        page.locator("#change-direction").locator(
+                            "xpath=ancestor::form"
+                        ).locator("button[type=submit]").click()
+
+                    comparison_rows = growth_section.locator(
+                        ".growth-directory-table tbody tr"
+                    ).all()
+                    comparison_row = next(
+                        row
+                        for row in comparison_rows
+                        if row.locator("td.path").inner_text().startswith(
+                            str(comparison_dir)
+                        )
+                    )
+                    with page.expect_navigation(wait_until="domcontentloaded"):
+                        comparison_row.get_by_role("link", name="变化详情").click()
+                    contribution = page.locator(".contribution-detail")
+                    contribution_rows = contribution.locator("tbody tr").all()
+                    unchanged_row = next(
+                        row
+                        for row in contribution_rows
+                        if row.locator("td.path").inner_text()
+                        == str(unchanged_file.relative_to(fixture_root))
+                    )
+                    assert unchanged_row.locator("td").nth(1).inner_text() == "未变化"
+                    shrinking_row = next(
+                        row
+                        for row in contribution_rows
+                        if row.locator("td.path").inner_text()
+                        == str(resized_shrink.relative_to(fixture_root))
+                    )
+                    assert shrinking_row.locator("td").nth(1).inner_text() == "修改"
+                    assert "23 字节" in shrinking_row.inner_text()
+                    assert "7 字节" in shrinking_row.inner_text()
+                    assert "−16 字节" in shrinking_row.inner_text()
+                    with page.expect_navigation(wait_until="domcontentloaded"):
+                        contribution.get_by_role("link", name="返回增长结果").click()
+
+                    historical_rows = growth_section.locator(
+                        ".growth-directory-table tbody tr"
+                    ).all()
+                    historical_row = next(
+                        row
+                        for row in historical_rows
+                        if row.locator("td.path").inner_text().startswith(
+                            str(historical_directory)
+                        )
+                        and row.locator("td").nth(0).inner_text() == "消失"
+                    )
+                    with page.expect_navigation(wait_until="domcontentloaded"):
+                        historical_row.get_by_role("link", name="变化详情").click()
+                    contribution = page.locator(".contribution-detail")
+                    assert contribution.locator("summary").inner_text().endswith(
+                        "浏览器历史目录"
+                    )
+                    historical_child_row = contribution.locator("tbody tr").filter(
+                        has_text="一级"
+                    )
+                    assert historical_child_row.count() == 1
+                    assert "历史目录，当前扫描中已不存在" in historical_child_row.inner_text()
+                    with page.expect_navigation(wait_until="domcontentloaded"):
+                        historical_child_row.get_by_role(
+                            "link", name="展开变化"
+                        ).click()
+                    contribution = page.locator(".contribution-detail")
+                    assert contribution.locator("summary").inner_text().endswith(
+                        "浏览器历史目录/一级"
+                    )
+                    historical_file_row = contribution.locator("tbody tr").filter(
+                        has_text="旧文件.bin"
+                    )
+                    assert historical_file_row.count() == 1
+                    assert historical_file_row.locator("td").nth(1).inner_text() == "删除"
+                    assert "浏览器历史目录/一级/旧文件.bin" in historical_file_row.inner_text()
+                    screenshot_path = os.environ.get(
+                        "SPACEHOUND_GROWTH_DRILLDOWN_SCREENSHOT"
+                    )
+                    if screenshot_path:
+                        Path(screenshot_path).parent.mkdir(parents=True, exist_ok=True)
+                        page.screenshot(path=screenshot_path, full_page=True)
+                    with page.expect_navigation(wait_until="domcontentloaded"):
+                        contribution.get_by_role("link", name="返回增长结果").click()
+                    print("网页变化详情可从历史快照逐层展开已消失的目录。")
 
                     tree_list = page.locator(
                         "#folder-treemap > .treemap-level > .treemap-list"

@@ -31,6 +31,16 @@ pub struct FileChange {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
+pub struct DirectoryEntryChange {
+    pub path: PathBuf,
+    pub kind: &'static str,
+    pub status: &'static str,
+    pub previous_size: Option<u64>,
+    pub current_size: Option<u64>,
+    pub delta: i128,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct GrowthReport {
     pub root: PathBuf,
     pub old_total_bytes: u64,
@@ -216,6 +226,54 @@ pub fn compare(old: &Snapshot, new: &Snapshot) -> io::Result<GrowthReport> {
     })
 }
 
+pub fn directory_entries(report: &GrowthReport, directory: &Path) -> Vec<DirectoryEntryChange> {
+    let mut entries = Vec::new();
+    for change in &report.directories {
+        if change.path.parent() != Some(directory) {
+            continue;
+        }
+        let (previous_size, current_size) = match change.status {
+            "新增" => (None, Some(change.current_size)),
+            "删除" => (Some(change.previous_size), None),
+            _ => (Some(change.previous_size), Some(change.current_size)),
+        };
+        entries.push(DirectoryEntryChange {
+            path: change.path.clone(),
+            kind: "目录",
+            status: change.status,
+            previous_size,
+            current_size,
+            delta: change.delta,
+        });
+    }
+    for change in &report.file_changes {
+        if change.path.parent() != Some(directory) {
+            continue;
+        }
+        let status = match (change.previous_size, change.current_size) {
+            (None, Some(_)) => "新增",
+            (Some(_), None) => "删除",
+            (Some(_), Some(_)) => "修改",
+            (None, None) => continue,
+        };
+        entries.push(DirectoryEntryChange {
+            path: change.path.clone(),
+            kind: "文件",
+            status,
+            previous_size: change.previous_size,
+            current_size: change.current_size,
+            delta: change.delta,
+        });
+    }
+    entries.sort_by(|left, right| {
+        right
+            .delta
+            .cmp(&left.delta)
+            .then_with(|| left.path.cmp(&right.path))
+    });
+    entries
+}
+
 /// Exports every definite file change as a UTF-8 CSV document.
 pub fn changes_csv(report: &GrowthReport) -> String {
     let mut csv = String::from("变化类型,路径,之前大小字节,当前大小字节,变化字节\n");
@@ -334,7 +392,7 @@ fn directory_is_affected(path: &Path, incomplete_directories: &BTreeSet<PathBuf>
 
 #[cfg(test)]
 mod tests {
-    use super::compare;
+    use super::{compare, directory_entries};
     use crate::snapshots::Snapshot;
     use crate::FileEntry;
     use std::path::{Path, PathBuf};
@@ -448,6 +506,189 @@ mod tests {
         assert_eq!(
             report.incomplete_directories,
             vec![PathBuf::from("/scan/a")]
+        );
+    }
+
+    #[test]
+    fn directory_entries_lists_only_direct_changed_children() {
+        let old = snapshot(vec![
+            entry("/scan/parent/growing/old.bin", 5),
+            entry("/scan/parent/removed.bin", 8),
+            entry("/scan/parent/resized.bin", 1),
+            entry("/scan/parent/nested/old.bin", 4),
+            entry("/scan/parent/shrunk.bin", 15),
+        ]);
+        let new = snapshot(vec![
+            entry("/scan/parent/growing/new.bin", 20),
+            entry("/scan/parent/added.bin", 10),
+            entry("/scan/parent/resized.bin", 3),
+            entry("/scan/parent/nested/new.bin", 7),
+            entry("/scan/parent/shrunk.bin", 2),
+        ]);
+
+        let report = compare(&old, &new).unwrap();
+        let entries = directory_entries(&report, Path::new("/scan/parent"));
+
+        assert_eq!(
+            entries
+                .iter()
+                .map(|entry| (
+                    entry.path.as_path(),
+                    entry.kind,
+                    entry.status,
+                    entry.previous_size,
+                    entry.current_size,
+                    entry.delta,
+                ))
+                .collect::<Vec<_>>(),
+            vec![
+                (
+                    Path::new("/scan/parent/growing"),
+                    "目录",
+                    "修改",
+                    Some(5),
+                    Some(20),
+                    15,
+                ),
+                (
+                    Path::new("/scan/parent/added.bin"),
+                    "文件",
+                    "新增",
+                    None,
+                    Some(10),
+                    10,
+                ),
+                (
+                    Path::new("/scan/parent/nested"),
+                    "目录",
+                    "修改",
+                    Some(4),
+                    Some(7),
+                    3,
+                ),
+                (
+                    Path::new("/scan/parent/resized.bin"),
+                    "文件",
+                    "修改",
+                    Some(1),
+                    Some(3),
+                    2,
+                ),
+                (
+                    Path::new("/scan/parent/removed.bin"),
+                    "文件",
+                    "删除",
+                    Some(8),
+                    None,
+                    -8,
+                ),
+                (
+                    Path::new("/scan/parent/shrunk.bin"),
+                    "文件",
+                    "修改",
+                    Some(15),
+                    Some(2),
+                    -13,
+                ),
+            ]
+        );
+    }
+
+    #[test]
+    fn directory_entries_preserves_file_changes_in_a_net_zero_directory() {
+        let old = snapshot(vec![
+            entry("/scan/parent/growing.bin", 3),
+            entry("/scan/parent/shrinking.bin", 9),
+        ]);
+        let new = snapshot(vec![
+            entry("/scan/parent/growing.bin", 7),
+            entry("/scan/parent/shrinking.bin", 5),
+        ]);
+
+        let report = compare(&old, &new).unwrap();
+        let entries = directory_entries(&report, Path::new("/scan/parent"));
+
+        assert_eq!(report.total_delta, 0);
+        assert!(report.directories.is_empty());
+        assert_eq!(
+            entries
+                .iter()
+                .map(|entry| (
+                    entry.path.as_path(),
+                    entry.previous_size,
+                    entry.current_size,
+                    entry.delta,
+                ))
+                .collect::<Vec<_>>(),
+            vec![
+                (Path::new("/scan/parent/growing.bin"), Some(3), Some(7), 4),
+                (
+                    Path::new("/scan/parent/shrinking.bin"),
+                    Some(9),
+                    Some(5),
+                    -4
+                ),
+            ]
+        );
+    }
+
+    #[test]
+    fn directory_entries_handles_empty_snapshots() {
+        let empty = snapshot(Vec::new());
+        let populated = snapshot(vec![entry("/scan/file.bin", 5)]);
+        let unchanged = compare(&empty, &empty).unwrap();
+
+        assert_eq!(unchanged.old_total_bytes, 0);
+        assert_eq!(unchanged.current_total_bytes, 0);
+        assert_eq!(unchanged.total_delta, 0);
+        assert!(directory_entries(&unchanged, Path::new("/scan")).is_empty());
+
+        let added = compare(&empty, &populated).unwrap();
+        let added_entries = directory_entries(&added, Path::new("/scan"));
+        assert_eq!(added.total_delta, 5);
+        assert_eq!(added_entries.len(), 1);
+        assert_eq!(added_entries[0].path, Path::new("/scan/file.bin"));
+        assert_eq!(added_entries[0].previous_size, None);
+        assert_eq!(added_entries[0].current_size, Some(5));
+        assert_eq!(added_entries[0].delta, 5);
+
+        let removed = compare(&populated, &empty).unwrap();
+        let removed_entries = directory_entries(&removed, Path::new("/scan"));
+        assert_eq!(removed.total_delta, -5);
+        assert_eq!(removed_entries.len(), 1);
+        assert_eq!(removed_entries[0].path, Path::new("/scan/file.bin"));
+        assert_eq!(removed_entries[0].previous_size, Some(5));
+        assert_eq!(removed_entries[0].current_size, None);
+        assert_eq!(removed_entries[0].delta, -5);
+    }
+
+    #[test]
+    fn directory_entries_orders_equal_changes_by_path_across_entry_kinds() {
+        let old = snapshot(vec![
+            entry("/scan/d-shrinking.bin", 10),
+            entry("/scan/a-shrinking.bin", 10),
+        ]);
+        let new = snapshot(vec![
+            entry("/scan/b-added.bin", 5),
+            entry("/scan/d-shrinking.bin", 5),
+            entry("/scan/a-added/child.bin", 5),
+            entry("/scan/a-shrinking.bin", 5),
+        ]);
+
+        let report = compare(&old, &new).unwrap();
+        let entries = directory_entries(&report, Path::new("/scan"));
+
+        assert_eq!(
+            entries
+                .iter()
+                .map(|entry| (entry.path.as_path(), entry.delta))
+                .collect::<Vec<_>>(),
+            vec![
+                (Path::new("/scan/a-added"), 5),
+                (Path::new("/scan/b-added.bin"), 5),
+                (Path::new("/scan/a-shrinking.bin"), -5),
+                (Path::new("/scan/d-shrinking.bin"), -5),
+            ]
         );
     }
 

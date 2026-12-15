@@ -277,7 +277,10 @@ enum Command {
         /// 比较结果格式
         #[arg(long, value_enum, value_name = "格式")]
         format: Option<CompareFormat>,
-        /// 将比较结果写入文件；未指定格式时同时导出文件变化 CSV
+        /// 显示该目录的直接变化子项；相对路径或扫描根目录内的绝对路径均可使用，完整文件清单请重新扫描
+        #[arg(long, value_name = "路径")]
+        directory: Option<PathBuf>,
+        /// 将比较结果写入文件；未指定格式时同时导出文件变化 CSV，下钻结果需指定 --format table
         #[arg(short, long, value_name = "文件")]
         output: Option<PathBuf>,
     },
@@ -691,6 +694,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             old_snapshot,
             new_snapshot,
             format,
+            directory,
             output,
             ..
         } => {
@@ -703,6 +707,28 @@ fn main() -> Result<(), Box<dyn Error>> {
                 load_snapshot(&new_snapshot)?
             };
             let comparison = spacehound::growth_compare::compare(&old, &new)?;
+            let directory = directory
+                .as_deref()
+                .map(|directory| {
+                    growth_comparison_directory(&comparison.root, directory, &old, &new)
+                })
+                .transpose()?;
+            if directory.is_some()
+                && matches!(format, Some(CompareFormat::Json | CompareFormat::Csv))
+            {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    "目录下钻仅支持 table 格式，请使用 --format table",
+                )
+                .into());
+            }
+            if directory.is_some() && output.is_some() && format.is_none() {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    "导出目录下钻结果时请显式指定 --format table",
+                )
+                .into());
+            }
             let output = match output {
                 Some(path) if scanning_current_directory => Some(output_path_outside_root(
                     &comparison.root,
@@ -713,7 +739,10 @@ fn main() -> Result<(), Box<dyn Error>> {
             };
             if let Some(format) = format {
                 let rendered = match format {
-                    CompareFormat::Table => growth_comparison_table(&comparison),
+                    CompareFormat::Table => match directory.as_deref() {
+                        Some(directory) => growth_directory_detail_table(&comparison, directory),
+                        None => growth_comparison_table(&comparison),
+                    },
                     CompareFormat::Json => growth_comparison_json(&comparison),
                     CompareFormat::Csv => spacehound::growth_compare::changes_csv(&comparison),
                 };
@@ -723,6 +752,8 @@ fn main() -> Result<(), Box<dyn Error>> {
                 } else {
                     print!("{rendered}");
                 }
+            } else if let Some(directory) = directory.as_deref() {
+                print!("{}", growth_directory_detail_table(&comparison, directory));
             } else {
                 print_growth_comparison(&comparison);
                 if let Some(output) = output {
@@ -1194,6 +1225,11 @@ fn parse_snapshot_json(contents: &str) -> io::Result<spacehound::snapshots::Snap
     let captured_at = json_u64_field(&mut object, "captured_at")?;
     let directories = json_path_array_field(&mut object, "directories")?;
     let incomplete_directories = json_path_array_field(&mut object, "incomplete_directories")?;
+    if !object.contains_key("files") {
+        return Err(invalid_json_snapshot(
+            "快照 JSON 缺少文件清单，无法进行文件变化比较；请使用 scan 重新扫描并生成包含 files 的快照",
+        ));
+    }
     let files = json_array_field(&mut object, "files")?
         .into_iter()
         .map(|value| {
@@ -1722,6 +1758,113 @@ fn default_snapshot_path(root: &Path) -> PathBuf {
 
 fn print_growth_comparison(report: &spacehound::growth_compare::GrowthReport) {
     print!("{}", growth_comparison_table(report));
+}
+
+fn growth_comparison_directory(
+    root: &Path,
+    requested: &Path,
+    previous: &spacehound::snapshots::Snapshot,
+    current: &spacehound::snapshots::Snapshot,
+) -> io::Result<PathBuf> {
+    let relative = if requested.is_absolute() {
+        requested.strip_prefix(root).map_err(|_| {
+            io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "下钻目录必须位于比较结果的扫描根目录内",
+            )
+        })?
+    } else {
+        requested
+    };
+
+    let mut directory = root.to_path_buf();
+    for component in relative.components() {
+        match component {
+            std::path::Component::CurDir => {}
+            std::path::Component::Normal(name) => directory.push(name),
+            std::path::Component::ParentDir => {
+                if !directory.pop() || !directory.starts_with(root) {
+                    return Err(io::Error::new(
+                        io::ErrorKind::InvalidInput,
+                        "下钻目录必须位于比较结果的扫描根目录内",
+                    ));
+                }
+            }
+            std::path::Component::Prefix(_) | std::path::Component::RootDir => {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    "下钻目录必须位于比较结果的扫描根目录内",
+                ));
+            }
+        }
+    }
+
+    if !directory.starts_with(root) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "下钻目录必须位于比较结果的扫描根目录内",
+        ));
+    }
+    if directory != root
+        && !previous.directories.contains(&directory)
+        && !current.directories.contains(&directory)
+    {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            format!("比较快照中不存在该目录：{}", requested.display()),
+        ));
+    }
+
+    Ok(directory)
+}
+
+fn growth_directory_detail_table(
+    report: &spacehound::growth_compare::GrowthReport,
+    directory: &Path,
+) -> String {
+    let mut output = String::new();
+    let relative_directory = directory.strip_prefix(&report.root).unwrap_or(directory);
+    let display_directory = if relative_directory.as_os_str().is_empty() {
+        ".".to_owned()
+    } else {
+        relative_directory.display().to_string()
+    };
+    let _ = writeln!(output, "目录变化详情：{display_directory}");
+
+    let entries = spacehound::growth_compare::directory_entries(report, directory);
+    if entries.is_empty() {
+        let _ = writeln!(
+            output,
+            "  （快照中没有该目录的直接变化项；如需完整文件清单，请使用 scan 重新扫描）"
+        );
+        return output;
+    }
+
+    let _ = writeln!(
+        output,
+        "  {:<4}  {:<6}  {:>16}  {:>16}  {:>14}  路径",
+        "类型", "状态", "之前大小（字节）", "当前大小（字节）", "变化（字节）"
+    );
+    for entry in entries {
+        let relative_path = entry.path.strip_prefix(&report.root).unwrap_or(&entry.path);
+        let previous_size = entry
+            .previous_size
+            .map_or_else(|| "—".to_owned(), |size| size.to_string());
+        let current_size = entry
+            .current_size
+            .map_or_else(|| "—".to_owned(), |size| size.to_string());
+        let _ = writeln!(
+            output,
+            "  {:<4}  {:<6}  {:>16}  {:>16}  {:>+14}  {}",
+            entry.kind,
+            entry.status,
+            previous_size,
+            current_size,
+            entry.delta,
+            relative_path.display()
+        );
+    }
+    output
 }
 
 fn growth_comparison_table(report: &spacehound::growth_compare::GrowthReport) -> String {
@@ -2617,5 +2760,16 @@ mod tests {
             parse_snapshot_json(&legacy).unwrap().files[0].allocated_size,
             None
         );
+    }
+
+    #[test]
+    fn json_snapshot_without_files_requests_a_rescan() {
+        let json =
+            r#"{"root":"/scan/root","captured_at":1,"directories":[],"incomplete_directories":[]}"#;
+
+        let error = parse_snapshot_json(json).unwrap_err();
+
+        assert!(error.to_string().contains("缺少文件清单"));
+        assert!(error.to_string().contains("scan 重新扫描"));
     }
 }

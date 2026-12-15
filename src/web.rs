@@ -950,11 +950,12 @@ fn render_comparison_page(
         Some(value) => {
             let path = Path::new(value);
             if path.starts_with(root)
-                && report.directories.iter().any(|directory| directory == path)
+                && (snapshot_contains_directory(options.previous, path)
+                    || snapshot_contains_directory(options.current, path))
             {
                 (Some(path), None)
             } else {
-                (None, Some("目录详情路径不属于本次扫描的目录。"))
+                (None, Some("目录详情路径不属于所选快照中的目录。"))
             }
         }
         None => (None, None),
@@ -978,6 +979,22 @@ fn render_comparison_page(
             age_now: options.age_now,
         },
     )
+}
+
+fn snapshot_contains_directory(snapshot: &Snapshot, path: &Path) -> bool {
+    path == snapshot.root
+        || snapshot
+            .directories
+            .iter()
+            .any(|directory| directory == path)
+        || snapshot
+            .directories
+            .iter()
+            .any(|directory| directory != path && directory.starts_with(path))
+        || snapshot
+            .files
+            .iter()
+            .any(|file| file.path != path && file.path.starts_with(path))
 }
 
 fn load_named_pair(
@@ -2746,6 +2763,7 @@ fn render_growth(
             options.selected_new,
             options.filters,
             change_dir,
+            options.directory_snapshots,
         );
     }
     if !growth.incomplete_directories.is_empty() {
@@ -2759,10 +2777,25 @@ fn render_growth(
         html.push_str("</ul></div>");
     }
 
+    let directory_matches_path = |directory: &Path| {
+        options.filters.path.is_empty()
+            || directory
+                .display()
+                .to_string()
+                .to_lowercase()
+                .contains(&options.filters.path.to_lowercase())
+            || growth
+                .file_changes
+                .iter()
+                .any(|change| change.path.starts_with(directory))
+    };
     let mut growing: Vec<_> = directory_changes
         .iter()
         .filter(|change| {
-            change.path != growth.root && (change.delta > 0 || change.status == "新增")
+            change.path != growth.root
+                && (change.delta > 0 || change.status == "新增")
+                && options.filters.direction != GrowthDirection::Shrink
+                && directory_matches_path(&change.path)
         })
         .collect();
     growing.sort_by(|left, right| {
@@ -2774,7 +2807,10 @@ fn render_growth(
     let mut shrinking: Vec<_> = directory_changes
         .iter()
         .filter(|change| {
-            change.path != growth.root && (change.delta < 0 || change.status == "消失")
+            change.path != growth.root
+                && (change.delta < 0 || change.status == "消失")
+                && options.filters.direction != GrowthDirection::Growth
+                && directory_matches_path(&change.path)
         })
         .collect();
     shrinking.sort_by(|left, right| {
@@ -2785,7 +2821,11 @@ fn render_growth(
     let mut unchanged: Vec<_> = directory_changes
         .iter()
         .filter(|change| {
-            change.path != growth.root && change.delta == 0 && change.status == "仍存在"
+            change.path != growth.root
+                && change.delta == 0
+                && change.status == "仍存在"
+                && options.filters.direction == GrowthDirection::All
+                && directory_matches_path(&change.path)
         })
         .collect();
     unchanged.sort_by(|left, right| left.path.cmp(&right.path));
@@ -2824,9 +2864,8 @@ fn render_growth(
     if growth.new_files.is_empty() {
         html.push_str("<p class=\"muted\">没有新增文件。</p>");
     } else {
-        html.push_str("<table class=\"file-change-table\" data-order=\"desc\"><thead><tr><th><button class=\"sort-by-delta\" type=\"button\">变化字节 ↓</button></th><th>完整路径</th><th>当前位置</th></tr></thead><tbody>");
+        html.push_str("<table class=\"file-change-table\" data-order=\"desc\"><thead><tr><th><button class=\"sort-by-delta\" type=\"button\">变化字节 ↓</button></th><th>完整路径</th><th>当前位置与目录变化</th></tr></thead><tbody>");
         for file in &growth.new_files {
-            let parent = file.path.parent().unwrap_or(&growth.root);
             html.push_str(&format!(
                 "<tr data-delta=\"{}\"><td>{}（{} 字节）</td><td class=\"path\">{}</td><td>",
                 file.size,
@@ -2834,15 +2873,15 @@ fn render_growth(
                 file.size,
                 escape(&file.path.display().to_string())
             ));
-            if report.directories.iter().any(|path| path == parent) {
-                let target = directory_anchor(parent, report);
-                html.push_str(&format!(
-                    "<a class=\"location-link\" href=\"#{}\" data-target=\"{}\">展开目录</a>",
-                    target, target
-                ));
-            } else {
-                html.push_str("<span class=\"muted\">（当前目录已不存在，无法展开）</span>");
-            }
+            render_file_directory_actions(
+                html,
+                &file.path,
+                &growth.root,
+                report,
+                options.selected_old,
+                options.selected_new,
+                options.filters,
+            );
             html.push_str("</td></tr>");
         }
         html.push_str("</tbody></table>");
@@ -2854,7 +2893,16 @@ fn render_growth(
         .filter(|change| change.previous_size.is_some() && change.current_size.is_none())
         .collect::<Vec<_>>();
     html.push_str("<h3 style=\"margin-top:16px\">已删除文件</h3>");
-    render_file_changes(html, &deleted_files, "删除");
+    render_file_changes(
+        html,
+        &deleted_files,
+        "删除",
+        &growth.root,
+        report,
+        options.selected_old,
+        options.selected_new,
+        options.filters,
+    );
 
     let resized_files = growth
         .file_changes
@@ -2862,7 +2910,16 @@ fn render_growth(
         .filter(|change| change.previous_size.is_some() && change.current_size.is_some())
         .collect::<Vec<_>>();
     html.push_str("<h3 style=\"margin-top:16px\">大小发生变化的文件</h3>");
-    render_file_changes(html, &resized_files, "大小变化");
+    render_file_changes(
+        html,
+        &resized_files,
+        "大小变化",
+        &growth.root,
+        report,
+        options.selected_old,
+        options.selected_new,
+        options.filters,
+    );
     html.push_str("</section>");
 }
 
@@ -2870,15 +2927,20 @@ fn render_file_changes(
     html: &mut String,
     changes: &[&growth_compare::FileChange],
     empty_label: &str,
+    root: &Path,
+    report: &ScanReport,
+    selected_old: Option<&str>,
+    selected_new: Option<&str>,
+    filters: &GrowthFilters,
 ) {
     if changes.is_empty() {
         html.push_str(&format!("<p class=\"muted\">没有{empty_label}文件。</p>"));
         return;
     }
-    html.push_str("<table class=\"file-change-table\" data-order=\"desc\"><thead><tr><th>之前大小</th><th>当前大小</th><th><button class=\"sort-by-delta\" type=\"button\">变化字节 ↓</button></th><th>完整路径</th></tr></thead><tbody>");
+    html.push_str("<table class=\"file-change-table\" data-order=\"desc\"><thead><tr><th>之前大小</th><th>当前大小</th><th><button class=\"sort-by-delta\" type=\"button\">变化字节 ↓</button></th><th>完整路径</th><th>所在目录变化</th></tr></thead><tbody>");
     for change in changes {
         html.push_str(&format!(
-            "<tr data-delta=\"{}\"><td>{}</td><td>{}</td><td class=\"{}\">{}</td><td class=\"path\">{}</td></tr>",
+            "<tr data-delta=\"{}\"><td>{}</td><td>{}</td><td class=\"{}\">{}</td><td class=\"path\">{}</td><td>",
             change.delta,
             change
                 .previous_size
@@ -2896,8 +2958,48 @@ fn render_file_changes(
             format_delta(change.delta),
             escape(&change.path.display().to_string())
         ));
+        render_file_directory_actions(
+            html,
+            &change.path,
+            root,
+            report,
+            selected_old,
+            selected_new,
+            filters,
+        );
+        html.push_str("</td></tr>");
     }
     html.push_str("</tbody></table>");
+}
+
+fn render_file_directory_actions(
+    html: &mut String,
+    file: &Path,
+    root: &Path,
+    report: &ScanReport,
+    selected_old: Option<&str>,
+    selected_new: Option<&str>,
+    filters: &GrowthFilters,
+) {
+    let parent = file.parent().unwrap_or(root);
+    if report.directories.iter().any(|path| path == parent) {
+        let target = directory_anchor(parent, report);
+        html.push_str(&format!(
+            "<a class=\"location-link\" href=\"#{}\" data-target=\"{}\">展开目录</a> ",
+            target, target
+        ));
+    } else {
+        html.push_str("<span class=\"muted\">（当前目录已不存在，无法展开）</span> ");
+    }
+    html.push_str(&format!(
+        "<a href=\"{}\">查看目录变化</a>",
+        escape(&growth_navigation_url(
+            selected_old,
+            selected_new,
+            filters,
+            Some(parent),
+        ))
+    ));
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -3039,8 +3141,14 @@ fn render_directory_changes(
             ));
         } else {
             html.push_str(&format!(
-                "{} <span class=\"muted\">（当前扫描中目录已不存在，无法展开）</span>",
-                escape(&change.path.display().to_string())
+                "{} <span class=\"muted\">（当前扫描中目录已不存在，无法展开）</span> <a href=\"{}\">变化详情</a>",
+                escape(&change.path.display().to_string()),
+                escape(&growth_navigation_url(
+                    selected_old,
+                    selected_new,
+                    filters,
+                    Some(&change.path),
+                ))
             ));
         }
         html.push_str("</td></tr>");
@@ -3056,92 +3164,171 @@ fn render_directory_contribution_detail(
     selected_new: Option<&str>,
     filters: &GrowthFilters,
     directory: &Path,
+    directory_snapshots: Option<(&Snapshot, &Snapshot)>,
 ) {
-    let mut items = Vec::new();
-    for change in &growth.directories {
-        if change.path.parent() != Some(directory) {
-            continue;
+    let mut items = growth_compare::directory_entries(growth, directory);
+    if let Some((previous, current)) = directory_snapshots {
+        let mut included = items
+            .iter()
+            .map(|item| item.path.clone())
+            .collect::<BTreeSet<_>>();
+        let incomplete = previous
+            .incomplete_directories
+            .iter()
+            .chain(&current.incomplete_directories)
+            .cloned()
+            .collect::<BTreeSet<_>>();
+
+        let previous_directory_sizes = snapshot_directory_sizes(previous);
+        let current_directory_sizes = snapshot_directory_sizes(current);
+        let child_directories = previous_directory_sizes
+            .keys()
+            .chain(current_directory_sizes.keys())
+            .filter(|path| path.parent() == Some(directory))
+            .cloned()
+            .collect::<BTreeSet<_>>();
+        for path in child_directories {
+            if included.contains(&path) || directory_is_affected(&path, &incomplete) {
+                continue;
+            }
+            let previous_size = previous_directory_sizes.get(&path).copied();
+            let current_size = current_directory_sizes.get(&path).copied();
+            if let Some(item) =
+                directory_entry_from_sizes(path, "目录", previous_size, current_size)
+            {
+                included.insert(item.path.clone());
+                items.push(item);
+            }
         }
-        let (previous_size, current_size) = match change.status {
-            "新增" => (None, Some(change.current_size)),
-            "删除" => (Some(change.previous_size), None),
-            _ => (Some(change.previous_size), Some(change.current_size)),
-        };
-        items.push((
-            change.path.as_path(),
-            "目录",
-            change.status,
-            previous_size,
-            current_size,
-            change.delta,
-        ));
-    }
-    for change in &growth.file_changes {
-        if change.path.parent() != Some(directory) {
-            continue;
+
+        let previous_files = previous
+            .files
+            .iter()
+            .filter(|file| file.path.parent() == Some(directory))
+            .map(|file| (file.path.as_path(), file.size))
+            .collect::<BTreeMap<_, _>>();
+        let current_files = current
+            .files
+            .iter()
+            .filter(|file| file.path.parent() == Some(directory))
+            .map(|file| (file.path.as_path(), file.size))
+            .collect::<BTreeMap<_, _>>();
+        let child_files = previous_files
+            .keys()
+            .chain(current_files.keys())
+            .map(|path| (*path).to_path_buf())
+            .collect::<BTreeSet<_>>();
+        for path in child_files {
+            if included.contains(&path)
+                || incomplete
+                    .iter()
+                    .any(|incomplete| path.starts_with(incomplete))
+            {
+                continue;
+            }
+            let previous_size = previous_files.get(path.as_path()).copied();
+            let current_size = current_files.get(path.as_path()).copied();
+            if let Some(item) =
+                directory_entry_from_sizes(path, "文件", previous_size, current_size)
+            {
+                included.insert(item.path.clone());
+                items.push(item);
+            }
         }
-        let status = match (change.previous_size, change.current_size) {
-            (None, Some(_)) => "新增",
-            (Some(_), None) => "删除",
-            (Some(_), Some(_)) => "修改",
-            (None, None) => continue,
-        };
-        items.push((
-            change.path.as_path(),
-            "文件",
-            status,
-            change.previous_size,
-            change.current_size,
-            change.delta,
-        ));
     }
     items.sort_by(|left, right| {
         right
-            .5
+            .delta
             .unsigned_abs()
-            .cmp(&left.5.unsigned_abs())
-            .then_with(|| left.0.cmp(right.0))
+            .cmp(&left.delta.unsigned_abs())
+            .then_with(|| left.path.cmp(&right.path))
     });
 
     let back_url = growth_navigation_url(selected_old, selected_new, filters, None);
     html.push_str(&format!(
         "<details class=\"contribution-detail\" open><summary><strong>目录变化详情</strong> <span class=\"file\">{}</span></summary><p><a href=\"{}\">返回增长结果</a></p>",
-        escape(&directory.display().to_string()),
+        escape(&relative_snapshot_path(&growth.root, directory)),
         escape(&back_url)
     ));
+    if directory_snapshots.is_some_and(|(previous, _)| previous.directories.is_empty()) {
+        html.push_str("<p class=\"muted\">旧快照未保存目录清单，空目录无法从文件路径中恢复。</p>");
+    }
     if items.is_empty() {
-        html.push_str("<p class=\"muted\">此目录没有直接子项变化。</p></details>");
+        html.push_str("<p class=\"muted\">此目录没有可显示的直接子项。</p></details>");
         return;
     }
     html.push_str("<table><thead><tr><th>类型</th><th>状态</th><th>之前大小</th><th>当前大小</th><th>变化</th><th>直接子项</th></tr></thead><tbody>");
-    for (path, kind, status, previous_size, current_size, delta) in items {
+    for item in items {
         html.push_str(&format!(
-            "<tr><td>{kind}</td><td>{status}</td><td>{}</td><td>{}</td><td class=\"{}\">{}</td><td class=\"path\">",
-            display_optional_size(previous_size),
-            display_optional_size(current_size),
-            if delta >= 0 { "delta-up" } else { "delta-down" },
-            format_delta(delta)
+            "<tr><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td class=\"{}\">{}</td><td class=\"path\">",
+            item.kind,
+            item.status,
+            display_optional_size(item.previous_size),
+            display_optional_size(item.current_size),
+            if item.delta >= 0 { "delta-up" } else { "delta-down" },
+            format_delta(item.delta)
         ));
-        if kind == "目录" && report.directories.iter().any(|current| current == path) {
-            let anchor = directory_anchor(path, report);
-            html.push_str(&format!(
-                "<a class=\"location-link\" href=\"#{}\" data-target=\"{}\">{}</a> <a href=\"{}\">展开变化</a>",
-                anchor,
-                anchor,
-                escape(&path.display().to_string()),
-                escape(&growth_navigation_url(
-                    selected_old,
-                    selected_new,
-                    filters,
-                    Some(path),
-                ))
-            ));
+        let path_display = relative_snapshot_path(&growth.root, &item.path);
+        if item.kind == "目录" {
+            let change_url =
+                growth_navigation_url(selected_old, selected_new, filters, Some(&item.path));
+            if report
+                .directories
+                .iter()
+                .any(|current| current == &item.path)
+            {
+                let anchor = directory_anchor(&item.path, report);
+                html.push_str(&format!(
+                    "<a class=\"location-link\" href=\"#{}\" data-target=\"{}\">{}</a> <a href=\"{}\">展开变化</a>",
+                    anchor,
+                    anchor,
+                    escape(&path_display),
+                    escape(&change_url)
+                ));
+            } else {
+                html.push_str(&format!(
+                    "{} <span class=\"muted\">（历史目录，当前扫描中已不存在）</span> <a href=\"{}\">展开变化</a>",
+                    escape(&path_display),
+                    escape(&change_url)
+                ));
+            }
         } else {
-            html.push_str(&escape(&path.display().to_string()));
+            html.push_str(&escape(&path_display));
         }
         html.push_str("</td></tr>");
     }
     html.push_str("</tbody></table></details>");
+}
+
+fn directory_entry_from_sizes(
+    path: PathBuf,
+    kind: &'static str,
+    previous_size: Option<u64>,
+    current_size: Option<u64>,
+) -> Option<growth_compare::DirectoryEntryChange> {
+    let status = match (previous_size, current_size) {
+        (None, Some(_)) => "新增",
+        (Some(_), None) => "删除",
+        (Some(previous), Some(current)) if previous == current => "未变化",
+        (Some(_), Some(_)) => "修改",
+        (None, None) => return None,
+    };
+    Some(growth_compare::DirectoryEntryChange {
+        path,
+        kind,
+        status,
+        previous_size,
+        current_size,
+        delta: i128::from(current_size.unwrap_or(0)) - i128::from(previous_size.unwrap_or(0)),
+    })
+}
+
+fn relative_snapshot_path(root: &Path, path: &Path) -> String {
+    match path.strip_prefix(root) {
+        Ok(relative) if relative.as_os_str().is_empty() => ".".to_owned(),
+        Ok(relative) => relative.display().to_string(),
+        Err(_) => path.display().to_string(),
+    }
 }
 
 fn display_optional_size(size: Option<u64>) -> String {

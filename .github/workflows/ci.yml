@@ -42,6 +42,17 @@ jobs:
         run: cargo test --all --locked
       - name: 构建
         run: cargo build --locked --bin spacehound
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.x"
+      - name: 安装网页冒烟测试依赖
+        run: |
+          python -m pip install playwright
+          python -m playwright install --with-deps chromium
+      - name: 网页浏览器冒烟验证
+        run: python3 tests/web_browser_smoke.py
+      - name: 增长文件下钻实跑
+        run: bash scripts/smoke_growth_file_drilldown.sh --screenshot "$RUNNER_TEMP/growth-file-drilldown.png"
       - name: 快照比较 Python 冒烟验证
         run: python3 scripts/smoke_snapshot_compare.py --binary target/debug/spacehound
       - name: 重复文件 Python 冒烟验证
