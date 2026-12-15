@@ -75,6 +75,24 @@ enum DirectoryUsageSortBy {
     Path,
 }
 
+#[derive(Clone, Copy, Debug, Default, ValueEnum)]
+enum DirectoryCompareStatus {
+    #[default]
+    All,
+    Added,
+    Removed,
+    Changed,
+    MetadataOnly,
+    Unreadable,
+}
+
+#[derive(Clone, Copy, Debug, Default, ValueEnum)]
+enum DirectoryCompareFormat {
+    #[default]
+    Table,
+    Json,
+}
+
 #[derive(Debug, Parser)]
 #[command(
     name = "spacehound",
@@ -301,6 +319,30 @@ enum Command {
         #[arg(long, value_enum, value_name = "格式")]
         format: Option<CompareFormat>,
         /// 将比较结果写入文件；未指定格式时同时导出文件变化 CSV
+        #[arg(short, long, value_name = "文件")]
+        output: Option<PathBuf>,
+    },
+    /// 直接比较两个目录中的文件内容和元数据
+    #[command(
+        disable_help_flag = true,
+        help_template = "{before-help}{about-with-newline}用法：{usage}\n\n参数：\n{positionals}\n\n选项：\n{options}{after-help}"
+    )]
+    CompareDirs {
+        #[command(flatten)]
+        _help: HelpFlags,
+        /// 基准目录
+        #[arg(value_name = "基准目录")]
+        old_root: PathBuf,
+        /// 待比较目录
+        #[arg(value_name = "待比较目录")]
+        new_root: PathBuf,
+        /// 结果筛选状态
+        #[arg(long, value_enum, default_value_t = DirectoryCompareStatus::All, value_name = "状态")]
+        status: DirectoryCompareStatus,
+        /// 输出格式
+        #[arg(long, value_enum, default_value_t = DirectoryCompareFormat::Table, value_name = "格式")]
+        format: DirectoryCompareFormat,
+        /// 将比较结果写入文件；输出文件必须位于两个目录之外
         #[arg(short, long, value_name = "文件")]
         output: Option<PathBuf>,
     },
@@ -809,6 +851,32 @@ fn main() -> Result<(), Box<dyn Error>> {
                     )?;
                     println!("\n变化清单已导出：{}", output.display());
                 }
+            }
+        }
+        Command::CompareDirs {
+            old_root,
+            new_root,
+            status,
+            format,
+            output,
+            ..
+        } => {
+            let old_root = fs::canonicalize(old_root)?;
+            let new_root = fs::canonicalize(new_root)?;
+            let comparison = spacehound::directory_compare::compare(&old_root, &new_root)?;
+            let rendered = match format {
+                DirectoryCompareFormat::Table => directory_comparison_table(&comparison, status),
+                DirectoryCompareFormat::Json => directory_comparison_json(&comparison, status),
+            };
+            if let Some(output) = output {
+                let output =
+                    output_path_outside_root(&comparison.old_root, &output, "目录比较结果")?;
+                let output =
+                    output_path_outside_root(&comparison.new_root, &output, "目录比较结果")?;
+                write_output_atomically(&output, &rendered)?;
+                println!("目录比较结果已写入：{}", output.display());
+            } else {
+                print!("{rendered}");
             }
         }
         Command::Candidates { path, output, .. } => {
@@ -1718,20 +1786,25 @@ fn parse_file_age_filters(
 
 fn write_cleaning_manifest(root: &Path, output: &Path, manifest: &str) -> io::Result<PathBuf> {
     let output = output_path_outside_root(root, output, "清理清单")?;
+    write_output_atomically(&output, manifest)?;
+    Ok(output)
+}
+
+fn write_output_atomically(output: &Path, contents: &str) -> io::Result<()> {
     let parent = output.parent().unwrap_or_else(|| Path::new("."));
     let timestamp = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|duration| duration.as_nanos())
         .unwrap_or_default();
     let temporary = parent.join(format!(
-        ".spacehound-cleaning-manifest-{}-{timestamp}.tmp",
+        ".spacehound-output-{}-{timestamp}.tmp",
         std::process::id()
     ));
     let mut file = OpenOptions::new()
         .write(true)
         .create_new(true)
         .open(&temporary)?;
-    if let Err(error) = file.write_all(manifest.as_bytes()) {
+    if let Err(error) = file.write_all(contents.as_bytes()) {
         drop(file);
         let _ = fs::remove_file(&temporary);
         return Err(error);
@@ -1739,25 +1812,25 @@ fn write_cleaning_manifest(root: &Path, output: &Path, manifest: &str) -> io::Re
     drop(file);
 
     #[cfg(windows)]
-    let rename_result = replace_manifest_output(&temporary, &output);
+    let rename_result = replace_output(&temporary, output);
     #[cfg(not(windows))]
-    let rename_result = fs::rename(&temporary, &output);
+    let rename_result = fs::rename(&temporary, output);
 
     if let Err(error) = rename_result {
         let _ = fs::remove_file(&temporary);
         return Err(error);
     }
-    Ok(output)
+    Ok(())
 }
 
 #[cfg(windows)]
-fn replace_manifest_output(temporary: &Path, output: &Path) -> io::Result<()> {
+fn replace_output(temporary: &Path, output: &Path) -> io::Result<()> {
     match fs::symlink_metadata(output) {
         Err(error) if error.kind() == io::ErrorKind::NotFound => fs::rename(temporary, output),
         Err(error) => Err(error),
         Ok(metadata) if !metadata.is_file() => Err(io::Error::new(
             io::ErrorKind::InvalidInput,
-            "清单输出路径必须是普通文件",
+            "输出路径必须是普通文件",
         )),
         Ok(_) => {
             let backup = temporary.with_extension("previous");
@@ -1768,7 +1841,7 @@ fn replace_manifest_output(temporary: &Path, output: &Path) -> io::Result<()> {
                     Err(restore_error) => Err(io::Error::new(
                         replace_error.kind(),
                         format!(
-                            "替换清单失败，同时恢复旧清单失败。旧清单保存在 {}。错误分别为 {replace_error}，{restore_error}",
+                            "替换输出文件失败，同时恢复旧文件失败。旧文件保存在 {}。错误分别为 {replace_error}，{restore_error}",
                             backup.display()
                         ),
                     )),
@@ -1980,6 +2053,231 @@ fn growth_comparison_json(report: &spacehound::growth_compare::GrowthReport) -> 
     let _ = writeln!(output, "  ]");
     let _ = writeln!(output, "}}");
     output
+}
+
+fn directory_comparison_table(
+    report: &spacehound::directory_compare::DirectoryCompareReport,
+    status: DirectoryCompareStatus,
+) -> String {
+    let mut output = String::new();
+    let _ = writeln!(output, "基准目录：{}", report.old_root.display());
+    let _ = writeln!(output, "待比较目录：{}", report.new_root.display());
+    let _ = writeln!(
+        output,
+        "\n变化汇总（状态：{}）：",
+        directory_compare_status_label(status)
+    );
+
+    let mut total = 0;
+    if matches!(
+        status,
+        DirectoryCompareStatus::All | DirectoryCompareStatus::Added
+    ) {
+        let _ = writeln!(output, "  新增：{}", report.added.len());
+        total += report.added.len();
+    }
+    if matches!(
+        status,
+        DirectoryCompareStatus::All | DirectoryCompareStatus::Removed
+    ) {
+        let _ = writeln!(output, "  删除：{}", report.removed.len());
+        total += report.removed.len();
+    }
+    if matches!(
+        status,
+        DirectoryCompareStatus::All | DirectoryCompareStatus::Changed
+    ) {
+        let _ = writeln!(output, "  内容变化：{}", report.content_changed.len());
+        total += report.content_changed.len();
+    }
+    if matches!(
+        status,
+        DirectoryCompareStatus::All | DirectoryCompareStatus::MetadataOnly
+    ) {
+        let _ = writeln!(output, "  仅元数据变化：{}", report.metadata_only.len());
+        total += report.metadata_only.len();
+    }
+    if matches!(
+        status,
+        DirectoryCompareStatus::All | DirectoryCompareStatus::Unreadable
+    ) {
+        let _ = writeln!(output, "  无法读取：{}", report.unreadable.len());
+        total += report.unreadable.len();
+    }
+    let _ = writeln!(output, "  合计：{}", total);
+
+    if matches!(
+        status,
+        DirectoryCompareStatus::All | DirectoryCompareStatus::Added
+    ) {
+        append_directory_compare_paths(&mut output, "新增文件", &report.added);
+    }
+    if matches!(
+        status,
+        DirectoryCompareStatus::All | DirectoryCompareStatus::Removed
+    ) {
+        append_directory_compare_paths(&mut output, "已删除文件", &report.removed);
+    }
+    if matches!(
+        status,
+        DirectoryCompareStatus::All | DirectoryCompareStatus::Changed
+    ) {
+        append_directory_compare_paths(&mut output, "内容变化文件", &report.content_changed);
+    }
+    if matches!(
+        status,
+        DirectoryCompareStatus::All | DirectoryCompareStatus::MetadataOnly
+    ) {
+        append_directory_compare_paths(&mut output, "仅元数据变化文件", &report.metadata_only);
+    }
+    if matches!(
+        status,
+        DirectoryCompareStatus::All | DirectoryCompareStatus::Unreadable
+    ) {
+        let _ = writeln!(output, "\n无法读取的文件或目录：");
+        if report.unreadable.is_empty() {
+            let _ = writeln!(output, "  （无）");
+        } else {
+            for unreadable in &report.unreadable {
+                let side = match unreadable.side.as_str() {
+                    "old" => "基准目录",
+                    "new" => "待比较目录",
+                    _ => unreadable.side.as_str(),
+                };
+                let _ = writeln!(
+                    output,
+                    "  {}（{}侧：{}）",
+                    unreadable.path.display(),
+                    side,
+                    unreadable.error
+                );
+            }
+        }
+    }
+    output
+}
+
+fn append_directory_compare_paths(output: &mut String, label: &str, paths: &[PathBuf]) {
+    let _ = writeln!(output, "\n{label}：");
+    if paths.is_empty() {
+        let _ = writeln!(output, "  （无）");
+    } else {
+        for path in paths {
+            let _ = writeln!(output, "  {}", path.display());
+        }
+    }
+}
+
+fn directory_comparison_json(
+    report: &spacehound::directory_compare::DirectoryCompareReport,
+    status: DirectoryCompareStatus,
+) -> String {
+    let added = if matches!(
+        status,
+        DirectoryCompareStatus::All | DirectoryCompareStatus::Added
+    ) {
+        report.added.as_slice()
+    } else {
+        &[][..]
+    };
+    let removed = if matches!(
+        status,
+        DirectoryCompareStatus::All | DirectoryCompareStatus::Removed
+    ) {
+        report.removed.as_slice()
+    } else {
+        &[][..]
+    };
+    let content_changed = if matches!(
+        status,
+        DirectoryCompareStatus::All | DirectoryCompareStatus::Changed
+    ) {
+        report.content_changed.as_slice()
+    } else {
+        &[][..]
+    };
+    let metadata_only = if matches!(
+        status,
+        DirectoryCompareStatus::All | DirectoryCompareStatus::MetadataOnly
+    ) {
+        report.metadata_only.as_slice()
+    } else {
+        &[][..]
+    };
+    let unreadable = if matches!(
+        status,
+        DirectoryCompareStatus::All | DirectoryCompareStatus::Unreadable
+    ) {
+        report.unreadable.as_slice()
+    } else {
+        &[][..]
+    };
+
+    let mut output = String::new();
+    let _ = writeln!(output, "{{");
+    let _ = writeln!(
+        output,
+        "  \"old_root\": {},",
+        json_string(&report.old_root.display().to_string())
+    );
+    let _ = writeln!(
+        output,
+        "  \"new_root\": {},",
+        json_string(&report.new_root.display().to_string())
+    );
+    append_directory_compare_json_paths(&mut output, "added", added, true);
+    append_directory_compare_json_paths(&mut output, "removed", removed, true);
+    append_directory_compare_json_paths(&mut output, "content_changed", content_changed, true);
+    append_directory_compare_json_paths(&mut output, "metadata_only", metadata_only, true);
+    let _ = writeln!(output, "  \"unreadable\": [");
+    for (index, file) in unreadable.iter().enumerate() {
+        let comma = if index + 1 == unreadable.len() {
+            ""
+        } else {
+            ","
+        };
+        let _ = writeln!(
+            output,
+            "    {{\"path\": {}, \"side\": {}, \"error\": {}}}{}",
+            json_string(&file.path.display().to_string()),
+            json_string(&file.side),
+            json_string(&file.error),
+            comma
+        );
+    }
+    let _ = writeln!(output, "  ]");
+    let _ = writeln!(output, "}}");
+    output
+}
+
+fn append_directory_compare_json_paths(
+    output: &mut String,
+    name: &str,
+    paths: &[PathBuf],
+    comma_after: bool,
+) {
+    let _ = writeln!(output, "  \"{name}\": [");
+    for (index, path) in paths.iter().enumerate() {
+        let comma = if index + 1 == paths.len() { "" } else { "," };
+        let _ = writeln!(
+            output,
+            "    {}{}",
+            json_string(&path.display().to_string()),
+            comma
+        );
+    }
+    let _ = writeln!(output, "  ]{}", if comma_after { "," } else { "" });
+}
+
+fn directory_compare_status_label(status: DirectoryCompareStatus) -> &'static str {
+    match status {
+        DirectoryCompareStatus::All => "全部",
+        DirectoryCompareStatus::Added => "新增",
+        DirectoryCompareStatus::Removed => "删除",
+        DirectoryCompareStatus::Changed => "内容变化",
+        DirectoryCompareStatus::MetadataOnly => "仅元数据变化",
+        DirectoryCompareStatus::Unreadable => "无法读取",
+    }
 }
 
 fn json_optional_u64(value: Option<u64>) -> String {
