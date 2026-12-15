@@ -40,6 +40,21 @@ def build_binary() -> Path:
     return binary
 
 
+def resolve_binary(configured: Path) -> Path:
+    path = configured.expanduser()
+    if path.is_absolute():
+        return path.resolve()
+
+    candidates = [Path.cwd() / path, REPOSITORY_ROOT / path]
+    if path.parts and path.parts[0] == "target":
+        candidates.append(target_directory().joinpath(*path.parts[1:]))
+
+    for candidate in candidates:
+        if candidate.is_file():
+            return candidate.resolve()
+    return candidates[0].resolve()
+
+
 def run_cli(binary: Path, *arguments: object) -> str:
     command = [str(binary), *(str(argument) for argument in arguments)]
     result = subprocess.run(
@@ -71,7 +86,7 @@ def main() -> None:
         help="使用指定的 Spacehound 可执行文件，省略时自动构建 debug 版本",
     )
     binary = parser.parse_args().binary
-    binary = binary.expanduser().resolve() if binary else build_binary()
+    binary = resolve_binary(binary) if binary else build_binary()
     if not binary.is_file():
         parser.error(f"未找到 Spacehound 可执行文件：{binary}")
 
