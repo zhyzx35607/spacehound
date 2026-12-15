@@ -16,6 +16,7 @@ pub mod growth_compare;
 pub mod hardlink_inspect;
 pub mod large_file_review;
 pub mod open_deleted;
+pub mod scan_report;
 pub mod snapshots;
 pub mod stale_large_files;
 pub mod web;

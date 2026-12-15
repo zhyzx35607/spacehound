@@ -185,6 +185,41 @@ fn handle_connection(
                 "",
             )
         }
+        ("GET", "/report.json" | "/report.csv") => {
+            let group_by = match report_group_by(&query) {
+                Ok(group_by) => group_by,
+                Err(error) => {
+                    return respond(
+                        &mut stream,
+                        "400 Bad Request",
+                        error,
+                        "text/plain; charset=utf-8",
+                        "",
+                    )
+                }
+            };
+            let report = scan(root)?;
+            let (body, content_type, filename) = if path.ends_with(".json") {
+                (
+                    crate::scan_report::to_json(&report, group_by),
+                    "application/json; charset=utf-8",
+                    "spacehound-report.json",
+                )
+            } else {
+                (
+                    crate::scan_report::to_csv(&report, group_by),
+                    "text/csv; charset=utf-8",
+                    "spacehound-report.csv",
+                )
+            };
+            respond(
+                &mut stream,
+                "200 OK",
+                body,
+                content_type,
+                &format!("Content-Disposition: attachment; filename={filename}\r\n"),
+            )
+        }
         ("GET", "/directory-usage") => {
             let (depth, sort) = match directory_usage_options(&query) {
                 Ok(options) => options,
@@ -1362,6 +1397,17 @@ fn duplicate_filters(
     })
 }
 
+fn report_group_by(
+    query: &std::collections::HashMap<String, String>,
+) -> Result<crate::scan_report::GroupBy, String> {
+    match query_param(query, "group_by", "group") {
+        None | Some("") | Some("directory") => Ok(crate::scan_report::GroupBy::Directory),
+        Some("extension") => Ok(crate::scan_report::GroupBy::Extension),
+        Some("size") => Ok(crate::scan_report::GroupBy::Size),
+        Some(_) => Err("完整报告分组必须是 directory、extension 或 size。".to_owned()),
+    }
+}
+
 fn duplicate_groups_for_filters<'a>(
     report: &'a ScanReport,
     filters: &DuplicateFilters,
@@ -1874,7 +1920,7 @@ fn render_page(
         html.push_str(&format!("<p class=\"warning\">{}</p>", escape(notice)));
     }
     html.push_str(
-        "<nav class=\"controls\" aria-label=\"空间分析工具\"><a class=\"button\" href=\"/directory-usage\">查看目录占用层级报告</a></nav>",
+        "<nav class=\"controls\" aria-label=\"空间分析工具\"><a class=\"button\" href=\"/directory-usage\">查看目录占用层级报告</a><label for=\"full-report-group\">完整报告文件顺序</label><select id=\"full-report-group\"><option value=\"directory\">按目录</option><option value=\"extension\">按扩展名</option><option value=\"size\">按文件大小</option></select><label for=\"full-report-format\">格式</label><select id=\"full-report-format\"><option value=\"json\">JSON</option><option value=\"csv\">CSV</option></select><a id=\"full-report-export\" class=\"button\" href=\"/report.json?group_by=directory\">下载完整报告 JSON</a></nav>",
     );
     render_snapshot_selector(
         &mut html,
@@ -2027,7 +2073,17 @@ fn render_page(
     html.push_str(&escape(&root.display().to_string()));
     html.push_str("</span></p></main><script>");
     html.push_str(
-        r#"function bindFilter(queryId,sizeId,selector){
+        r#"const fullReportFormat=document.getElementById('full-report-format');
+const fullReportGroup=document.getElementById('full-report-group');
+const fullReportExport=document.getElementById('full-report-export');
+const updateFullReportExport=()=>{
+const format=fullReportFormat.value;
+fullReportExport.href=`/report.${format}?group_by=${encodeURIComponent(fullReportGroup.value)}`;
+fullReportExport.textContent=`下载完整报告 ${format.toUpperCase()}`;
+};
+fullReportFormat.addEventListener('change',updateFullReportExport);
+fullReportGroup.addEventListener('change',updateFullReportExport);
+function bindFilter(queryId,sizeId,selector){
 const query=document.getElementById(queryId);
 const minimum=document.getElementById(sizeId);
 const directory=selector==='.large-row'?document.getElementById('large-directory'):null;
