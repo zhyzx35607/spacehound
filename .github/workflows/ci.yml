@@ -42,6 +42,8 @@ jobs:
         run: cargo test --all --locked
       - name: 构建
         run: cargo build --locked --bin spacehound
+      - name: 全量扫描报告冒烟验证
+        run: python3 scripts/smoke_scan_report.py --binary target/debug/spacehound
       - name: 快照比较 Python 冒烟验证
         run: python3 scripts/smoke_snapshot_compare.py --binary target/debug/spacehound
       - name: 重复文件 Python 冒烟验证

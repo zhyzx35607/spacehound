@@ -29,6 +29,23 @@ enum ScanFormat {
 }
 
 #[derive(Clone, Copy, Debug, ValueEnum)]
+enum ScanGroupBy {
+    Directory,
+    Extension,
+    Size,
+}
+
+impl From<ScanGroupBy> for spacehound::scan_report::GroupBy {
+    fn from(group_by: ScanGroupBy) -> Self {
+        match group_by {
+            ScanGroupBy::Directory => Self::Directory,
+            ScanGroupBy::Extension => Self::Extension,
+            ScanGroupBy::Size => Self::Size,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, ValueEnum)]
 enum LargeFilesSortBy {
     Size,
     Allocated,
@@ -98,7 +115,7 @@ enum Command {
         /// 要扫描的目录（也可使用位置参数）
         #[arg(long = "path", value_name = "路径")]
         path_option: Option<PathBuf>,
-        /// 将扫描结果保存为快照文件（.json 为 JSON，其他扩展名沿用二进制格式）
+        /// 普通扫描保存快照（.json 为 JSON，其它扩展名为二进制）；完整报告仅接受 .json 或 .csv
         #[arg(short, long, value_name = "文件")]
         output: Option<PathBuf>,
         /// 按最后修改时间筛选文件，支持 YYYY-MM-DD 或相对天数 Nd
@@ -107,15 +124,21 @@ enum Command {
         /// 按最后修改时间筛选文件，支持 YYYY-MM-DD 或相对天数 Nd
         #[arg(long, value_name = "YYYY-MM-DD|Nd")]
         modified_before: Option<String>,
-        /// 输出格式；CSV 和 Markdown 输出候选文件清单
-        #[arg(long, value_enum, default_value_t = ScanFormat::Table, value_name = "格式")]
-        format: ScanFormat,
+        /// 普通扫描的输出格式；完整空间报告会根据 --output 扩展名选择 JSON 或 CSV
+        #[arg(long, value_enum, value_name = "格式")]
+        format: Option<ScanFormat>,
         /// 将候选文件清单写入文件；Markdown 扩展名使用 Markdown，其它扩展名使用 CSV
         #[arg(long = "export", alias = "candidate-export", value_name = "文件")]
         candidate_export: Option<PathBuf>,
         /// 按扩展名列出本次扫描的全部文件及大小
         #[arg(long)]
         files: bool,
+        /// 生成完整空间报告并按目录、扩展名或大小排序；报告包含重复文件分析
+        #[arg(long, value_enum, value_name = "方式")]
+        group_by: Option<ScanGroupBy>,
+        /// 生成完整空间报告并包含重复组和可释放空间估算
+        #[arg(long)]
+        duplicates: bool,
     },
     /// 查找空目录，可导出清单或逐项确认后删除
     #[command(
@@ -446,10 +469,64 @@ fn main() -> Result<(), Box<dyn Error>> {
             format,
             candidate_export,
             files,
+            group_by,
+            duplicates,
             ..
         } => {
             let path = path.or(path_option).expect("clap requires a scan path");
+            let report_mode = group_by.is_some() || duplicates;
+            if report_mode
+                && (candidate_export.is_some()
+                    || format.is_some()
+                    || modified_after.is_some()
+                    || modified_before.is_some()
+                    || files)
+            {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    "完整空间报告不能与 --format、--export、--files 或修改时间筛选选项同时使用。",
+                )
+                .into());
+            }
             let report = spacehound::scan(&path)?;
+            if report_mode {
+                let group_by = group_by
+                    .map(Into::into)
+                    .unwrap_or(spacehound::scan_report::GroupBy::Size);
+                let output_extension = output
+                    .as_deref()
+                    .and_then(Path::extension)
+                    .and_then(|value| value.to_str())
+                    .map(str::to_ascii_lowercase);
+                let rendered = match output_extension.as_deref() {
+                    Some("json") => spacehound::scan_report::to_json(&report, group_by),
+                    Some("csv") => spacehound::scan_report::to_csv(&report, group_by),
+                    Some(_) => {
+                        return Err(io::Error::new(
+                            io::ErrorKind::InvalidInput,
+                            "完整空间报告的 --output 扩展名必须是 .json 或 .csv。",
+                        )
+                        .into());
+                    }
+                    None if output.is_some() => {
+                        return Err(io::Error::new(
+                            io::ErrorKind::InvalidInput,
+                            "完整空间报告的 --output 路径必须带 .json 或 .csv 扩展名。",
+                        )
+                        .into());
+                    }
+                    None => spacehound::scan_report::to_json(&report, group_by),
+                };
+                if let Some(output) = output {
+                    let output = output_path_outside_root(&report.root, &output, "扫描报告")?;
+                    fs::write(&output, rendered)?;
+                    eprintln!("扫描报告已导出：{}", output.display());
+                } else {
+                    print!("{rendered}");
+                }
+                return Ok(());
+            }
+            let format = format.unwrap_or(ScanFormat::Table);
             let has_modified_filter = modified_after.is_some() || modified_before.is_some();
             let candidate_filter = spacehound::archive_candidates::parse_filter(
                 modified_after.as_deref(),

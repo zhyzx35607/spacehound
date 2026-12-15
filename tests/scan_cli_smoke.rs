@@ -179,6 +179,105 @@ fn scan_command_exports_modified_candidates_without_changing_files() {
     }
 }
 
+#[test]
+fn scan_command_exports_full_json_report_when_report_options_are_present() {
+    let temp = TempDir::new();
+    let root = temp.0.join("scan");
+    let nested = root.join("nested");
+    fs::create_dir_all(&nested).unwrap();
+    fs::write(nested.join("second.txt"), b"duplicate-data").unwrap();
+    fs::write(root.join("first.txt"), b"duplicate-data").unwrap();
+    fs::write(root.join("other.bin"), b"other").unwrap();
+    let output_path = temp.0.join("spacehound-report.json");
+
+    let output = Command::new(env!("CARGO_BIN_EXE_spacehound"))
+        .args(["scan"])
+        .arg(&root)
+        .args(["--group-by", "extension", "--duplicates", "--output"])
+        .arg(&output_path)
+        .output()
+        .unwrap();
+
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(output.stdout.is_empty());
+    let report = fs::read_to_string(output_path).unwrap();
+    assert!(report.contains("\"group_by\": \"extension\""), "{report}");
+    assert!(report.contains("\"type_stats\""), "{report}");
+    assert!(report.contains("\"duplicate_groups\": ["), "{report}");
+    assert!(report.contains("\"reclaimable_bytes\": 14"), "{report}");
+}
+
+#[test]
+fn scan_command_exports_csv_report_and_sorts_files_by_size() {
+    let temp = TempDir::new();
+    let root = temp.0.join("scan");
+    fs::create_dir_all(&root).unwrap();
+    fs::write(root.join("small.txt"), b"a").unwrap();
+    fs::write(root.join("large.bin"), b"larger").unwrap();
+    let output_path = temp.0.join("spacehound-report.csv");
+
+    let output = Command::new(env!("CARGO_BIN_EXE_spacehound"))
+        .args(["scan"])
+        .arg(&root)
+        .args(["--group-by", "size", "--output"])
+        .arg(&output_path)
+        .output()
+        .unwrap();
+
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let report = fs::read_to_string(output_path).unwrap();
+    assert!(
+        report.starts_with("\u{feff}record_type,root,path"),
+        "{report}"
+    );
+    assert!(report.contains("\"report\","), "{report}");
+    let large_position = report.find("large.bin").unwrap();
+    let small_position = report.find("small.txt").unwrap();
+    assert!(large_position < small_position, "{report}");
+}
+
+#[test]
+fn scan_command_output_remains_a_snapshot_without_report_options() {
+    let temp = TempDir::new();
+    let root = temp.0.join("scan");
+    fs::create_dir_all(&root).unwrap();
+    fs::write(root.join("sample.txt"), b"snapshot input").unwrap();
+    let json_snapshot = temp.0.join("snapshot.json");
+    let binary_snapshot = temp.0.join("snapshot.bin");
+
+    for path in [&json_snapshot, &binary_snapshot] {
+        let output = Command::new(env!("CARGO_BIN_EXE_spacehound"))
+            .args(["scan"])
+            .arg(&root)
+            .args(["--output"])
+            .arg(path)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+
+    let json_snapshot = fs::read_to_string(json_snapshot).unwrap();
+    assert!(json_snapshot.contains("\"captured_at\""), "{json_snapshot}");
+    assert!(
+        !json_snapshot.contains("\"duplicate_groups\""),
+        "{json_snapshot}"
+    );
+    let binary_snapshot = fs::read(binary_snapshot).unwrap();
+    assert!(binary_snapshot.starts_with(b"SPACEHOUND-SNAPSHOT\0"));
+}
+
 fn set_modified(path: &Path, modified: SystemTime) {
     File::open(path)
         .unwrap()
