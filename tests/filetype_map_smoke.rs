@@ -137,6 +137,10 @@ fn scan_and_web_report_file_type_space_from_the_same_file_set() {
     let types_stdout = String::from_utf8(types.stdout).unwrap();
     assert!(types_stdout.contains("视频"), "{types_stdout}");
     assert!(types_stdout.contains("46"), "{types_stdout}");
+    assert!(
+        types_stdout.contains("硬链接的多个路径按路径分别计入"),
+        "{types_stdout}"
+    );
     let csv = fs::read_to_string(&csv_path).unwrap();
     fs::remove_file(&csv_path).unwrap();
     assert!(csv.starts_with('\u{feff}'), "CSV 缺少 UTF-8 BOM");
@@ -252,6 +256,10 @@ fn scan_and_web_report_file_type_space_from_the_same_file_set() {
         );
     }
     let page = response.split_once("\r\n\r\n").unwrap().1;
+    assert!(
+        page.contains("硬链接的多个路径按路径分别计入"),
+        "网页未说明硬链接路径计数口径"
+    );
     for (label, (files, bytes)) in &categories {
         let category_start = page
             .find(&format!("data-category=\"{label}\""))

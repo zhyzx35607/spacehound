@@ -371,9 +371,10 @@ CSV 适合在表格软件中筛选和整理，Markdown 适合嵌入文档或代�
 cargo run --locked -- types examples/filetypes
 cargo run --locked -- types examples/filetypes --files
 cargo run --locked -- types examples/filetypes --extension .mp4
+cargo run --locked -- types examples/filetypes --extension '[无扩展名]'
 ```
 
-路径也可写成 `--path examples/filetypes`。分类只依据文件名扩展名，不读取内容猜测格式；大小写不敏感，`.JPG` 归一化为 `.jpg`，无扩展名记为 `[无扩展名]`，可用 `--extension '[无扩展名]'` 查看。扩展名默认按占用降序排列，`--sort extension` 改为按扩展名排序；组内文件按大小降序、路径升序排列。CLI 的占比以扫描文件逻辑总量为基数，`--extension` 不改变分母。
+路径也可写成 `--path examples/filetypes`。`--format table|csv` 选择终端输出格式，`--sort size|extension` 分别按占用或扩展名排序；`--files` 展开所有扩展名的文件清单，`--extension` 则仅查看指定扩展名及其清单。扩展名筛选不区分大小写，可省略前导点，也支持 `.tar.gz` 和 `[无扩展名]`。分类只依据文件名扩展名，不读取内容猜测格式；`.JPG` 归一化为 `.jpg`，无扩展名记为 `[无扩展名]`。扩展名默认按占用降序排列，组内文件按大小降序、路径升序排列。CLI 的占比以扫描文件逻辑总量为基数，`--extension` 不改变分母。
 
 一键导出汇总及对应的完整文件清单：
 
@@ -387,7 +388,9 @@ cargo run --locked -- types examples/filetypes --files-export ./文件类型报�
 
 CSV 使用带 BOM 的 UTF-8 编码，可直接用表格软件打开。导出文件必须位于扫描目录之外；上述 `文件类型报告.csv` 位于仓库根目录，扫描目录是 `examples/filetypes`。
 
-网页中可在“按扩展名占用”区块按路径和最小文件大小筛选并查看汇总；展开下方“文件类型占用”中的类别和扩展名，可查看对应文件清单及目录分布。点击“下载当前结果 CSV”导出扩展名汇总，点击“下载文件清单 CSV”导出当前筛选结果的汇总及文件行；占比以筛选后的总量为基数。
+网页中可在“按扩展名占用”区块按路径片段和最小逻辑文件大小（字节）筛选汇总；下方“文件类型占用”区块会使用相同的筛选结果。展开类别可查看目录分布和最多 10 个较大的文件，再展开扩展名即可查看该扩展名的完整文件清单。点击“下载当前结果 CSV”导出筛选后的扩展名汇总，点击“下载文件清单 CSV”导出筛选结果的汇总及文件行；占比以筛选后的文件总量为基数。
+
+文件类型统计以扫描到的普通文件路径为单位，使用逻辑大小而非实际磁盘分配空间。同一文件的多个硬链接路径会分别计数并累加逻辑大小，不按文件身份去重；扫描不会跟随目录内的符号链接，符号链接本身也不计为普通文件。若扫描根路径本身是符号链接，则会先解析其目标目录。
 
 在仓库根目录一键验证报告和 CSV 导出（需要 Bash、Cargo 和 Python 3 标准库）：
 

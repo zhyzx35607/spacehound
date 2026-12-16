@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 import csv
+import argparse
 import io
 import re
 import socket
@@ -8,16 +9,24 @@ import tempfile
 import time
 from pathlib import Path
 
+
 from playwright.sync_api import sync_playwright
 
 
 REPOSITORY_ROOT = Path(__file__).resolve().parents[1]
 EXPECTED_EXTENSIONS = [
-    (".mp4", 2, 50, 47.17),
-    (".bin", 1, 26, 24.53),
-    (".png", 1, 15, 14.15),
-    (".txt", 1, 10, 9.43),
-    ("[无扩展名]", 1, 5, 4.72),
+    (".mp4", 3, 70, 55.56),
+    (".bin", 1, 26, 20.63),
+    (".png", 1, 15, 11.90),
+    (".txt", 1, 10, 7.94),
+    ("[无扩展名]", 1, 5, 3.97),
+]
+EXPECTED_CATEGORIES = [
+    ("视频", 3, 70, 55.56),
+    ("其他", 3, 41, 32.54),
+    ("图片", 1, 15, 11.90),
+    ("音频", 0, 0, 0.0),
+    ("压缩包", 0, 0, 0.0),
 ]
 
 
@@ -39,11 +48,14 @@ def available_address() -> tuple[str, int]:
         return "127.0.0.1", listener.getsockname()[1]
 
 
-def wait_for_server(process: subprocess.Popen, address: tuple[str, int]) -> None:
-    deadline = time.monotonic() + 30
+def wait_for_server(process: subprocess.Popen, address: tuple[str, int], log) -> None:
+    deadline = time.monotonic() + 120
     while time.monotonic() < deadline:
         if process.poll() is not None:
-            raise RuntimeError(f"web server exited with {process.returncode}")
+            log.seek(0)
+            raise RuntimeError(
+                f"web server exited with {process.returncode}: {log.read()}"
+            )
         try:
             with socket.create_connection(address, timeout=0.2):
                 return
@@ -65,8 +77,8 @@ def extension_rows(output: str) -> list[tuple[str, int, int, float]]:
     return rows
 
 
-def category_totals(output: str) -> dict[str, tuple[int, int, float]]:
-    totals = {}
+def category_totals(output: str) -> list[tuple[str, int, int, float]]:
+    totals = []
     for line in output.splitlines():
         match = re.match(
             r"^(视频|图片|音频|压缩包|其他)：(\d+) 个文件，.+?（(\d+) 字节），占 ([\d.]+)%$",
@@ -74,8 +86,18 @@ def category_totals(output: str) -> dict[str, tuple[int, int, float]]:
         )
         if match:
             category, files, size, percent = match.groups()
-            totals[category] = (int(files), int(size), float(percent))
+            totals.append((category, int(files), int(size), float(percent)))
     return totals
+
+
+def extension_file_rows(output: str) -> list[tuple[str, int]]:
+    rows = []
+    for line in output.splitlines():
+        match = re.match(r"^\s*(\d+) B\s{2}(.+)$", line)
+        if match:
+            size, path = match.groups()
+            rows.append((path, int(size)))
+    return rows
 
 
 def visible_rows(page) -> list[tuple[str, int, int, float]]:
@@ -84,22 +106,60 @@ def visible_rows(page) -> list[tuple[str, int, int, float]]:
     )
 
 
-def verify_cli(root: Path) -> None:
+def filtered_totals(page) -> tuple[int, int]:
+    files = page.locator("[data-type-filtered-files]").get_attribute(
+        "data-type-filtered-files"
+    )
+    size = page.locator("[data-type-filtered-bytes]").get_attribute(
+        "data-type-filtered-bytes"
+    )
+    return int(files), int(size)
+
+
+def submit_type_filter(page, path: str, min_size: int) -> None:
+    page.locator("#type-path").fill(path)
+    page.locator("#type-min-size").fill(str(min_size))
+    with page.expect_navigation(wait_until="domcontentloaded"):
+        page.get_by_role("button", name="筛选").click()
+
+
+def verify_cli(root: Path, files: dict[str, Path]) -> None:
     output = run_cli("types", str(root))
-    assert "扫描到 6 个文件，总占用 106 B（106 字节）" in output, output
-    expected = [(extension, files, size, percent) for extension, files, size, percent in EXPECTED_EXTENSIONS]
-    assert extension_rows(output) == expected, output
-    assert category_totals(output) == {
-        "视频": (2, 50, 47.17),
-        "图片": (1, 15, 14.15),
-        "其他": (3, 41, 38.68),
-    }, output
-    print("[通过] CLI 分组、文件数、106 B 总量、占比与降序排序")
+    assert "扫描到 7 个文件，总占用 126 B（126 字节）" in output, output
+    assert extension_rows(output) == EXPECTED_EXTENSIONS, output
+    assert category_totals(output) == EXPECTED_CATEGORIES, output
+
+    file_output = run_cli("types", str(root), "--files")
+    expected_files = [
+        (files["largest"], 30),
+        (files["tie_a"], 20),
+        (files["tie_b"], 20),
+        (files["bundle"], 26),
+        (files["image"], 15),
+        (files["text"], 10),
+        (files["extensionless"], 5),
+    ]
+    assert extension_file_rows(file_output) == [
+        (str(path), size) for path, size in expected_files
+    ], file_output
+    assert "[无扩展名]" in file_output, file_output
+    extensionless_output = run_cli(
+        "types", str(root), "--extension", "[无扩展名]"
+    )
+    assert extension_rows(extensionless_output) == [EXPECTED_EXTENSIONS[-1]], (
+        extensionless_output
+    )
+    assert extension_file_rows(extensionless_output) == [
+        (str(files["extensionless"]), 5)
+    ], extensionless_output
+    print("[通过] CLI 中文路径、大小写扩展合并、分类汇总及降序/路径次序")
 
 
-def verify_browser(root: Path) -> None:
+def verify_browser(root: Path, scratch: Path, screenshot_path: Path) -> None:
     host, port = available_address()
     address = (host, port)
+    server_log_path = scratch / "web-server.log"
+    browser_errors = {"pageerror": [], "console.error": [], "http_5xx": []}
     process = subprocess.Popen(
         [
             "cargo",
@@ -113,46 +173,91 @@ def verify_browser(root: Path) -> None:
             f"{host}:{port}",
         ],
         cwd=REPOSITORY_ROOT,
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
+        stdout=server_log_path.open("w+", encoding="utf-8"),
+        stderr=subprocess.STDOUT,
     )
     try:
-        wait_for_server(process, address)
+        with server_log_path.open("r+", encoding="utf-8") as server_log:
+            wait_for_server(process, address, server_log)
         with sync_playwright() as playwright:
             browser = playwright.chromium.launch(headless=True)
             page = browser.new_page(accept_downloads=True)
-            page.goto(f"http://{host}:{port}/", wait_until="domcontentloaded")
-            assert page.locator('[data-type-filtered-files="6"]').count() == 1
-            assert page.locator('[data-type-filtered-bytes="106"]').count() == 1
+            requests = []
+            page.on("request", lambda request: requests.append(request.url))
+            page.on("pageerror", lambda error: browser_errors["pageerror"].append(str(error)))
+            page.on(
+                "console",
+                lambda message: browser_errors["console.error"].append(message.text)
+                if message.type == "error"
+                else None,
+            )
+            page.on(
+                "response",
+                lambda response: browser_errors["http_5xx"].append(
+                    f"{response.status} {response.url}"
+                )
+                if 500 <= response.status < 600
+                else None,
+            )
+
+            response = page.goto(
+                f"http://{host}:{port}/", wait_until="domcontentloaded"
+            )
+            assert response is not None and response.status == 200
+            assert filtered_totals(page) == (7, 126)
             assert visible_rows(page) == EXPECTED_EXTENSIONS
+            requests_after_load = len(requests)
+            (root / "媒体" / "扫描后新增.MP4").write_bytes(b"x" * 99)
 
-            page.locator("#type-path").fill("nested/video")
-            page.locator("#type-min-size").fill("0")
-            page.get_by_role("button", name="筛选").click()
-            assert page.locator('[data-type-filtered-files="2"]').count() == 1
-            assert page.locator('[data-type-filtered-bytes="50"]').count() == 1
-            assert visible_rows(page) == [(".mp4", 2, 50, 100.0)]
-            print("[通过] 浏览器路径筛选（嵌套目录）")
+            video_category = page.locator('.type-category[data-category="视频"]')
+            assert video_category.count() == 1
+            video_category.locator("summary").click()
+            assert video_category.evaluate("element => element.open")
+            video_files = video_category.locator("table.type-file-table").first
+            file_rows = video_files.locator("tbody tr.type-file-row").evaluate_all(
+                "rows => rows.map(row => [Number(row.dataset.size), row.querySelector('.path').innerText])"
+            )
+            assert file_rows == [
+                (30, str(root / "媒体" / "最大.MP4")),
+                (20, str(root / "媒体" / "甲" / "同尺寸.mp4")),
+                (20, str(root / "媒体" / "乙" / "同尺寸.mp4")),
+            ], file_rows
+            assert file_rows[0][0] == 30, file_rows
+            assert all("扫描后新增.MP4" not in path for _, path in file_rows)
+            assert len(requests) == requests_after_load, requests
 
-            page.locator("#type-path").fill("")
-            page.locator("#type-min-size").fill("25")
-            page.get_by_role("button", name="筛选").click()
-            assert page.locator('[data-type-filtered-files="3"]').count() == 1
-            assert page.locator('[data-type-filtered-bytes="76"]').count() == 1
+            directory_link = video_category.locator(
+                ".type-directory-table .location-link"
+            ).first
+            tree_target_id = directory_link.get_attribute("data-target")
+            assert tree_target_id
+            directory_link.click()
+            tree_target = page.locator(f'[id="{tree_target_id}"]')
+            assert tree_target.evaluate("element => element.open")
+            assert len(requests) == requests_after_load, requests
+            video_files.locator(".type-file-row .location-link").evaluate_all(
+                "(links, root) => links.forEach(link => { link.textContent = link.textContent.replace(root, '<临时目录>'); })",
+                str(root),
+            )
+            video_category.screenshot(path=str(screenshot_path))
+            assert screenshot_path.is_file() and screenshot_path.stat().st_size > 0
+            print("[通过] 网页类型展开、最大文件/同尺寸路径排序及展开截图")
+
+            submit_type_filter(page, "媒体/乙", 0)
+            assert filtered_totals(page) == (1, 20)
+            assert visible_rows(page) == [(".mp4", 1, 20, 100.0)]
+
+            submit_type_filter(page, "", 25)
+            assert filtered_totals(page) == (2, 56)
             assert visible_rows(page) == [
-                (".mp4", 2, 50, 65.79),
-                (".bin", 1, 26, 34.21),
+                (".mp4", 1, 30, 53.57),
+                (".bin", 1, 26, 46.43),
             ]
-            print("[通过] 浏览器最小文件大小筛选")
 
-            page.locator("#type-path").fill("nested/video")
-            page.locator("#type-min-size").fill("25")
-            page.get_by_role("button", name="筛选").click()
+            submit_type_filter(page, "媒体", 20)
             current_rows = visible_rows(page)
-            assert page.locator('[data-type-filtered-files="1"]').count() == 1
-            assert page.locator('[data-type-filtered-bytes="30"]').count() == 1
-            assert current_rows == [(".mp4", 1, 30, 100.0)]
-
+            assert filtered_totals(page) == (3, 70)
+            assert current_rows == [(".mp4", 3, 70, 100.0)]
             with page.expect_download() as download_info:
                 page.get_by_role("link", name="下载当前结果 CSV").click()
             download = download_info.value
@@ -167,8 +272,22 @@ def verify_browser(root: Path) -> None:
                 int(record["占用字节"]),
                 float(record["占比"]),
             ) == current_rows[0]
-            print("[通过] 浏览器组合筛选与下载 CSV 和当前结果一致")
+            print("[通过] 网页路径/大小组合筛选与汇总 CSV")
+
+            submit_type_filter(page, "不存在的路径", 0)
+            assert filtered_totals(page) == (0, 0)
+            assert visible_rows(page) == []
+            assert "没有符合筛选条件的文件。" in page.locator(
+                "#file-type-usage"
+            ).inner_text()
+            print("[通过] 网页空筛选结果")
+
             browser.close()
+
+        assert not browser_errors["pageerror"], browser_errors
+        assert not browser_errors["console.error"], browser_errors
+        assert not browser_errors["http_5xx"], browser_errors
+        print("[通过] 浏览器零 pageerror、console.error 与 HTTP 5xx")
     finally:
         if process.poll() is None:
             process.terminate()
@@ -179,24 +298,55 @@ def verify_browser(root: Path) -> None:
                 process.wait()
 
 
+def create_fixture(root: Path) -> dict[str, Path]:
+    directories = [
+        root / "媒体" / "甲",
+        root / "媒体" / "乙",
+        root / "图片",
+        root / "文档",
+    ]
+    for directory in directories:
+        directory.mkdir(parents=True)
+    files = {
+        "largest": root / "媒体" / "最大.MP4",
+        "tie_a": root / "媒体" / "甲" / "同尺寸.mp4",
+        "tie_b": root / "媒体" / "乙" / "同尺寸.mp4",
+        "image": root / "图片" / "旅行.png",
+        "text": root / "文档" / "说明.txt",
+        "bundle": root / "文档" / "压缩包.bin",
+        "extensionless": root / "无扩展名",
+    }
+    sizes = {
+        "largest": 30,
+        "tie_a": 20,
+        "tie_b": 20,
+        "image": 15,
+        "text": 10,
+        "bundle": 26,
+        "extensionless": 5,
+    }
+    for name, path in files.items():
+        path.write_bytes(b"x" * sizes[name])
+    return files
+
+
 def main() -> None:
+    parser = argparse.ArgumentParser(description="真实扫描并核对文件类型占用 CLI 与网页结果。")
+    parser.add_argument(
+        "--截图",
+        type=Path,
+        help="另存网页展开截图；默认截图随临时目录清理",
+    )
+    args = parser.parse_args()
     with tempfile.TemporaryDirectory(prefix="spacehound-filetype-smoke-") as directory:
-        root = Path(directory)
-        (root / "nested" / "video").mkdir(parents=True)
-        (root / "nested" / "images").mkdir(parents=True)
-        (root / "nested" / "docs").mkdir(parents=True)
-        files = {
-            root / "nested" / "video" / "large.MP4": 30,
-            root / "nested" / "video" / "small.mp4": 20,
-            root / "nested" / "images" / "picture.png": 15,
-            root / "nested" / "docs" / "notes.txt": 10,
-            root / "nested" / "docs" / "bundle.bin": 26,
-            root / "no-extension": 5,
-        }
-        for path, size in files.items():
-            path.write_bytes(b"x" * size)
-        verify_cli(root)
-        verify_browser(root)
+        scratch = Path(directory)
+        root = scratch / "中文扫描 样例"
+        root.mkdir()
+        files = create_fixture(root)
+        verify_cli(root, files)
+        screenshot_path = (args.截图 or scratch / "filetype-usage-expanded.png").resolve()
+        screenshot_path.parent.mkdir(parents=True, exist_ok=True)
+        verify_browser(root, scratch, screenshot_path)
     print("文件类型占用冒烟检查全部通过。")
 
 

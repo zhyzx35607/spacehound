@@ -17,6 +17,13 @@ jobs:
         with:
           # Keep the synthetic PR merge commit and its complete ancestry available for the SHA check.
           fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: 安装网页冒烟所需的浏览器
+        run: |
+          python -m pip install --disable-pip-version-check 'playwright==1.65.3'
+          python -m playwright install --with-deps chromium
       - name: 验证检出提交
         env:
           EVENT_NAME: ${{ github.event_name }}
@@ -94,6 +101,8 @@ jobs:
         run: bash scripts/smoke_duplicate_file_report.sh
       - name: 文件类型报告实跑
         run: bash scripts/smoke_file_type_report.sh
+      - name: 文件类型用量实跑
+        run: bash scripts/smoke_filetype_usage.sh
       - name: 目录占用报告实跑
         run: bash scripts/smoke_directory_usage.sh
       - name: 长期未修改大文件实跑
