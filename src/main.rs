@@ -49,6 +49,7 @@ impl From<ScanGroupBy> for spacehound::scan_report::GroupBy {
 enum LargeFilesSortBy {
     Size,
     Allocated,
+    Directory,
 }
 
 #[derive(Clone, Copy, Debug, ValueEnum)]
@@ -385,7 +386,7 @@ enum Command {
         /// 只显示此扩展名的文件，例如 txt 或 .pdf；无扩展名可用 [无扩展名]
         #[arg(long = "type", value_name = "扩展名")]
         file_type: Option<String>,
-        /// 排序依据：size 为逻辑大小（默认），allocated 为系统提供的实际分配空间；未知值排在末尾
+        /// 排序依据：size 按逻辑大小（默认），allocated 按实际分配空间，directory 按父目录和完整路径升序
         #[arg(
             long = "sort-by",
             value_enum,
@@ -393,6 +394,9 @@ enum Command {
             value_name = "方式"
         )]
         sort_by: LargeFilesSortBy,
+        /// 最多显示或导出此数量的文件（默认 10）
+        #[arg(long, default_value_t = 10, value_name = "数量")]
+        limit: usize,
         /// 将结果写入清单；.md/.markdown 为 Markdown，其它扩展名为 CSV（仅报告，不删除）
         #[arg(short, long, value_name = "文件")]
         output: Option<PathBuf>,
@@ -915,6 +919,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             directory,
             file_type,
             sort_by,
+            limit,
             output,
             ..
         } => {
@@ -931,7 +936,12 @@ fn main() -> Result<(), Box<dyn Error>> {
                     sort_large_files_by_allocated_size(&mut files);
                     "实际分配空间从大到小"
                 }
+                LargeFilesSortBy::Directory => {
+                    sort_large_files_by_directory(&mut files);
+                    "父目录和完整路径升序"
+                }
             };
+            files.truncate(limit);
             if let Some(output) = output {
                 let (format, manifest) =
                     match output.extension().and_then(|extension| extension.to_str()) {
@@ -991,6 +1001,17 @@ fn main() -> Result<(), Box<dyn Error>> {
                                 "{:>12}  {:>12}  {:<14}  {}",
                                 format_bytes(file.size),
                                 allocated_size,
+                                spacehound::large_file_review::file_type(&file.path),
+                                file.path.display()
+                            );
+                        }
+                    }
+                    LargeFilesSortBy::Directory => {
+                        println!("{:>12}  {:<14}  文件路径", "大小", "类型");
+                        for file in files {
+                            println!(
+                                "{:>12}  {:<14}  {}",
+                                format_bytes(file.size),
                                 spacehound::large_file_review::file_type(&file.path),
                                 file.path.display()
                             );
@@ -1226,6 +1247,15 @@ fn sort_large_files_by_allocated_size(files: &mut [spacehound::FileEntry]) {
         right
             .allocated_size
             .cmp(&left.allocated_size)
+            .then_with(|| left.path.cmp(&right.path))
+    });
+}
+
+fn sort_large_files_by_directory(files: &mut [spacehound::FileEntry]) {
+    files.sort_by(|left, right| {
+        left.path
+            .parent()
+            .cmp(&right.path.parent())
             .then_with(|| left.path.cmp(&right.path))
     });
 }

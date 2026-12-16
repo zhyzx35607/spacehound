@@ -235,6 +235,65 @@ def run_browser_test() -> None:
                     )
                     page.goto(f"http://{address}/", wait_until="domcontentloaded")
 
+                    large_rows = page.locator(".large-row")
+                    large_row_data = large_rows.evaluate_all(
+                        "rows => rows.map(row => ({order: Number(row.dataset.order), path: row.querySelector('.large-select').value, directory: row.dataset.directory, size: Number(row.dataset.logicalSize)}))"
+                    )
+                    assert len(large_row_data) > 10
+                    expected_size_paths = [
+                        row["path"]
+                        for row in sorted(
+                            large_row_data,
+                            key=lambda row: (-row["size"], row["order"]),
+                        )[:10]
+                    ]
+                    visible_large_paths = page.locator(
+                        ".large-row:not([hidden]) .large-select"
+                    ).evaluate_all("checkboxes => checkboxes.map(checkbox => checkbox.value)")
+                    assert visible_large_paths == expected_size_paths
+                    assert "显示 10 项" in page.locator("#large-result-count").inner_text()
+                    assert f"共 {len(large_row_data)} 项匹配" in page.locator(
+                        "#large-result-count"
+                    ).inner_text()
+
+                    page.locator("#large-select-visible").click()
+                    assert page.locator(".large-select:checked").evaluate_all(
+                        "checkboxes => checkboxes.map(checkbox => checkbox.value)"
+                    ) == visible_large_paths
+                    page.locator("#large-clear-selected").click()
+
+                    with page.expect_download() as download_info:
+                        page.locator("#large-export-visible").click()
+                    visible_download = download_info.value
+                    assert visible_download.suggested_filename == "spacehound-large-files.csv"
+                    with open(
+                        visible_download.path(), "r", encoding="utf-8-sig", newline=""
+                    ) as exported_file:
+                        visible_manifest = list(csv.DictReader(exported_file))
+                    assert [row["文件路径"] for row in visible_manifest] == visible_large_paths
+
+                    large_sort = page.locator("#large-sort")
+                    large_limit = page.locator("#large-limit")
+                    large_sort.select_option("directory")
+                    directory_sorted_paths = large_rows.evaluate_all(
+                        "rows => rows.slice().sort((left, right) => left.dataset.directory.localeCompare(right.dataset.directory) || left.dataset.search.localeCompare(right.dataset.search) || Number(left.dataset.order) - Number(right.dataset.order)).slice(0, 10).map(row => row.querySelector('.large-select').value)"
+                    )
+                    assert page.locator(
+                        ".large-row:not([hidden]) .large-select"
+                    ).evaluate_all(
+                        "checkboxes => checkboxes.map(checkbox => checkbox.value)"
+                    ) == directory_sorted_paths
+                    large_sort.select_option("size")
+                    assert page.locator(
+                        ".large-row:not([hidden]) .large-select"
+                    ).evaluate_all(
+                        "checkboxes => checkboxes.map(checkbox => checkbox.value)"
+                    ) == expected_size_paths
+                    large_limit.fill("0")
+                    assert page.locator(".large-row:not([hidden])").count() == 0
+                    assert "显示 0 项" in page.locator("#large-result-count").inner_text()
+                    large_limit.fill("10")
+
                     duplicate_section = page.locator("#duplicate-groups")
                     duplicate_text = duplicate_section.inner_text()
                     assert f"扫描范围：{fixture_root}" in duplicate_text
@@ -588,6 +647,19 @@ def run_browser_test() -> None:
                     assert str(files["large_two"]) not in manifest
                     assert str(files["alpha_one"]) not in manifest
                     assert "已导出 1 项 CSV 清理清单" in page.locator(
+                        "#large-selection-notice"
+                    ).inner_text()
+
+                    with page.expect_download() as download_info:
+                        page.locator("#large-export-markdown").click()
+                    markdown_download = download_info.value
+                    assert markdown_download.suggested_filename == "spacehound-large-files.md"
+                    markdown_manifest = Path(markdown_download.path()).read_text(
+                        encoding="utf-8"
+                    )
+                    assert str(files["large_one"]) in markdown_manifest
+                    assert str(files["large_two"]) not in markdown_manifest
+                    assert "已导出 1 项 Markdown 清理清单" in page.locator(
                         "#large-selection-notice"
                     ).inner_text()
 
