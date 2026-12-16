@@ -540,12 +540,17 @@ fn handle_connection(
             }
             let mut body = vec![0; content_length];
             reader.read_exact(&mut body)?;
-            let selected_paths = selected_paths_from_form(&body);
-            let report = scan(root)?;
-            let selected_paths = selected_paths
+            let selected_paths = selected_paths_from_form(&body)
                 .into_iter()
                 .filter(|path| path.starts_with(root))
-                .collect::<HashSet<_>>();
+                .collect::<Vec<_>>();
+            let report = scan(root)?;
+            let selected_order = selected_paths
+                .iter()
+                .enumerate()
+                .map(|(index, path)| (path.clone(), index))
+                .collect::<BTreeMap<_, _>>();
+            let selected_paths = selected_paths.into_iter().collect::<HashSet<_>>();
             let files = filter_files(
                 &report,
                 &Filters {
@@ -557,6 +562,13 @@ fn handle_connection(
             .into_iter()
             .filter(|file| selected_paths.contains(&file.path))
             .collect::<Vec<_>>();
+            let mut files = files;
+            files.sort_by_key(|file| {
+                selected_order
+                    .get(&file.path)
+                    .copied()
+                    .unwrap_or(usize::MAX)
+            });
             let (manifest, content_type, filename) = if path.ends_with(".md") {
                 (
                     markdown_manifest(&files),
@@ -2002,7 +2014,7 @@ fn render_page(
         .iter()
         .map(|file| file_type(&file.path))
         .collect::<std::collections::BTreeSet<_>>();
-    html.push_str("<section><h2>大文件筛选</h2><p class=\"muted\">按所选大小依据从高到低显示本次扫描的全部文件。文件大小是逻辑长度；实际占用是文件系统报告的分配空间，可能因稀疏文件、压缩及分配单位而不同，也不等同于删除后可释放的空间。平台未提供实际占用数据时显示“不可用”，排序时置于末尾；实际占用模式下，最小值为 0 时仍会显示，设置大于 0 的最小值后无法判定的文件会被排除。筛选后勾选候选项，可导出 CSV 或 Markdown 清理清单供你核对；两种清单均保留完整路径和逻辑文件大小（字节），与筛选依据无关。导出不会删除文件。</p><div class=\"controls\"><label for=\"large-size-mode\">大小依据</label><select id=\"large-size-mode\"><option value=\"logical\">文件大小（逻辑）</option><option value=\"allocated\">实际占用</option></select><label id=\"large-min-size-label\" for=\"large-min-size\">最小文件大小</label><input id=\"large-min-size\" type=\"number\" min=\"0\" step=\"1\" value=\"0\" style=\"width:130px\"><span class=\"muted\">字节</span><label for=\"large-directory\">目录筛选</label><input id=\"large-directory\" type=\"search\" placeholder=\"输入目录名或路径\"><label for=\"large-type\">文件类型</label><select id=\"large-type\"><option value=\"\">全部类型</option>");
+    html.push_str("<section><h2>大文件筛选</h2><p class=\"muted\">默认按文件大小从大到小排序并展示前 10 项匹配结果，也可按目录排序或调整显示上限。文件大小是逻辑长度；实际占用是文件系统报告的分配空间，可能因稀疏文件、压缩及分配单位而不同，也不等同于删除后可释放的空间。平台未提供实际占用数据时显示“不可用”，排序时置于末尾；实际占用模式下，最小值为 0 时仍会显示，设置大于 0 的最小值后无法判定的文件会被排除。筛选后勾选候选项，可导出 CSV 或 Markdown 清理清单供你核对；两种清单均保留完整路径和逻辑文件大小（字节），与筛选依据无关。导出不会删除文件。</p><div class=\"controls\"><label for=\"large-size-mode\">大小依据</label><select id=\"large-size-mode\"><option value=\"logical\">文件大小（逻辑）</option><option value=\"allocated\">实际占用</option></select><label id=\"large-min-size-label\" for=\"large-min-size\">最小文件大小</label><input id=\"large-min-size\" type=\"number\" min=\"0\" step=\"1\" value=\"0\" style=\"width:130px\"><span class=\"muted\">字节</span><label for=\"large-sort\">排序方式</label><select id=\"large-sort\"><option value=\"size\">大小（从大到小）</option><option value=\"directory\">目录（按目录和路径）</option></select><label for=\"large-limit\">最多显示</label><input id=\"large-limit\" type=\"number\" min=\"0\" step=\"1\" value=\"10\" style=\"width:90px\"><span class=\"muted\">项（0 项表示不显示）</span><label for=\"large-directory\">目录筛选</label><input id=\"large-directory\" type=\"search\" placeholder=\"输入目录名或路径\"><label for=\"large-type\">文件类型</label><select id=\"large-type\"><option value=\"\">全部类型</option>");
     for kind in file_types {
         html.push_str(&format!(
             "<option value=\"{}\">{}</option>",
@@ -2010,8 +2022,8 @@ fn render_page(
             escape(&kind)
         ));
     }
-    html.push_str("</select><label for=\"large-filter\">路径筛选</label><input id=\"large-filter\" type=\"search\" placeholder=\"输入文件名或完整路径\"></div><div class=\"controls\"><button id=\"large-select-visible\" type=\"button\">勾选筛选结果</button><button id=\"large-clear-selected\" type=\"button\">清除勾选</button><button id=\"large-export\" type=\"button\">导出所选 CSV 清单</button><button id=\"large-export-markdown\" type=\"button\">导出所选 Markdown 清单</button><span id=\"large-result-count\" class=\"muted\" aria-live=\"polite\"></span></div><p id=\"large-selection-notice\" class=\"copy-notice\" aria-live=\"polite\"></p><div class=\"large-table-wrap\"><table class=\"large-table\"><thead><tr><th>选择</th><th>文件</th><th id=\"large-size-header\">文件大小（逻辑）</th><th>类型</th><th>完整路径</th></tr></thead><tbody>");
-    for file in &large_files {
+    html.push_str("</select><label for=\"large-filter\">路径筛选</label><input id=\"large-filter\" type=\"search\" placeholder=\"输入文件名或完整路径\"></div><div class=\"controls\"><button id=\"large-select-visible\" type=\"button\">勾选筛选结果</button><button id=\"large-clear-selected\" type=\"button\">清除勾选</button><button id=\"large-export-visible\" type=\"button\">导出当前显示 CSV</button><button id=\"large-export\" type=\"button\">导出所选 CSV 清单</button><button id=\"large-export-markdown\" type=\"button\">导出所选 Markdown 清单</button><span id=\"large-result-count\" class=\"muted\" aria-live=\"polite\"></span></div><p id=\"large-selection-notice\" class=\"copy-notice\" aria-live=\"polite\"></p><div class=\"large-table-wrap\"><table class=\"large-table\"><thead><tr><th>选择</th><th>文件</th><th id=\"large-size-header\">文件大小（逻辑）</th><th>类型</th><th>完整路径</th></tr></thead><tbody>");
+    for (order, file) in large_files.iter().enumerate() {
         let path = file.path.display().to_string();
         let directory = file
             .path
@@ -2029,7 +2041,8 @@ fn render_page(
             .map(|size| format!("{}（{} 字节）", human_bytes(size), size))
             .unwrap_or_else(|| "不可用".to_owned());
         html.push_str(&format!(
-            "<tr class=\"large-row\" data-search=\"{}\" data-directory=\"{}\" data-logical-size=\"{}\" data-allocated-size=\"{}\" data-type=\"{}\"><td><input class=\"large-select\" type=\"checkbox\" aria-label=\"选择此文件\" value=\"{}\"></td><td class=\"file\">{}</td><td class=\"large-size-value\" data-logical-display=\"{}（{} 字节）\" data-allocated-display=\"{}\">{}（{} 字节）</td><td>{}</td><td class=\"path\">{}<br><a href=\"/hardlinks?path={}\">查看硬链接</a></td></tr>",
+            "<tr class=\"large-row\" data-order=\"{}\" data-search=\"{}\" data-directory=\"{}\" data-logical-size=\"{}\" data-allocated-size=\"{}\" data-type=\"{}\"><td><input class=\"large-select\" type=\"checkbox\" aria-label=\"选择此文件\" value=\"{}\"></td><td class=\"file\">{}</td><td class=\"large-size-value\" data-logical-display=\"{}（{} 字节）\" data-allocated-display=\"{}\">{}（{} 字节）</td><td>{}</td><td class=\"path\">{}<br><a href=\"/hardlinks?path={}\">查看硬链接</a></td></tr>",
+            order,
             escape(&path.to_lowercase()),
             escape(&directory.to_lowercase()),
             file.size,
@@ -2089,13 +2102,16 @@ const minimum=document.getElementById(sizeId);
 const directory=selector==='.large-row'?document.getElementById('large-directory'):null;
 const type=selector==='.large-row'?document.getElementById('large-type'):null;
 const sizeMode=selector==='.large-row'?document.getElementById('large-size-mode'):null;
+const sort=selector==='.large-row'?document.getElementById('large-sort'):null;
+const limit=selector==='.large-row'?document.getElementById('large-limit'):null;
 const rows=()=>[...document.querySelectorAll(selector)];
+let matchingCount=0;
 const updateCount=()=>{
 if(selector!=='.large-row')return;
 const all=rows();
 const visible=all.filter(item=>!item.hidden).length;
 const selected=all.filter(item=>item.querySelector('.large-select').checked).length;
-document.getElementById('large-result-count').textContent=`显示 ${visible} 项，共 ${all.length} 项；已勾选 ${selected} 项`;
+document.getElementById('large-result-count').textContent=`显示 ${visible} 项，共 ${matchingCount} 项匹配；已勾选 ${selected} 项`;
 };
 const apply=()=>{
 const term=query.value.toLowerCase();
@@ -2103,13 +2119,48 @@ const minText=minimum.value.trim();
 const minSize=/^\d+$/.test(minText)?BigInt(minText):0n;
 const directoryTerm=directory?.value.trim().toLowerCase()||'';
 const wantedType=type?.value||'';
-rows().forEach(item=>{
+const all=rows();
+const matches=all.filter(item=>{
 const directoryMatches=!directoryTerm||item.dataset.directory.includes(directoryTerm);
 const sizeTooSmall=sizeMode
 ?(()=>{const size=item.dataset[sizeMode.value==='allocated'?'allocatedSize':'logicalSize'];return size===''?minSize>0n:BigInt(size)<minSize;})()
 :Number(item.dataset.size)<Number(minimum.value||0);
-item.hidden=!item.dataset.search.includes(term)||sizeTooSmall||!directoryMatches||(wantedType&&item.dataset.type!==wantedType);
+return item.dataset.search.includes(term)&&!sizeTooSmall&&directoryMatches&&(!wantedType||item.dataset.type===wantedType);
 });
+if(selector==='.large-row'){
+const key=sizeMode.value==='allocated'?'allocatedSize':'logicalSize';
+const compare=(left,right)=>{
+if(sort.value==='directory'){
+const directoryOrder=left.dataset.directory.localeCompare(right.dataset.directory);
+if(directoryOrder)return directoryOrder;
+const pathOrder=left.dataset.search.localeCompare(right.dataset.search);
+if(pathOrder)return pathOrder;
+}else{
+const leftSize=left.dataset[key];
+const rightSize=right.dataset[key];
+if(!leftSize&&!rightSize)return Number(left.dataset.order)-Number(right.dataset.order);
+if(!leftSize)return 1;
+if(!rightSize)return -1;
+const leftValue=BigInt(leftSize);
+const rightValue=BigInt(rightSize);
+if(leftValue!==rightValue)return leftValue>rightValue?-1:1;
+}
+return Number(left.dataset.order)-Number(right.dataset.order);
+};
+matches.sort(compare);
+matchingCount=matches.length;
+const limitText=limit.value.trim();
+const displayLimit=/^\d+$/.test(limitText)
+?Number(BigInt(limitText)>BigInt(matches.length)?BigInt(matches.length):BigInt(limitText))
+:Math.min(10,matches.length);
+const displayed=new Set(matches.slice(0,displayLimit));
+const ordered=[...all].sort(compare);
+ordered.forEach(item=>item.hidden=!displayed.has(item));
+if(ordered.length)ordered[0].parentElement.append(...ordered);
+}else{
+const matched=new Set(matches);
+all.forEach(item=>item.hidden=!matched.has(item));
+}
 updateCount();
 };
 query.addEventListener('input',apply);
@@ -2117,26 +2168,13 @@ minimum.addEventListener('input',apply);
 directory?.addEventListener('input',apply);
 type?.addEventListener('change',apply);
 sizeMode?.addEventListener('change',apply);
+sort?.addEventListener('change',apply);
+limit?.addEventListener('input',apply);
 apply();
 }
 bindFilter('large-filter','large-min-size','.large-row');
 bindFilter('dupe-filter','min-size','.group');
 const largeSizeMode=document.getElementById('large-size-mode');
-const sortLargeRows=()=>{
-const key=largeSizeMode.value==='allocated'?'allocatedSize':'logicalSize';
-const rows=[...document.querySelectorAll('.large-row')];
-rows.sort((left,right)=>{
-const leftSize=left.dataset[key];
-const rightSize=right.dataset[key];
-if(!leftSize)return rightSize?1:0;
-if(!rightSize)return -1;
-const leftValue=BigInt(leftSize);
-const rightValue=BigInt(rightSize);
-if(leftValue!==rightValue)return leftValue>rightValue?-1:1;
-return left.dataset.search.localeCompare(right.dataset.search);
-});
-if(rows.length)rows[0].parentElement.append(...rows);
-};
 const updateLargeSizeMode=()=>{
 const allocated=largeSizeMode.value==='allocated';
 document.getElementById('large-size-header').textContent=allocated?'实际占用':'文件大小（逻辑）';
@@ -2144,11 +2182,9 @@ document.getElementById('large-min-size-label').textContent=allocated?'最小实
 document.querySelectorAll('.large-size-value').forEach(cell=>{
 cell.textContent=allocated?cell.dataset.allocatedDisplay:cell.dataset.logicalDisplay;
 });
-sortLargeRows();
 document.getElementById('large-filter').dispatchEvent(new Event('input'));
 };
 largeSizeMode.addEventListener('change',updateLargeSizeMode);
-sortLargeRows();
 const duplicateSort=document.getElementById('dupe-sort');
 const duplicateSortDirection=document.getElementById('dupe-sort-direction');
 const sortDuplicateGroups=()=>{
@@ -2210,12 +2246,11 @@ document.getElementById('large-filter').dispatchEvent(new Event('input'));
 document.querySelectorAll('.large-select').forEach(checkbox=>checkbox.addEventListener('change',()=>{
 document.getElementById('large-filter').dispatchEvent(new Event('input'));
 }));
-const exportLargeFiles=async(format)=>{
+const exportLargePaths=async(format,paths,emptyMessage)=>{
 const notice=document.getElementById('large-selection-notice');
-const selected=[...document.querySelectorAll('.large-select:checked')].map(checkbox=>checkbox.value);
-if(!selected.length){notice.textContent='请先勾选要列入清单的文件。';return;}
+if(!paths.length){notice.textContent=emptyMessage;return;}
 const form=new URLSearchParams();
-selected.forEach(path=>form.append('path',path));
+paths.forEach(path=>form.append('path',path));
 try{
 const response=await fetch(`/large-files.${format}`,{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded;charset=UTF-8'},body:form});
 if(!response.ok)throw new Error('导出失败');
@@ -2225,11 +2260,19 @@ link.href=url;
 link.download=`spacehound-large-files.${format}`;
 link.click();
 setTimeout(()=>URL.revokeObjectURL(url),1000);
-notice.textContent=`已导出 ${selected.length} 项 ${format==='md'?'Markdown':'CSV'} 清理清单；文件未被删除。`;
+notice.textContent=`已导出 ${paths.length} 项 ${format==='md'?'Markdown':'CSV'} 清理清单；文件未被删除。`;
 }catch{
 notice.textContent='清单导出失败，请重试。';
 }
 };
+const exportLargeFiles=async(format)=>{
+const selected=[...document.querySelectorAll('.large-select:checked')].map(checkbox=>checkbox.value);
+await exportLargePaths(format,selected,'请先勾选要列入清单的文件。');
+};
+document.getElementById('large-export-visible').addEventListener('click',()=>{
+const visible=[...document.querySelectorAll('.large-row:not([hidden]) .large-select')].map(checkbox=>checkbox.value);
+exportLargePaths('csv',visible,'当前没有显示的文件可导出。');
+});
 document.getElementById('large-export').addEventListener('click',()=>exportLargeFiles('csv'));
 document.getElementById('large-export-markdown').addEventListener('click',()=>exportLargeFiles('md'));
 document.addEventListener('click',async event=>{
