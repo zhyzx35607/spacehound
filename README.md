@@ -279,7 +279,7 @@ cargo run --locked -- scan ~/Downloads --files
 无需先保存快照或积累历史数据；首次运行即可生成当前目录的文件清单、目录占用、类型统计和重复文件信息。以下示例将 JSON 报告写到扫描目录之外：
 
 ```sh
-cargo run -- scan ./fixtures/spacehound-smoke --group-by extension --duplicates --output /tmp/spacehound-report.json
+cargo run -- scan examples/duplicates --group-by extension --duplicates --output /tmp/spacehound-report.json
 ```
 
 指定 `--group-by` 或 `--duplicates` 中任一选项都会生成完整报告，报告固定包含重复组和可释放空间估算；未指定 `--group-by` 时按大小分组。`--output` 的 `.json` 或 `.csv` 扩展名决定报告格式，省略 `--output` 时 JSON 输出到终端；完整报告模式下，带其他扩展名或没有扩展名的输出路径都会报错，且该模式不能与 `--format`、`--export`、`--files` 或修改时间筛选选项组合。普通扫描未指定这两个报告选项时，`--output` 仍保存快照，`.json` 扩展名生成 JSON 快照，其他扩展名沿用二进制快照格式。扫描目录或其中的文件不会因生成报告而被删除、移动或覆盖；重复运行命令只会重新读取当前目录并生成报告。输出路径必须位于扫描目录之外，避免报告在后续运行时成为扫描输入。
@@ -287,12 +287,22 @@ cargo run -- scan ./fixtures/spacehound-smoke --group-by extension --duplicates 
 也可启动本地网页工作台查看相同目录的空间分布、文件类型和重复组：
 
 ```sh
-cargo run -- web ./fixtures/spacehound-smoke
+cargo run -- web examples/duplicates
 ```
 
-网页工作台默认只在本机 `127.0.0.1:7878` 提供结果，并支持下载完整报告的 JSON 或 CSV。网页完整报告默认按目录排列，也可切换为按扩展名或文件大小；命令行完整报告默认按大小排列。命令行 JSON 报告包含 `root`、`total_bytes`、`files`、`directories`、`incomplete_directories`、`dir_sizes`、`allocated_dir_sizes`、`type_stats`、`largest_files` 和 `duplicate_groups`：文件记录给出完整路径、目录、扩展名、逻辑大小、可用时的已分配大小及 Unix 修改时间；目录统计分别列出逻辑占用和已分配空间；类型统计按扩展名汇总文件数与字节数；未完整扫描的目录会单独列出。重复组记录单个文件大小、组内重复占用、估算可释放空间、文件路径和文件身份信息，估算会考虑扫描到的硬链接关系。
+网页工作台默认只在本机 `127.0.0.1:7878` 提供结果，并支持下载完整报告的 JSON 或 CSV。网页完整报告默认按目录排列，也可切换为按扩展名或文件大小；命令行完整报告默认按大小排列。命令行 JSON 报告包含 `root`、`group_by`、`total_bytes`、`total_files`、`total_directories`、`files`、`directories`、`incomplete_directories`、`dir_sizes`、`allocated_dir_sizes`、`type_stats`、`largest_files` 和 `duplicate_groups`：文件记录给出完整路径、目录、扩展名、逻辑大小、可用时的已分配大小及 Unix 修改时间；目录统计分别列出逻辑占用和已分配空间；类型统计按扩展名汇总文件数与字节数；未完整扫描的目录会单独列出。重复组记录单个文件大小、组内重复占用、估算可释放空间、文件路径和文件身份信息，估算会考虑扫描到的硬链接关系。
 
 CSV 使用带 BOM 的 UTF-8 编码，共 17 列：`record_type`、`root`、`path`、`directory`、`extension`、`file_count`、`total_bytes`、`total_files`、`total_directories`、`size_bytes`、`allocated_size_bytes`、`modified_unix_seconds`、`group_by`、`group_index`、`duplicate_bytes`、`reclaimable_bytes` 和 `hardlink_relation`。`record_type` 标明 `report`、`directory`、`type`、`largest_file`、`duplicate_group`、`duplicate_file` 或 `file` 行；每类记录只填写适用字段。平台未提供已分配大小时 `allocated_size_bytes` 留空，非重复文件记录的重复信息列留空。报告仅用于检查与筛选，重复文件分析不会删除或移动文件。
+
+#### 复制即跑验证
+
+要在临时样例上验证命令行及网页完整报告，可在仓库根目录运行：
+
+```sh
+python3 scripts/smoke_scan_report.py
+```
+
+脚本会构建程序，在临时目录创建中文路径样例，验证命令行 JSON/CSV 报告和网页 HTTP JSON/CSV 导出，并确认源文件未被修改；结束时自动清理临时目录。也可先按 CI 流程构建，再用 `--binary` 指定已有程序。
 
 ### 按修改时间筛选归档候选
 
@@ -629,7 +639,7 @@ spacehound web "$demo_dir/data" --compare "$demo_dir/web-reference.snapshot"
 
 ### CI 检查失败
 
-先核对失败 run 检出的提交 SHA、失败步骤和该步骤的完整日志；其他 run 中的旧错误不能直接作为本次失败原因。若无法读取完整日志，先取得日志再判断。`cargo test --all --locked` 失败时，在同一提交重跑并复现失败后再修复；Clippy 通过或其他测试通过，不能单独证明该测试失败已解决。
+先核对失败 run 检出的提交 SHA、失败步骤和该步骤的完整日志；其他 run 中的旧错误不能直接作为本次失败原因。若无法读取完整日志，先取得日志再判断。`cargo test --all --locked` 失败时，在同一提交重跑并复现失败后再修复；Clippy 通过或其他测试通过，不能单独证明该测试失败已解决。若失败步骤是全量扫描报告冒烟验证，可在仓库根目录按 CI 的顺序复现：先运行 `cargo build --locked --bin spacehound`，再运行 `python3 scripts/smoke_scan_report.py --binary target/debug/spacehound`。
 
 ### 安装或构建失败
 
