@@ -154,8 +154,27 @@ if ! cmp -s "$source_manifest_before" "$source_manifest_after"; then
   exit 1
 fi
 
+python3 - "$source_manifest_before" "$source_manifest_after" <<'PY'
+import json
+import sys
+
+before_file, after_file = sys.argv[1:]
+with open(before_file, encoding="utf-8") as source:
+    before = json.load(source)
+with open(after_file, encoding="utf-8") as source:
+    after = json.load(source)
+if len(before) != len(after):
+    raise SystemExit("失败：扫描前后源文件清单长度不一致")
+for before_entry, after_entry in zip(before, after):
+    print(
+        "通过：源文件内容与修改时间未变："
+        f"{before_entry['path']} | SHA-256 {before_entry['sha256']} -> "
+        f"{after_entry['sha256']} | mtime_ns {before_entry['mtime_ns']} -> "
+        f"{after_entry['mtime_ns']}"
+    )
+PY
+
 printf '%s\n' "$scan_output"
 printf '通过：scan --path 正确报告临时样例的总量和目录排行\n'
 printf '通过：scan --path 正确报告每个样例文件的路径和大小\n'
-printf '通过：JSON 快照保存在扫描目录之外，且包含样例路径和大小\n'
-printf '通过：scan --path 未改变样例文件内容和修改时间\n'
+printf '通过：JSON 快照已校验，保存于扫描目录之外且包含样例路径和大小\n'

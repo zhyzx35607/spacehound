@@ -3,6 +3,7 @@
 
 import argparse
 import csv
+import hashlib
 import io
 import os
 import subprocess
@@ -89,7 +90,7 @@ def fixture_state(root: Path) -> dict[Path, tuple[bytes, int, int, int, int, int
 def assert_fixture_unchanged(
     root: Path,
     before: dict[Path, tuple[bytes, int, int, int, int, int, int]],
-) -> None:
+) -> dict[Path, tuple[bytes, int, int, int, int, int, int]]:
     after = fixture_state(root)
     if after.keys() != before.keys():
         missing = sorted(str(path) for path in before.keys() - after.keys())
@@ -98,6 +99,7 @@ def assert_fixture_unchanged(
     for path, original_state in before.items():
         if after[path] != original_state:
             raise AssertionError(f"扫描改变了文件内容或元数据：{path}")
+    return after
 
 
 def verify_cli_output(output: str, root: Path, same_files: tuple[Path, Path], unique: Path) -> None:
@@ -186,12 +188,24 @@ def main() -> None:
         if f"重复文件清单已导出：{csv_path}" not in output:
             raise AssertionError(f"CLI 输出缺少 CSV 输出路径：{output}")
         verify_csv(csv_path, (same_a, same_b), unique)
-        assert_fixture_unchanged(root, before)
+        after = assert_fixture_unchanged(root, before)
+
+        print(output, end="")
+        print(f"[通过] CSV 报告已核对：2 条重复文件记录，路径与大小字段正确：{csv_path}")
+        for path in sorted(before):
+            before_digest = hashlib.sha256(before[path][0]).hexdigest()
+            after_digest = hashlib.sha256(after[path][0]).hexdigest()
+            before_mtime = before[path][2]
+            after_mtime = after[path][2]
+            print(
+                f"[通过] 源文件内容与修改时间未变：{path.name} | "
+                f"SHA-256 {before_digest} -> {after_digest} | "
+                f"mtime_ns {before_mtime} -> {after_mtime}"
+            )
 
     print("[通过] 相同内容文件被归为 1 组，2.0 MiB 可释放空间已报告")
     print("[通过] 同大小但内容不同的文件未被列入重复组")
-    print("[通过] CSV 输出路径、大小字段和文件路径均正确")
-    print("[通过] 扫描未修改或删除任何夹具文件")
+    print("[通过] 扫描未新增、删除或修改任何夹具文件")
 
 
 if __name__ == "__main__":
