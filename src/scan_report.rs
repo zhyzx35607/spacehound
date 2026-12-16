@@ -1,6 +1,8 @@
 use crate::{DuplicateGroup, FileEntry, ScanReport};
 use std::collections::HashMap;
 use std::fmt::Write as _;
+use std::fs;
+use std::io;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -152,6 +154,190 @@ pub fn to_json(report: &ScanReport, group_by: GroupBy) -> String {
 
 pub fn json_export(report: &ScanReport, group_by: GroupBy) -> String {
     to_json(report, group_by)
+}
+
+/// Save the complete scan report as deterministic JSON.
+pub fn save_json_report(
+    report: &ScanReport,
+    path: impl AsRef<Path>,
+    group_by: GroupBy,
+) -> io::Result<()> {
+    fs::write(path, to_json(report, group_by))
+}
+
+/// Format a JSON scan report produced by [`to_json`] for human reading.
+pub fn format_saved_json_report(input: &str) -> Result<String, String> {
+    let report: serde_json::Value =
+        serde_json::from_str(input).map_err(|error| format!("JSON 报告解析失败：{error}"))?;
+
+    let root = json_string_field(&report, "root")?;
+    let total_bytes = json_u64_field(&report, "total_bytes")?;
+    let total_files = json_u64_field(&report, "total_files")?;
+    let total_directories = json_u64_field(&report, "total_directories")?;
+
+    let mut allocated_sizes = HashMap::<String, Option<u64>>::new();
+    for directory in json_array_field(&report, "allocated_dir_sizes")? {
+        let path = json_string_field(directory, "path")?.to_owned();
+        let size = json_field(directory, "allocated_size_bytes")?;
+        let size =
+            if size.is_null() {
+                None
+            } else {
+                Some(size.as_u64().ok_or_else(|| {
+                    "报告字段 allocated_size_bytes 必须是非负整数或 null".to_owned()
+                })?)
+            };
+        allocated_sizes.insert(path, size);
+    }
+
+    let mut output = String::new();
+    writeln!(output, "扫描报告").unwrap();
+    writeln!(output, "根目录：{root}").unwrap();
+    writeln!(
+        output,
+        "总计：{total_files} 个文件，{total_directories} 个目录，逻辑占用 {}",
+        format_bytes_with_exact(total_bytes)
+    )
+    .unwrap();
+
+    let incomplete_directories = json_array_field(&report, "incomplete_directories")?;
+    if !incomplete_directories.is_empty() {
+        writeln!(output, "\n注意：以下目录未能完整扫描，报告结果可能不完整：").unwrap();
+        for directory in incomplete_directories {
+            let path = directory
+                .as_str()
+                .ok_or_else(|| "报告字段 incomplete_directories 必须包含字符串".to_owned())?;
+            writeln!(output, "  {path}").unwrap();
+        }
+    }
+
+    writeln!(output, "\n目录占用排行：").unwrap();
+    let mut directories = json_array_field(&report, "dir_sizes")?
+        .iter()
+        .map(|directory| {
+            Ok((
+                json_string_field(directory, "path")?,
+                json_u64_field(directory, "size_bytes")?,
+            ))
+        })
+        .collect::<Result<Vec<_>, String>>()?;
+    directories.sort_by(|(left_path, left_size), (right_path, right_size)| {
+        right_size
+            .cmp(left_size)
+            .then_with(|| left_path.cmp(right_path))
+    });
+    if directories.is_empty() {
+        writeln!(output, "  （无目录数据）").unwrap();
+    }
+    for (path, size) in directories {
+        write!(output, "  {path}：{}", format_bytes_with_exact(size)).unwrap();
+        if let Some(allocated_size) = allocated_sizes.get(path) {
+            match allocated_size {
+                Some(size) => {
+                    write!(output, "；实际分配 {}", format_bytes_with_exact(*size)).unwrap()
+                }
+                None => output.push_str("；实际分配未知"),
+            }
+        }
+        output.push('\n');
+    }
+
+    writeln!(output, "\n文件类型汇总（按占用从高到低）：").unwrap();
+    let type_stats = json_field(&report, "type_stats")?
+        .as_object()
+        .ok_or_else(|| "报告字段 type_stats 必须是对象".to_owned())?;
+    let mut type_stats = type_stats
+        .iter()
+        .map(|(extension, stats)| {
+            Ok((
+                extension.as_str(),
+                json_u64_field(stats, "files")?,
+                json_u64_field(stats, "bytes")?,
+            ))
+        })
+        .collect::<Result<Vec<_>, String>>()?;
+    type_stats.sort_by(
+        |(left_extension, _, left_size), (right_extension, _, right_size)| {
+            right_size
+                .cmp(left_size)
+                .then_with(|| left_extension.cmp(right_extension))
+        },
+    );
+    if type_stats.is_empty() {
+        writeln!(output, "  （无文件类型数据）").unwrap();
+    }
+    for (extension, files, bytes) in type_stats {
+        writeln!(
+            output,
+            "  {extension}：{files} 个文件，{}",
+            format_bytes_with_exact(bytes)
+        )
+        .unwrap();
+    }
+
+    writeln!(output, "\n大文件排行：").unwrap();
+    let largest_files = json_array_field(&report, "largest_files")?;
+    if largest_files.is_empty() {
+        writeln!(output, "  （无文件）").unwrap();
+    }
+    for file in largest_files {
+        let path = json_string_field(file, "path")?;
+        let size = json_u64_field(file, "size_bytes")?;
+        writeln!(output, "  {path}：{}", format_bytes_with_exact(size)).unwrap();
+    }
+
+    Ok(output)
+}
+
+fn json_field<'a>(
+    value: &'a serde_json::Value,
+    name: &str,
+) -> Result<&'a serde_json::Value, String> {
+    value
+        .as_object()
+        .and_then(|object| object.get(name))
+        .ok_or_else(|| format!("报告缺少字段 {name}"))
+}
+
+fn json_string_field<'a>(value: &'a serde_json::Value, name: &str) -> Result<&'a str, String> {
+    json_field(value, name)?
+        .as_str()
+        .ok_or_else(|| format!("报告字段 {name} 必须是字符串"))
+}
+
+fn json_u64_field(value: &serde_json::Value, name: &str) -> Result<u64, String> {
+    json_field(value, name)?
+        .as_u64()
+        .ok_or_else(|| format!("报告字段 {name} 必须是非负整数"))
+}
+
+fn json_array_field<'a>(
+    value: &'a serde_json::Value,
+    name: &str,
+) -> Result<&'a [serde_json::Value], String> {
+    json_field(value, name)?
+        .as_array()
+        .map(Vec::as_slice)
+        .ok_or_else(|| format!("报告字段 {name} 必须是数组"))
+}
+
+fn format_bytes_with_exact(bytes: u64) -> String {
+    format!("{}（{bytes} 字节）", format_bytes(bytes))
+}
+
+fn format_bytes(bytes: u64) -> String {
+    const UNITS: [&str; 5] = ["B", "KiB", "MiB", "GiB", "TiB"];
+    let mut value = bytes as f64;
+    let mut unit = 0;
+    while value >= 1024.0 && unit < UNITS.len() - 1 {
+        value /= 1024.0;
+        unit += 1;
+    }
+    if unit == 0 {
+        format!("{bytes} B")
+    } else {
+        format!("{value:.1} {}", UNITS[unit])
+    }
 }
 
 /// Serialize the complete scan report as a CSV table with one row per record.
@@ -539,5 +725,66 @@ mod tests {
             csv.contains("独立文件（本组内未发现其他硬链接路径）"),
             "{csv}"
         );
+    }
+
+    #[test]
+    fn saved_json_formats_report_summary_in_chinese() {
+        let temp = TempDir::new();
+        fs::create_dir_all(temp.0.join("nested")).unwrap();
+        fs::write(temp.0.join("nested/large.txt"), b"12345").unwrap();
+        fs::write(temp.0.join("README"), b"12").unwrap();
+
+        let report = scan(&temp.0).unwrap();
+        let json_path = temp.0.join("report.json");
+        save_json_report(&report, &json_path, GroupBy::Size).unwrap();
+        let saved = fs::read_to_string(json_path).unwrap();
+        assert_eq!(saved, to_json(&report, GroupBy::Size));
+
+        let formatted = format_saved_json_report(&saved).unwrap();
+        assert!(formatted.contains(&format!("根目录：{}", temp.0.display())));
+        assert!(formatted.contains("总计：2 个文件"));
+        assert!(formatted.contains("目录占用排行："));
+        assert!(formatted.contains("文件类型汇总（按占用从高到低）："));
+        assert!(formatted.contains("[无扩展名]：1 个文件"));
+        assert!(formatted.contains("大文件排行："));
+        assert!(formatted.contains("nested/large.txt：5 B（5 字节）"));
+        assert!(format_saved_json_report("not json").is_err());
+    }
+
+    #[test]
+    fn saved_json_sorts_directory_and_type_summaries_by_size() {
+        let temp = TempDir::new();
+        let smaller_directory = temp.0.join("a-small");
+        let larger_directory = temp.0.join("z-large");
+        fs::create_dir_all(&smaller_directory).unwrap();
+        fs::create_dir_all(&larger_directory).unwrap();
+        fs::write(smaller_directory.join("small.a"), b"1").unwrap();
+        fs::write(larger_directory.join("large.z"), b"123456789").unwrap();
+
+        let report = scan(&temp.0).unwrap();
+        let formatted = format_saved_json_report(&to_json(&report, GroupBy::Size)).unwrap();
+        let larger_directory_position = formatted.find("z-large").unwrap();
+        let smaller_directory_position = formatted.find("a-small").unwrap();
+        let larger_type_position = formatted.find(".z：1 个文件，9 B").unwrap();
+        let smaller_type_position = formatted.find(".a：1 个文件，1 B").unwrap();
+
+        assert!(larger_directory_position < smaller_directory_position);
+        assert!(larger_type_position < smaller_type_position);
+    }
+
+    #[test]
+    fn saved_json_warns_about_incomplete_directories() {
+        let temp = TempDir::new();
+        fs::write(temp.0.join("file.txt"), b"contents").unwrap();
+
+        let report = scan(&temp.0).unwrap();
+        let incomplete_directory = temp.0.join("unreadable");
+        let mut json: serde_json::Value =
+            serde_json::from_str(&to_json(&report, GroupBy::Size)).unwrap();
+        json["incomplete_directories"] = serde_json::json!([incomplete_directory]);
+
+        let formatted = format_saved_json_report(&json.to_string()).unwrap();
+        assert!(formatted.contains("注意：以下目录未能完整扫描，报告结果可能不完整："));
+        assert!(formatted.contains(&incomplete_directory.display().to_string()));
     }
 }

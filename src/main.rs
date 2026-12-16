@@ -119,7 +119,8 @@ enum Command {
     /// 扫描目录并显示空间统计、硬链接共享占用、文件类型、大文件和重复组
     #[command(
         disable_help_flag = true,
-        help_template = "{before-help}{about-with-newline}用法：{usage}\n\n参数：\n{positionals}\n\n选项：\n{options}{after-help}"
+        help_template = "{before-help}{about-with-newline}用法：{usage}\n\n参数：\n{positionals}\n\n选项：\n{options}{after-help}",
+        after_help = "示例：\n  spacehound scan /数据目录 --save-report /tmp/空间报告.json\n  spacehound report /tmp/空间报告.json"
     )]
     Scan {
         #[command(flatten)]
@@ -158,6 +159,22 @@ enum Command {
         /// 生成完整空间报告并包含重复组和可释放空间估算
         #[arg(long)]
         duplicates: bool,
+        /// 将本次扫描的完整空间报告保存为 JSON（仅 .json；无需再次扫描）
+        #[arg(long, value_name = "文件.json")]
+        save_report: Option<PathBuf>,
+    },
+    /// 读取已保存的完整 JSON 扫描报告并显示格式化内容
+    #[command(
+        disable_help_flag = true,
+        help_template = "{before-help}{about-with-newline}用法：{usage}\n\n参数：\n{positionals}\n\n选项：\n{options}{after-help}",
+        after_help = "示例：\n  spacehound scan /数据目录 --save-report /tmp/空间报告.json\n  spacehound report /tmp/空间报告.json"
+    )]
+    Report {
+        #[command(flatten)]
+        _help: HelpFlags,
+        /// 已保存的 JSON 报告文件（仅 .json）
+        #[arg(value_name = "报告.json")]
+        path: PathBuf,
     },
     /// 查找空目录，可导出清单或逐项确认后删除
     #[command(
@@ -520,10 +537,11 @@ fn main() -> Result<(), Box<dyn Error>> {
             files,
             group_by,
             duplicates,
+            save_report,
             ..
         } => {
             let path = path.or(path_option).expect("clap requires a scan path");
-            let report_mode = group_by.is_some() || duplicates;
+            let report_mode = group_by.is_some() || duplicates || save_report.is_some();
             if report_mode
                 && (candidate_export.is_some()
                     || format.is_some()
@@ -537,7 +555,26 @@ fn main() -> Result<(), Box<dyn Error>> {
                 )
                 .into());
             }
+            if save_report.is_some() && output.is_some() {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    "完整 JSON 报告的 --save-report 不能与 --output 同时使用。",
+                )
+                .into());
+            }
+            if let Some(save_report) = save_report.as_deref() {
+                validate_json_report_path(save_report, "完整扫描报告")?;
+            }
             let report = spacehound::scan(&path)?;
+            if let Some(save_report) = save_report {
+                let save_report = output_path_outside_root(&report.root, &save_report, "扫描报告")?;
+                let group_by = group_by
+                    .map(Into::into)
+                    .unwrap_or(spacehound::scan_report::GroupBy::Size);
+                spacehound::scan_report::save_json_report(&report, &save_report, group_by)?;
+                eprintln!("完整 JSON 扫描报告已保存：{}", save_report.display());
+                return Ok(());
+            }
             if report_mode {
                 let group_by = group_by
                     .map(Into::into)
@@ -648,6 +685,13 @@ fn main() -> Result<(), Box<dyn Error>> {
                     spacehound::empty_folder_finder::find_empty_folders(&report.root)?;
                 print_empty_folders(&empty_folders);
             }
+        }
+        Command::Report { path, .. } => {
+            validate_json_report_path(&path, "扫描报告")?;
+            let text = fs::read_to_string(&path)?;
+            let rendered = spacehound::scan_report::format_saved_json_report(&text)
+                .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
+            print!("{rendered}");
         }
         Command::EmptyFolders {
             path,
@@ -1297,6 +1341,20 @@ fn output_path_outside_root(root: &Path, output: &Path, description: &str) -> io
         ));
     }
     Ok(resolved)
+}
+
+fn validate_json_report_path(path: &Path, description: &str) -> io::Result<()> {
+    let extension = path
+        .extension()
+        .and_then(|extension| extension.to_str())
+        .map(str::to_ascii_lowercase);
+    if extension.as_deref() != Some("json") {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            format!("{description}路径必须带 .json 扩展名，只支持 JSON 格式。"),
+        ));
+    }
+    Ok(())
 }
 
 fn snapshot_json(snapshot: &spacehound::snapshots::Snapshot) -> io::Result<String> {
