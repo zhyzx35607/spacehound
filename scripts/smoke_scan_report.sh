@@ -15,6 +15,7 @@ if [[ $# -gt 0 ]]; then
 fi
 
 temporary_root=$(mktemp -d "${TMPDIR:-/tmp}/spacehound-scan-report.XXXXXX")
+temporary_root=$(cd -- "$temporary_root" && pwd -P)
 trap 'rm -rf -- "$temporary_root"' EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
