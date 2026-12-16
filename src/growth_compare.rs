@@ -362,10 +362,12 @@ mod tests {
     fn reports_sorted_growth_new_removed_and_resized_files() {
         let old = snapshot(vec![
             entry("/scan/a/changed.bin", 10),
+            entry("/scan/a/shrunk.bin", 16),
             entry("/scan/b/removed.bin", 20),
         ]);
         let new = snapshot(vec![
             entry("/scan/a/changed.bin", 15),
+            entry("/scan/a/shrunk.bin", 4),
             entry("/scan/a/new-large.bin", 8),
             entry("/scan/a/new-small.bin", 2),
         ]);
@@ -380,8 +382,31 @@ mod tests {
             ]
         );
         assert_eq!(report.removed_files, vec![entry("/scan/b/removed.bin", 20)]);
-        assert_eq!(report.resized_files.len(), 1);
-        assert_eq!(report.resized_files[0].delta, 5);
+        assert_eq!(
+            report
+                .resized_files
+                .iter()
+                .map(|change| (change.path.as_path(), change.delta))
+                .collect::<Vec<_>>(),
+            vec![
+                (Path::new("/scan/a/shrunk.bin"), -12),
+                (Path::new("/scan/a/changed.bin"), 5),
+            ]
+        );
+        assert_eq!(
+            report
+                .file_changes
+                .iter()
+                .map(|change| (change.path.as_path(), change.delta))
+                .collect::<Vec<_>>(),
+            vec![
+                (Path::new("/scan/b/removed.bin"), -20),
+                (Path::new("/scan/a/shrunk.bin"), -12),
+                (Path::new("/scan/a/new-large.bin"), 8),
+                (Path::new("/scan/a/changed.bin"), 5),
+                (Path::new("/scan/a/new-small.bin"), 2),
+            ]
+        );
         assert_eq!(
             report
                 .directories
@@ -389,9 +414,9 @@ mod tests {
                 .map(|item| (item.path.as_path(), item.delta, item.current_size))
                 .collect::<Vec<_>>(),
             vec![
-                (Path::new("/scan/a"), 15, 25),
+                (Path::new("/scan/a"), 3, 29),
                 (Path::new("/scan/b"), -20, 0),
-                (Path::new("/scan"), -5, 25),
+                (Path::new("/scan"), -17, 29),
             ]
         );
     }

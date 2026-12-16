@@ -102,5 +102,7 @@ jobs:
         run: bash scripts/smoke_archive_candidates.sh
       - name: 大文件审查 Python 冒烟验证
         run: python3 scripts/smoke_large_file_review.py
+      - name: 磁盘快照差异 CLI 实跑
+        run: bash scripts/smoke_scan_diff.sh --binary target/debug/spacehound
       - name: 扫描快照对比实跑
         run: bash scripts/smoke_scan_comparison.sh

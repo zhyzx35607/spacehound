@@ -587,7 +587,7 @@ def run_browser_test() -> None:
                     assert str(files["large_one"]) in manifest
                     assert str(files["large_two"]) not in manifest
                     assert str(files["alpha_one"]) not in manifest
-                    assert "已导出 1 项清理清单" in page.locator(
+                    assert "已导出 1 项 CSV 清理清单" in page.locator(
                         "#large-selection-notice"
                     ).inner_text()
 
@@ -609,7 +609,7 @@ def run_browser_test() -> None:
                     assert str(files["large_one"]) in detail_text
                     assert str(files["large_hard_link"]) in detail_text
                     assert "系统链接数（可能包含扫描目录外的路径）：3" in detail_text
-                    assert "扫描目录内匹配的路径" in detail_text
+                    assert "扫描目录内共享路径" in detail_text
                     matching_paths = page.locator(".path-list").inner_text()
                     assert str(files["large_one"]) in matching_paths
                     assert str(files["large_hard_link"]) in matching_paths
@@ -622,7 +622,7 @@ def run_browser_test() -> None:
                     assert "内容相同但属于独立文件的副本不属于硬链接" in detail_text
                     assert "删除所选路径只会删除这个路径名" in detail_text
                     assert "其他硬链接仍可访问同一文件数据" in detail_text
-                    assert "数据空间通常要等最后一个硬链接删除且文件不再打开后才释放" in detail_text
+                    assert "数据块通常要等最后一个硬链接删除且文件不再打开后才释放" in detail_text
                     screenshot_path = os.environ.get("SPACEHOUND_HARDLINK_SCREENSHOT")
                     if screenshot_path:
                         page.screenshot(path=screenshot_path, full_page=True)
@@ -648,7 +648,7 @@ def run_browser_test() -> None:
                     assert str(files["large_hard_link"]) in last_link_detail_text
                     assert "系统链接数（可能包含扫描目录外的路径）：1" in last_link_detail_text
                     assert "系统链接数中未在扫描目录内定位的数量：0" in last_link_detail_text
-                    assert "数据空间通常要等最后一个硬链接删除且文件不再打开后才释放" in last_link_detail_text
+                    assert "数据块通常要等最后一个硬链接删除且文件不再打开后才释放" in last_link_detail_text
                     assert not page_errors, f"browser page errors: {page_errors}"
                     assert not console_errors, f"browser console errors: {console_errors}"
                     assert not http_errors, f"HTTP 5xx responses: {http_errors}"

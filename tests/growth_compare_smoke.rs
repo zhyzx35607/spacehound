@@ -38,6 +38,65 @@ fn path_arg(path: &std::path::Path) -> &str {
 }
 
 #[test]
+fn named_scans_can_be_selected_and_compared_from_the_cli() {
+    let temp = TempDir::new();
+    let root = temp.0.join("扫描目录");
+    fs::create_dir_all(&root).unwrap();
+    fs::write(root.join("保留.txt"), b"old").unwrap();
+
+    for name in ["before", "after"] {
+        if name == "after" {
+            fs::write(root.join("保留.txt"), b"newer").unwrap();
+            fs::write(root.join("新增.bin"), b"added").unwrap();
+        }
+        let saved = cli(&["snapshot", path_arg(&root), "--name", name]);
+        assert!(
+            saved.status.success(),
+            "{}",
+            String::from_utf8_lossy(&saved.stderr)
+        );
+    }
+
+    let listed = cli(&["snapshots", path_arg(&root)]);
+    assert!(
+        listed.status.success(),
+        "{}",
+        String::from_utf8_lossy(&listed.stderr)
+    );
+    let listing = String::from_utf8(listed.stdout).unwrap();
+    assert!(listing.contains("before"), "{listing}");
+    assert!(listing.contains("after"), "{listing}");
+
+    let compared = cli(&[
+        "compare",
+        "before",
+        "after",
+        "--root",
+        path_arg(&root),
+        "--format",
+        "json",
+    ]);
+    assert!(
+        compared.status.success(),
+        "{}",
+        String::from_utf8_lossy(&compared.stderr)
+    );
+    let report = String::from_utf8(compared.stdout).unwrap();
+    assert!(report.contains("\"old_total_bytes\": 3"), "{report}");
+    assert!(report.contains("\"current_total_bytes\": 10"), "{report}");
+    assert!(report.contains("\"total_delta\": 7"), "{report}");
+    assert!(report.contains("新增.bin"), "{report}");
+
+    let missing = cli(&["compare", "before", "missing", "--root", path_arg(&root)]);
+    assert!(!missing.status.success());
+    assert!(
+        String::from_utf8_lossy(&missing.stderr).contains("未找到扫描目录"),
+        "{}",
+        String::from_utf8_lossy(&missing.stderr)
+    );
+}
+
+#[test]
 fn snapshots_compare_exact_growth_resize_and_deletion_and_reject_different_roots() {
     let temp = TempDir::new();
     let root = temp.0.join("扫描目录");
