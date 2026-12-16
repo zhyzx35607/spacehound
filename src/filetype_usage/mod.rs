@@ -9,7 +9,7 @@ pub struct CategoryUsage {
     pub category: FileCategory,
     pub files: u64,
     pub bytes: u64,
-    /// This category's share of all scanned file bytes, in percent.
+    /// This category's share of the selected file bytes, in percent.
     pub percent: f64,
     pub extensions: Vec<ExtensionStat>,
     pub directories: Vec<DirectoryUsage>,

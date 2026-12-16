@@ -279,7 +279,7 @@ fn scan_and_web_report_file_type_space_from_the_same_file_set() {
         );
         assert!(
             summary.contains(&format!(
-                "占全部空间 {:.1}%",
+                "占筛选结果空间 {:.1}%",
                 *bytes as f64 * 100.0 / total_bytes as f64
             )),
             "{label}: {summary}"
