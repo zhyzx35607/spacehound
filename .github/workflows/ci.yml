@@ -99,6 +99,8 @@ jobs:
           test "$before" = "$after"
       - name: 重复文件报告实跑
         run: bash scripts/smoke_duplicate_file_report.sh
+      - name: 重复文件核对清单端到端实跑
+        run: bash scripts/smoke_duplicate_file_review.sh --binary target/debug/spacehound
       - name: 文件类型报告实跑
         run: bash scripts/smoke_file_type_report.sh
       - name: 文件类型用量实跑
