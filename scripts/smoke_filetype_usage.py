@@ -93,7 +93,10 @@ def category_totals(output: str) -> list[tuple[str, int, int, float]]:
 def extension_file_rows(output: str) -> list[tuple[str, int]]:
     rows = []
     for line in output.splitlines():
-        match = re.match(r"^\s*(\d+) B（\1 字节）\s{2}(.+)$", line)
+        match = re.match(
+            r"^\s*\d+(?:\.\d+)? (?:B|KiB|MiB|GiB|TiB)（(\d+) 字节）\s{2}(.+)$",
+            line,
+        )
         if match:
             size, path = match.groups()
             rows.append((path, int(size)))
@@ -365,6 +368,23 @@ def verify_link_accounting(scratch: Path) -> None:
     print("[通过] 硬链接按路径计入、符号链接不跟随")
 
 
+def verify_large_file_listing(scratch: Path) -> None:
+    root = scratch / "大文件清单样例"
+    root.mkdir()
+    largest = root / "中文最大.bin"
+    content = bytes(index % 251 for index in range(1537))
+    largest.write_bytes(content)
+
+    output = run_cli("types", str(root))
+    assert "扫描到 1 个文件，总占用 1.5 KiB（1537 字节）" in output, output
+    assert extension_rows(output) == [(".bin", 1, 1537, 100.0)], output
+
+    file_output = run_cli("types", str(root), "--files")
+    assert extension_file_rows(file_output) == [(str(largest), 1537)], file_output
+    assert largest.read_bytes() == content
+    print("[通过] KiB 文件的精确字节数与中文最大文件清单")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="真实扫描并核对文件类型占用 CLI 与网页结果。")
     parser.add_argument(
@@ -379,6 +399,7 @@ def main() -> None:
         root.mkdir()
         files = create_fixture(root)
         verify_cli(root, files)
+        verify_large_file_listing(scratch)
         verify_link_accounting(scratch)
         screenshot_path = (args.截图 or scratch / "filetype-usage-expanded.png").resolve()
         screenshot_path.parent.mkdir(parents=True, exist_ok=True)

@@ -400,6 +400,14 @@ bash scripts/smoke_file_type_report.sh
 
 脚本自动编译程序、创建临时样例，并核对 CLI 扫描、分类汇总、文件清单及 CSV 导出。网页 CSV 的 HTTP 路由由 `tests/web_smoke.rs` 集成测试覆盖。脚本在退出时清理临时目录。
 
+同时验证 CLI 与真实浏览器页面时，运行以下冒烟脚本（另需已安装的 Python Playwright 包及其匹配的 Chromium）：
+
+```sh
+bash scripts/smoke_filetype_usage.sh
+```
+
+脚本创建包含中文路径、大小写扩展名和无扩展名文件的固定字节样例（7 个文件，共 126 字节），核对 CLI 汇总和完整清单，以及网页展开、排序、目录定位、路径/大小筛选与 CSV 下载，并检查浏览器错误。临时样例与默认截图在退出时清理；可加 `--截图 ./文件类型展开.png` 保留网页展开截图。
+
 ### 浏览目录树
 
 查看按占用从大到小排列的目录树：
