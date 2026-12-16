@@ -2570,7 +2570,7 @@ fn render_file_type_category(
     });
 
     html.push_str(&format!(
-        "<details class=\"type-category\" data-category=\"{}\"><summary><strong>{}</strong><span>{} 个文件</span><span>{}（{} 字节）</span><span>占全部空间 {:.1}%</span></summary>",
+        "<details class=\"type-category\" data-category=\"{}\"><summary><strong>{}</strong><span>{} 个文件</span><span>{}（{} 字节）</span><span>占筛选结果空间 {:.1}%</span></summary>",
         escape(category.category.label()),
         category.category.label(),
         category.files,
@@ -2595,7 +2595,7 @@ fn render_file_type_category(
                 .then_with(|| left.path.cmp(&right.path))
         });
         html.push_str(&format!(
-            "<details class=\"type-extension\"><summary><strong>{}</strong><span>{} 个文件</span><span>{}（{} 字节）</span><span>占全部空间 {:.1}%</span></summary>",
+            "<details class=\"type-extension\"><summary><strong>{}</strong><span>{} 个文件</span><span>{}（{} 字节）</span><span>占筛选结果空间 {:.1}%</span></summary>",
             escape(&extension.extension),
             extension.files,
             human_bytes(extension.bytes),

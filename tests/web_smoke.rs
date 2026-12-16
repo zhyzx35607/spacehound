@@ -736,6 +736,8 @@ fn file_type_page_and_csv_exports_share_filters_and_full_file_details() {
         .0;
     assert!(filtered_usage.contains("data-type-filtered-files=\"1\">1 个文件"));
     assert!(filtered_usage.contains("data-type-filtered-bytes=\"30\">"));
+    assert!(filtered_usage.contains("占全部扫描空间 28.30%"));
+    assert!(filtered_page.contains("占筛选结果空间 100.0%"));
     assert!(!filtered_usage.contains(large_video.to_str().unwrap()));
     assert!(filtered_page.contains(large_video.to_str().unwrap()));
     assert!(!filtered_usage.contains(small_video.to_str().unwrap()));
