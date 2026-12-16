@@ -574,10 +574,10 @@ cat "$demo_root/duplicates.csv"
 不想使用个人目录时，可直接运行仓库提供的临时目录冒烟脚本：
 
 ```sh
-bash scripts/smoke_duplicate_file_report.sh
+sh scripts/smoke_duplicate_files.sh
 ```
 
-脚本会创建两份内容相同、文件名不同的 2 MiB 文件，以及一份同样大小但内容不同的文件，使用真实的 release CLI 检查重复分组、4.0 MiB 重复占用和 2.0 MiB 可释放空间，并确认非重复文件不会被列入结果；脚本结束后会自动清理临时目录。
+脚本需要 Python 3.9 或更新版本，默认构建 release 版 CLI。它在临时目录创建两份内容相同、文件名不同的 2 MiB 文件和一份同样大小但内容不同的文件。脚本核对 CLI 和 CSV 中的分组、路径和空间统计，确认只有两份副本归入重复组，重复文件占用 4.0 MiB，可释放空间为 2.0 MiB。脚本还会比较扫描前后的文件内容、修改时间、权限等属性，退出时自动清理临时目录。
 
 验证 CLI、网页筛选与排序，以及浏览器下载的筛选 CSV（需要 `curl`、Python 3、Playwright 和 Chromium；CI 已安装浏览器依赖）：
 
