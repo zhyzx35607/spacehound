@@ -357,12 +357,16 @@ fn validate_snapshot_paths(snapshot: &Snapshot) -> io::Result<()> {
             return Err(invalid_snapshot("快照目录路径不在扫描根目录内"));
         }
     }
+    let mut file_paths = std::collections::HashSet::new();
     for file in &snapshot.files {
         let relative = file
             .path
             .strip_prefix(&snapshot.root)
             .map_err(|_| invalid_snapshot("快照文件路径不在扫描根目录内"))?;
         validate_relative_path(relative)?;
+        if !file_paths.insert(relative) {
+            return Err(invalid_snapshot("快照包含重复文件路径"));
+        }
     }
     Ok(())
 }
@@ -580,10 +584,10 @@ fn decode_path(bytes: &[u8]) -> io::Result<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::{
-        delete_named, list_named, load, platform_tag, save, save_named, write_length, write_path,
-        write_paths, MAGIC_V2, MAGIC_V3,
+        delete_named, list_named, load, platform_tag, save, save_named, save_snapshot,
+        write_length, write_path, write_paths, Snapshot, MAGIC_V2, MAGIC_V3,
     };
-    use crate::scan;
+    use crate::{scan, FileEntry};
     use std::fs;
     use std::io::Write;
     use std::path::PathBuf;
@@ -632,6 +636,40 @@ mod tests {
             report.incomplete_directories
         );
         assert!(snapshot.captured_at > 0);
+    }
+
+    #[test]
+    fn saving_duplicate_file_paths_is_rejected_before_writing() {
+        let temp = TempDir::new();
+        let root = temp.0.join("tree");
+        fs::create_dir_all(&root).unwrap();
+        let path = root.join("duplicate.bin");
+        let snapshot = Snapshot {
+            root: root.clone(),
+            captured_at: 1,
+            files: vec![
+                FileEntry {
+                    path: path.clone(),
+                    size: 1,
+                    allocated_size: None,
+                    modified: UNIX_EPOCH,
+                },
+                FileEntry {
+                    path,
+                    size: 2,
+                    allocated_size: None,
+                    modified: UNIX_EPOCH,
+                },
+            ],
+            directories: vec![root],
+            incomplete_directories: Vec::new(),
+        };
+        let snapshot_path = temp.0.join("invalid.snapshot");
+
+        let error = save_snapshot(&snapshot, &snapshot_path).unwrap_err();
+
+        assert_eq!(error.kind(), std::io::ErrorKind::InvalidData);
+        assert!(!snapshot_path.exists());
     }
 
     #[test]

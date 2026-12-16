@@ -301,7 +301,7 @@ enum Command {
         #[arg(value_name = "名称")]
         name: String,
     },
-    /// 比较同一扫描路径的两份快照，或将基线快照与当前目录比较
+    /// 比较两份快照，可按扫描目录从具名快照中选择，或将基线快照与当前目录比较
     #[command(
         disable_help_flag = true,
         help_template = "{before-help}{about-with-newline}用法：{usage}\n\n参数：\n{positionals}\n\n选项：\n{options}{after-help}"
@@ -309,12 +309,15 @@ enum Command {
     Compare {
         #[command(flatten)]
         _help: HelpFlags,
-        /// 较早的基线快照
-        #[arg(value_name = "旧快照")]
+        /// 较早的基线快照或具名快照名称
+        #[arg(value_name = "旧快照或名称")]
         old_snapshot: PathBuf,
-        /// 较新的快照或要扫描的当前目录
-        #[arg(value_name = "新快照或目录")]
+        /// 较新的快照、具名快照名称或要扫描的当前目录
+        #[arg(value_name = "新快照、名称或目录")]
         new_snapshot: PathBuf,
+        /// 具名快照对应的扫描目录；指定后两个位置参数按快照名称解析
+        #[arg(long, value_name = "路径")]
+        root: Option<PathBuf>,
         /// 比较结果格式
         #[arg(long, value_enum, value_name = "格式")]
         format: Option<CompareFormat>,
@@ -809,17 +812,33 @@ fn main() -> Result<(), Box<dyn Error>> {
         Command::Compare {
             old_snapshot,
             new_snapshot,
+            root,
             format,
             output,
             ..
         } => {
-            let old = load_snapshot(&old_snapshot)?;
-            let scanning_current_directory = new_snapshot.is_dir();
-            let new = if scanning_current_directory {
-                let report = spacehound::scan(&new_snapshot)?;
-                spacehound::snapshots::Snapshot::from_report(&report)
+            let (old, new, scanning_current_directory) = if let Some(root) = root {
+                let old_name = old_snapshot.to_str().ok_or_else(|| {
+                    io::Error::new(io::ErrorKind::InvalidInput, "具名快照名称必须是有效文本")
+                })?;
+                let new_name = new_snapshot.to_str().ok_or_else(|| {
+                    io::Error::new(io::ErrorKind::InvalidInput, "具名快照名称必须是有效文本")
+                })?;
+                (
+                    load_named_snapshot(&root, old_name)?,
+                    load_named_snapshot(&root, new_name)?,
+                    false,
+                )
             } else {
-                load_snapshot(&new_snapshot)?
+                let old = load_snapshot(&old_snapshot)?;
+                let scanning_current_directory = new_snapshot.is_dir();
+                let new = if scanning_current_directory {
+                    let report = spacehound::scan(&new_snapshot)?;
+                    spacehound::snapshots::Snapshot::from_report(&report)
+                } else {
+                    load_snapshot(&new_snapshot)?
+                };
+                (old, new, scanning_current_directory)
             };
             let comparison = spacehound::growth_compare::compare(&old, &new)?;
             let output = match output {
@@ -1327,6 +1346,21 @@ fn load_snapshot(path: &Path) -> io::Result<spacehound::snapshots::Snapshot> {
     } else {
         spacehound::snapshots::load(path)
     }
+}
+
+fn load_named_snapshot(root: &Path, name: &str) -> io::Result<spacehound::snapshots::Snapshot> {
+    let snapshots = spacehound::snapshots::list_named(root)?;
+    let path = snapshots
+        .iter()
+        .find(|snapshot| snapshot.name == name)
+        .map(|snapshot| &snapshot.path)
+        .ok_or_else(|| {
+            io::Error::new(
+                io::ErrorKind::NotFound,
+                format!("未找到扫描目录“{}”中的具名快照“{name}”", root.display()),
+            )
+        })?;
+    spacehound::snapshots::load(path)
 }
 
 fn parse_snapshot_json(contents: &str) -> io::Result<spacehound::snapshots::Snapshot> {

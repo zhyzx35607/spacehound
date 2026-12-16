@@ -139,6 +139,14 @@ spacehound compare "$demo_dir/before.json" "$demo_dir/after.json" --format json
 spacehound compare "$demo_dir/before.json" "$demo_dir/after.json" --format csv --output "$demo_dir/changes.csv"
 ```
 
+也可直接按扫描目录和具名快照名称比较，不必查找快照文件路径：
+
+```sh
+spacehound compare before current --root "$demo_dir/data" --format table
+```
+
+`--root` 指定保存具名快照的扫描目录；此时 `compare` 的前两个参数分别是较早和较新的快照名称。
+
 `--format` 支持 `table`、`json` 和 `csv`；省略时默认显示表格。指定 `--format` 而不指定 `--output` 时，所选格式输出到终端；两者都指定时，所选格式写入文件。仅指定 `--output` 而省略 `--format` 时，表格仍显示在终端，文件中导出 CSV。网页中的大文件、文件年龄和重复文件清单提供 CSV 下载；快照比较提供 CSV 和 JSON 变化清单。
 
 为目录保存具名快照。快照存放在扫描目录旁的 Spacehound 隐藏目录中：
@@ -159,16 +167,13 @@ cargo run -- snapshot ~/Downloads --name current
 cargo run -- snapshots ~/Downloads
 ```
 
-比较两次已保存的扫描，并将文件变化清单导出为 CSV：
+按名称比较两次已保存的扫描，并将文件变化清单导出为 CSV：
 
 ```sh
-cargo run -- compare \
-  "/快照保存命令输出的完整路径/baseline.snapshot" \
-  "/快照保存命令输出的完整路径/current.snapshot" \
-  --output 磁盘变化.csv
+cargo run -- compare baseline current --root ~/Downloads --format csv --output 磁盘变化.csv
 ```
 
-将引号中的路径替换为 `snapshot` 命令显示的完整路径。具名快照名称以字母或数字开头，只能包含字母、数字、下划线和连字符。
+具名快照名称以字母或数字开头，只能包含字母、数字、下划线和连字符。也可使用 `snapshots` 命令显示的完整路径比较快照文件。
 
 若要比较较早的具名快照与当前目录状态，可将 `compare` 的第二个参数改为扫描目录；程序会先扫描该目录再比较：
 
@@ -221,10 +226,16 @@ dd if=/dev/zero of="$demo_dir/缓存/构建/新包.bin" bs=1048576 count=8
 
 命令行输出应显示总占用从 3 MiB 增至 13 MiB，净增 10 MiB。网页地址显示在终端中。在“快照比较”区块中，将“之前”选择为具名快照 `baseline`，将“当前”选择为“本次扫描”，然后比较。结果会显示增长目录和缩减目录。点击目录链接可跳到本次扫描中的对应位置；点击“变化详情”查看目录的直接子项，再逐级使用“展开变化”检查子目录贡献，并通过“返回增长结果”回到比较结果。父目录总量已经包含子目录，占用不能将父子目录行重复相加。若有目录无法完整读取，受影响位置的缺失文件不会被当作已删除。
 
-也可从仓库根目录运行冒烟脚本，使用相同的 1、2、4、8 MiB 变化验证实时目录比较及其与双快照结果的一致性。脚本会自动清理临时目录：
+也可从仓库根目录运行一键冒烟脚本。它会自动构建 debug 版程序，在临时目录执行两次真实扫描并保存为具名快照，再通过 CLI 比较并回读 JSON，验证新增、删除和大小变化文件及排序；运行结束后自动清理临时目录。需要 Bash、Cargo 和 Python 3：
 
 ```sh
-python3 scripts/smoke_scan_diff.py
+bash scripts/smoke_scan_diff.sh
+```
+
+如需复用已有的 Spacehound 可执行文件，可用 `--binary` 指定路径：
+
+```sh
+bash scripts/smoke_scan_diff.sh --binary target/release/spacehound
 ```
 
 也可运行专门的快照比较冒烟脚本，在真实临时文件上验证新增、删除和大小变化，并核对 CSV 变化清单。省略 `--binary` 时，脚本会自动构建 debug 版本：

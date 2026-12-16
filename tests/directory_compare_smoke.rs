@@ -200,6 +200,9 @@ fn canonicalizes_root_symlinks_and_ignores_child_symlinks() {
     fs::create_dir_all(&new_actual).unwrap();
     fs::write(old_actual.join("shared.txt"), b"same").unwrap();
     fs::write(new_actual.join("shared.txt"), b"same").unwrap();
+    let shared_modified = SystemTime::now() - Duration::from_secs(24 * 60 * 60);
+    set_modified(&old_actual.join("shared.txt"), shared_modified);
+    set_modified(&new_actual.join("shared.txt"), shared_modified);
 
     let outside_file = temp.0.join("outside.txt");
     fs::write(&outside_file, b"not part of either root").unwrap();
