@@ -462,6 +462,12 @@ cargo run --locked -- large-files ~/Videos --min-size 104857600 --directory 电�
 
 扩展名不区分大小写，可写成 `.mp4` 或 `mp4`；目录可使用扫描目录下的相对路径或完整路径。省略 `--output` 时，符合条件的文件会显示在终端。CLI 只生成报告或清单，不会删除或移动文件。
 
+可使用以下端到端冒烟脚本，在临时目录中创建真实文件并验证阈值筛选、大小降序及 CSV/Markdown 清单内容；脚本不会修改或删除扫描文件：
+
+```sh
+bash scripts/smoke_large_file_report.sh
+```
+
 也可在网页中筛选并导出 CSV 或 Markdown 清单：
 
 ```sh

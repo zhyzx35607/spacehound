@@ -115,8 +115,8 @@ jobs:
         run: bash scripts/smoke_stale_large_files.sh
       - name: 归档候选时间筛选与导出实跑
         run: bash scripts/smoke_archive_candidates.sh
-      - name: 大文件审查 Python 冒烟验证
-        run: python3 scripts/smoke_large_file_review.py
+      - name: 大文件筛选与清单端到端实跑
+        run: bash scripts/smoke_large_file_report.sh
       - name: 最大文件排行端到端冒烟验证
         run: bash scripts/smoke_largest_files.sh
       - name: 磁盘快照差异 CLI 实跑
