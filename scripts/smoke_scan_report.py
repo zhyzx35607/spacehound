@@ -21,6 +21,7 @@ REPOSITORY_ROOT = Path(__file__).resolve().parents[1]
 REPORT_FIELDS = {
     "root",
     "group_by",
+    "excluded_directories",
     "total_bytes",
     "total_files",
     "total_directories",
@@ -254,6 +255,8 @@ def validate_json_report(report, contents, root, group_by):
         )
     if report["incomplete_directories"]:
         raise AssertionError("JSON report unexpectedly marks directories incomplete")
+    if report["excluded_directories"]:
+        raise AssertionError("JSON report unexpectedly excludes directories")
     if set(report["directories"]) != expected["directories"]:
         raise AssertionError(f"wrong directory list in JSON report: {report['directories']!r}")
 

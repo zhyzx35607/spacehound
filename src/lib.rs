@@ -258,24 +258,19 @@ pub(crate) fn scan_inventory(root: impl AsRef<Path>) -> io::Result<FileInventory
 
 fn scan_inventory_for_scope(scope: &ScanScope) -> io::Result<FileInventory> {
     let root = scope.root.clone();
-    let mut files = Vec::new();
-    let mut directories = Vec::new();
-    let mut incomplete_directories = Vec::new();
-    let mut dir_sizes = BTreeMap::new();
-    let mut allocated_dir_sizes = BTreeMap::new();
     let snapshot_store = crate::snapshots::store_dir(&root)
         .ok()
         .filter(|directory| directory.starts_with(&root));
-    walk(
-        &root,
-        snapshot_store.as_deref(),
-        &scope.excluded_directories,
-        &mut files,
-        &mut directories,
-        &mut incomplete_directories,
-        &mut dir_sizes,
-        &mut allocated_dir_sizes,
-    )?;
+    let mut context = WalkContext::new(snapshot_store.as_deref(), &scope.excluded_directories);
+    context.walk(&root)?;
+    let WalkContext {
+        files,
+        directories,
+        incomplete_directories,
+        dir_sizes,
+        allocated_dir_sizes,
+        ..
+    } = context;
 
     Ok(FileInventory {
         root,
@@ -298,126 +293,135 @@ struct WalkSummary {
     allocated_complete: bool,
 }
 
-fn walk(
-    directory: &Path,
-    snapshot_store: Option<&Path>,
-    excluded_directories: &[PathBuf],
-    files: &mut Vec<FileEntry>,
-    directories: &mut Vec<PathBuf>,
-    incomplete_directories: &mut Vec<PathBuf>,
-    dir_sizes: &mut BTreeMap<PathBuf, u64>,
-    allocated_dir_sizes: &mut BTreeMap<PathBuf, Option<u64>>,
-) -> io::Result<WalkSummary> {
-    directories.push(directory.to_path_buf());
-    let mut summary = WalkSummary {
-        logical_size: 0,
-        allocated_files: HashMap::new(),
-        allocated_complete: true,
-    };
+struct WalkContext<'a> {
+    snapshot_store: Option<&'a Path>,
+    excluded_directories: &'a [PathBuf],
+    files: Vec<FileEntry>,
+    directories: Vec<PathBuf>,
+    incomplete_directories: Vec<PathBuf>,
+    dir_sizes: BTreeMap<PathBuf, u64>,
+    allocated_dir_sizes: BTreeMap<PathBuf, Option<u64>>,
+}
 
-    let entries = match fs::read_dir(directory) {
-        Ok(entries) => entries,
-        Err(_) => {
-            incomplete_directories.push(directory.to_path_buf());
-            dir_sizes.insert(directory.to_path_buf(), 0);
-            allocated_dir_sizes.insert(directory.to_path_buf(), None);
-            summary.allocated_complete = false;
-            return Ok(summary);
+impl<'a> WalkContext<'a> {
+    fn new(snapshot_store: Option<&'a Path>, excluded_directories: &'a [PathBuf]) -> Self {
+        Self {
+            snapshot_store,
+            excluded_directories,
+            files: Vec::new(),
+            directories: Vec::new(),
+            incomplete_directories: Vec::new(),
+            dir_sizes: BTreeMap::new(),
+            allocated_dir_sizes: BTreeMap::new(),
         }
-    };
+    }
 
-    for entry in entries {
-        let entry = match entry {
-            Ok(entry) => entry,
+    fn walk(&mut self, directory: &Path) -> io::Result<WalkSummary> {
+        self.directories.push(directory.to_path_buf());
+        let mut summary = WalkSummary {
+            logical_size: 0,
+            allocated_files: HashMap::new(),
+            allocated_complete: true,
+        };
+
+        let entries = match fs::read_dir(directory) {
+            Ok(entries) => entries,
             Err(_) => {
-                incomplete_directories.push(directory.to_path_buf());
+                self.incomplete_directories.push(directory.to_path_buf());
+                self.dir_sizes.insert(directory.to_path_buf(), 0);
+                self.allocated_dir_sizes
+                    .insert(directory.to_path_buf(), None);
                 summary.allocated_complete = false;
-                continue;
+                return Ok(summary);
             }
         };
-        let path = entry.path();
-        if Some(path.as_path()) == snapshot_store
-            || excluded_directories.binary_search(&path).is_ok()
-        {
-            continue;
-        }
-        let file_type = match entry.file_type() {
-            Ok(file_type) => file_type,
-            Err(_) => {
-                incomplete_directories.push(directory.to_path_buf());
-                summary.allocated_complete = false;
-                continue;
-            }
-        };
-        if file_type.is_dir() {
-            let child = walk(
-                &path,
-                snapshot_store,
-                excluded_directories,
-                files,
-                directories,
-                incomplete_directories,
-                dir_sizes,
-                allocated_dir_sizes,
-            )?;
-            summary.logical_size = summary.logical_size.saturating_add(child.logical_size);
-            summary.allocated_complete &= child.allocated_complete;
-            for (identity, allocated_size) in child.allocated_files {
-                summary
-                    .allocated_files
-                    .entry(identity)
-                    .or_insert(allocated_size);
-            }
-        } else if file_type.is_file() {
-            let metadata = match entry.metadata() {
-                Ok(metadata) => metadata,
+
+        for entry in entries {
+            let entry = match entry {
+                Ok(entry) => entry,
                 Err(_) => {
-                    incomplete_directories.push(directory.to_path_buf());
+                    self.incomplete_directories.push(directory.to_path_buf());
                     summary.allocated_complete = false;
                     continue;
                 }
             };
-            let modified = match metadata.modified() {
-                Ok(modified) => modified,
+            let path = entry.path();
+            if Some(path.as_path()) == self.snapshot_store
+                || self.excluded_directories.binary_search(&path).is_ok()
+            {
+                continue;
+            }
+            let file_type = match entry.file_type() {
+                Ok(file_type) => file_type,
                 Err(_) => {
-                    incomplete_directories.push(directory.to_path_buf());
+                    self.incomplete_directories.push(directory.to_path_buf());
                     summary.allocated_complete = false;
                     continue;
                 }
             };
-            let file_size = metadata.len();
-            let file_allocated_size = allocated_size(&metadata);
-            files.push(FileEntry {
-                path: path.clone(),
-                size: file_size,
-                allocated_size: file_allocated_size,
-                modified,
-            });
-            summary.logical_size = summary.logical_size.saturating_add(file_size);
-            if let Some(allocated_size) = file_allocated_size {
-                if let Some(identity) = allocated_file_identity(&metadata) {
+            if file_type.is_dir() {
+                let child = self.walk(&path)?;
+                summary.logical_size = summary.logical_size.saturating_add(child.logical_size);
+                summary.allocated_complete &= child.allocated_complete;
+                for (identity, allocated_size) in child.allocated_files {
                     summary
                         .allocated_files
                         .entry(identity)
                         .or_insert(allocated_size);
+                }
+            } else if file_type.is_file() {
+                let metadata = match entry.metadata() {
+                    Ok(metadata) => metadata,
+                    Err(_) => {
+                        self.incomplete_directories.push(directory.to_path_buf());
+                        summary.allocated_complete = false;
+                        continue;
+                    }
+                };
+                let modified = match metadata.modified() {
+                    Ok(modified) => modified,
+                    Err(_) => {
+                        self.incomplete_directories.push(directory.to_path_buf());
+                        summary.allocated_complete = false;
+                        continue;
+                    }
+                };
+                let file_size = metadata.len();
+                let file_allocated_size = allocated_size(&metadata);
+                self.files.push(FileEntry {
+                    path: path.clone(),
+                    size: file_size,
+                    allocated_size: file_allocated_size,
+                    modified,
+                });
+                summary.logical_size = summary.logical_size.saturating_add(file_size);
+                if let Some(allocated_size) = file_allocated_size {
+                    if let Some(identity) = allocated_file_identity(&metadata) {
+                        summary
+                            .allocated_files
+                            .entry(identity)
+                            .or_insert(allocated_size);
+                    } else {
+                        summary.allocated_complete = false;
+                    }
                 } else {
                     summary.allocated_complete = false;
                 }
-            } else {
-                summary.allocated_complete = false;
             }
         }
-    }
 
-    dir_sizes.insert(directory.to_path_buf(), summary.logical_size);
-    let allocated_size = summary.allocated_complete.then(|| {
-        summary
-            .allocated_files
-            .values()
-            .fold(0_u64, |total, size| total.saturating_add(*size))
-    });
-    allocated_dir_sizes.insert(directory.to_path_buf(), allocated_size);
-    Ok(summary)
+        self.dir_sizes
+            .insert(directory.to_path_buf(), summary.logical_size);
+        let allocated_size = summary.allocated_complete.then(|| {
+            summary
+                .allocated_files
+                .values()
+                .fold(0_u64, |total, size| total.saturating_add(*size))
+        });
+        self.allocated_dir_sizes
+            .insert(directory.to_path_buf(), allocated_size);
+        Ok(summary)
+    }
 }
 
 #[cfg(unix)]
@@ -678,7 +682,10 @@ mod tests {
         .unwrap();
         let expected_excluded = fs::canonicalize(excluded).unwrap();
 
-        assert_eq!(report.excluded_directories, [expected_excluded.clone()]);
+        assert_eq!(
+            report.excluded_directories.as_slice(),
+            std::slice::from_ref(&expected_excluded)
+        );
         assert_eq!(report.files.len(), 1);
         assert_eq!(report.files[0].path, temp.0.join("included/visible.txt"));
         assert!(!report.directories.contains(&expected_excluded));
