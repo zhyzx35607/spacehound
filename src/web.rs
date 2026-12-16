@@ -24,6 +24,7 @@ const CURRENT_SCAN: &str = "@current";
 struct FileTypeFilters {
     path: String,
     min_size: u64,
+    extension: String,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -1482,7 +1483,16 @@ fn file_type_filters(
         .transpose()?
         .unwrap_or(0);
     let path = query.get("type_path").cloned().unwrap_or_default();
-    Ok(FileTypeFilters { path, min_size })
+    let extension = query
+        .get("type_extension")
+        .filter(|value| !value.trim().is_empty())
+        .map(|value| filetype_map::normalize_extension_filter(value))
+        .unwrap_or_default();
+    Ok(FileTypeFilters {
+        path,
+        min_size,
+        extension,
+    })
 }
 
 fn filter_type_files(report: &ScanReport, filters: &FileTypeFilters) -> Vec<crate::FileEntry> {
@@ -1492,6 +1502,8 @@ fn filter_type_files(report: &ScanReport, filters: &FileTypeFilters) -> Vec<crat
         .iter()
         .filter(|file| {
             file.size >= filters.min_size
+                && (filters.extension.is_empty()
+                    || filetype_map::extension_for_path(&file.path) == filters.extension)
                 && (path_filter.is_empty()
                     || file
                         .path
@@ -1506,9 +1518,10 @@ fn filter_type_files(report: &ScanReport, filters: &FileTypeFilters) -> Vec<crat
 
 fn file_type_csv_url(route: &str, filters: &FileTypeFilters) -> String {
     format!(
-        "{route}?type_path={}&type_min_size={}",
+        "{route}?type_path={}&type_min_size={}&type_extension={}",
         percent_encode_component(&filters.path),
-        filters.min_size
+        filters.min_size,
+        percent_encode_component(&filters.extension)
     )
 }
 
@@ -2548,7 +2561,7 @@ fn render_extension_usage(
     let csv_url = file_type_csv_url("/types.csv", filters);
     let files_csv_url = file_type_csv_url("/type-files.csv", filters);
     html.push_str(&format!(
-        "<section id=\"file-type-usage\"><h2>按扩展名占用</h2><p class=\"muted\">当前筛选结果：<span data-type-filtered-files=\"{}\">{} 个文件</span>，占用 <span data-type-filtered-bytes=\"{}\">{}（{} 字节）</span>，占全部扫描空间 {:.2}%。扩展名占比按当前筛选结果计算，按占用从大到小排序。</p><form method=\"get\" action=\"/#file-type-usage\" class=\"controls\"><label for=\"type-path\">路径筛选</label><input id=\"type-path\" name=\"type_path\" type=\"search\" value=\"{}\" placeholder=\"输入文件名或路径片段\"><label for=\"type-min-size\">最小文件大小</label><input id=\"type-min-size\" name=\"type_min_size\" type=\"number\" min=\"0\" step=\"1\" value=\"{}\" style=\"width:130px\"><span class=\"muted\">字节</span><button type=\"submit\">筛选</button><a class=\"button\" href=\"{}\">下载当前结果 CSV</a><a class=\"button\" href=\"{}\">下载文件清单 CSV</a></form><table class=\"extension-usage-table\"><thead><tr><th>扩展名</th><th>文件数</th><th>占用</th><th>占筛选结果空间</th></tr></thead><tbody>",
+        "<section id=\"file-type-usage\"><h2>按扩展名占用</h2><p class=\"muted\">当前筛选结果：<span data-type-filtered-files=\"{}\">{} 个文件</span>，占用 <span data-type-filtered-bytes=\"{}\">{}（{} 字节）</span>，占全部扫描空间 {:.2}%。扩展名占比按当前筛选结果计算，按占用从大到小排序。</p><form method=\"get\" action=\"/#file-type-usage\" class=\"controls\"><label for=\"type-path\">路径筛选</label><input id=\"type-path\" name=\"type_path\" type=\"search\" value=\"{}\" placeholder=\"输入文件名或路径片段\"><label for=\"type-extension\">扩展名筛选</label><input id=\"type-extension\" name=\"type_extension\" type=\"search\" value=\"{}\" placeholder=\"例如 .mp4 或 [无扩展名]\"><label for=\"type-min-size\">最小文件大小</label><input id=\"type-min-size\" name=\"type_min_size\" type=\"number\" min=\"0\" step=\"1\" value=\"{}\" style=\"width:130px\"><span class=\"muted\">字节</span><button type=\"submit\">筛选</button><a class=\"button\" href=\"{}\">下载当前结果 CSV</a><a class=\"button\" href=\"{}\">下载文件清单 CSV</a></form><table class=\"extension-usage-table\"><thead><tr><th>扩展名</th><th>文件数</th><th>占用</th><th>占筛选结果空间</th></tr></thead><tbody>",
         files.len(),
         files.len(),
         total_bytes,
@@ -2556,6 +2569,7 @@ fn render_extension_usage(
         total_bytes,
         share(total_bytes, report.total_bytes),
         escape(&filters.path),
+        escape(&filters.extension),
         filters.min_size,
         escape(&csv_url),
         escape(&files_csv_url)

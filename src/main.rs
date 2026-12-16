@@ -2572,7 +2572,11 @@ fn print_extension_usage(
         );
     }
     if extensions.is_empty() {
-        println!("没有扫描到文件。");
+        if report.files.is_empty() {
+            println!("没有扫描到文件。");
+        } else {
+            println!("没有匹配的扩展名；请检查 --extension 的值。");
+        }
     }
 }
 

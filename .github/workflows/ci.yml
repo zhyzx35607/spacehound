@@ -104,7 +104,7 @@ jobs:
       - name: 文件类型报告实跑
         run: bash scripts/smoke_file_type_report.sh
       - name: 文件类型用量实跑
-        run: bash scripts/smoke_filetype_usage.sh
+        run: bash scripts/smoke_extension_usage.sh
       - name: 目录占用报告实跑
         run: bash scripts/smoke_directory_usage.sh
       - name: 长期未修改大文件实跑
