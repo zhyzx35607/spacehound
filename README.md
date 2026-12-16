@@ -295,6 +295,12 @@ spacehound scan ./目标目录 --save-report ./扫描报告.json
 spacehound report ./扫描报告.json
 ```
 
+在仓库根目录运行以下冒烟脚本，可用真实 CLI 在临时目录扫描、保存 JSON 报告并重新读取；脚本会核对目录、文件类型和最大文件统计，结束后自动清理临时文件，不会读取个人数据：
+
+```sh
+bash scripts/smoke_scan_report.sh
+```
+
 ### 使用 Cargo 扫描
 
 扫描目录并查看总占用、目录排行、文件类型和大文件。位置参数形式同样可用：
