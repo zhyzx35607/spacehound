@@ -112,6 +112,7 @@ pub struct TypeStat {
 #[derive(Clone, Debug)]
 pub struct ScanReport {
     pub root: PathBuf,
+    pub excluded_directories: Vec<PathBuf>,
     pub files: Vec<FileEntry>,
     pub directories: Vec<PathBuf>,
     /// Directories whose contents could not be enumerated completely.
@@ -124,6 +125,12 @@ pub struct ScanReport {
     pub type_stats: BTreeMap<String, TypeStat>,
     pub largest_files: Vec<FileEntry>,
     pub duplicate_groups: Vec<DuplicateGroup>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ScanScope {
+    pub root: PathBuf,
+    pub excluded_directories: Vec<PathBuf>,
 }
 
 pub(crate) struct FileInventory {
@@ -140,7 +147,61 @@ pub(crate) struct FileInventory {
 /// File sizes are collected first, then files of equal size are hashed with
 /// BLAKE3 so that duplicate detection only reads possible candidates.
 pub fn scan(root: impl AsRef<Path>) -> io::Result<ScanReport> {
-    let inventory = scan_inventory(root)?;
+    scan_with_exclusions(root, &[])
+}
+
+pub fn resolve_scan_scope(root: impl AsRef<Path>, exclusions: &[PathBuf]) -> io::Result<ScanScope> {
+    let root = fs::canonicalize(root)?;
+    if !fs::metadata(&root)?.is_dir() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            format!("扫描路径不是目录: {}", root.display()),
+        ));
+    }
+
+    let mut excluded_directories = Vec::with_capacity(exclusions.len());
+    for exclusion in exclusions {
+        let path = if exclusion.is_absolute() {
+            exclusion.clone()
+        } else {
+            root.join(exclusion)
+        };
+        let path = fs::canonicalize(path)?;
+        if path == root {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "不能排除扫描根目录本身",
+            ));
+        }
+        if !path.starts_with(&root) {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                format!("排除目录不在扫描根目录内: {}", path.display()),
+            ));
+        }
+        if !fs::metadata(&path)?.is_dir() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                format!("排除路径不是目录: {}", path.display()),
+            ));
+        }
+        excluded_directories.push(path);
+    }
+    excluded_directories.sort();
+    excluded_directories.dedup();
+
+    Ok(ScanScope {
+        root,
+        excluded_directories,
+    })
+}
+
+pub fn scan_with_exclusions(
+    root: impl AsRef<Path>,
+    exclusions: &[PathBuf],
+) -> io::Result<ScanReport> {
+    let scope = resolve_scan_scope(root, exclusions)?;
+    let inventory = scan_inventory_for_scope(&scope)?;
     let FileInventory {
         root,
         mut files,
@@ -177,6 +238,7 @@ pub fn scan(root: impl AsRef<Path>) -> io::Result<ScanReport> {
 
     Ok(ScanReport {
         root,
+        excluded_directories: scope.excluded_directories,
         files,
         directories,
         incomplete_directories,
@@ -190,14 +252,12 @@ pub fn scan(root: impl AsRef<Path>) -> io::Result<ScanReport> {
 }
 
 pub(crate) fn scan_inventory(root: impl AsRef<Path>) -> io::Result<FileInventory> {
-    let root = fs::canonicalize(root)?;
-    if !fs::metadata(&root)?.is_dir() {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidInput,
-            format!("扫描路径不是目录: {}", root.display()),
-        ));
-    }
+    let scope = resolve_scan_scope(root, &[])?;
+    scan_inventory_for_scope(&scope)
+}
 
+fn scan_inventory_for_scope(scope: &ScanScope) -> io::Result<FileInventory> {
+    let root = scope.root.clone();
     let mut files = Vec::new();
     let mut directories = Vec::new();
     let mut incomplete_directories = Vec::new();
@@ -209,6 +269,7 @@ pub(crate) fn scan_inventory(root: impl AsRef<Path>) -> io::Result<FileInventory
     walk(
         &root,
         snapshot_store.as_deref(),
+        &scope.excluded_directories,
         &mut files,
         &mut directories,
         &mut incomplete_directories,
@@ -239,7 +300,8 @@ struct WalkSummary {
 
 fn walk(
     directory: &Path,
-    excluded_directory: Option<&Path>,
+    snapshot_store: Option<&Path>,
+    excluded_directories: &[PathBuf],
     files: &mut Vec<FileEntry>,
     directories: &mut Vec<PathBuf>,
     incomplete_directories: &mut Vec<PathBuf>,
@@ -273,6 +335,12 @@ fn walk(
                 continue;
             }
         };
+        let path = entry.path();
+        if Some(path.as_path()) == snapshot_store
+            || excluded_directories.binary_search(&path).is_ok()
+        {
+            continue;
+        }
         let file_type = match entry.file_type() {
             Ok(file_type) => file_type,
             Err(_) => {
@@ -281,14 +349,11 @@ fn walk(
                 continue;
             }
         };
-        let path = entry.path();
-        if excluded_directory == Some(path.as_path()) {
-            continue;
-        }
         if file_type.is_dir() {
             let child = walk(
                 &path,
-                excluded_directory,
+                snapshot_store,
+                excluded_directories,
                 files,
                 directories,
                 incomplete_directories,
@@ -538,7 +603,7 @@ fn hash_file(path: &Path) -> io::Result<blake3::Hash> {
 
 #[cfg(test)]
 mod tests {
-    use super::scan;
+    use super::{resolve_scan_scope, scan, scan_with_exclusions};
     use std::fs;
     use std::path::PathBuf;
     use std::time::{SystemTime, UNIX_EPOCH};
@@ -590,6 +655,50 @@ mod tests {
         assert_eq!(report.duplicate_groups[0].duplicate_bytes, 30);
         assert_eq!(report.duplicate_groups[0].reclaimable_bytes, 15);
         assert_eq!(report.type_stats[".txt"].files, 2);
+        assert!(report.excluded_directories.is_empty());
+    }
+
+    #[test]
+    fn excluded_directories_are_normalized_deduplicated_and_pruned() {
+        let temp = TempDir::new();
+        let excluded = temp.0.join("excluded");
+        fs::create_dir_all(excluded.join("nested")).unwrap();
+        fs::create_dir_all(temp.0.join("included")).unwrap();
+        fs::write(excluded.join("secret.txt"), b"hidden").unwrap();
+        fs::write(excluded.join("nested/also-secret.txt"), b"hidden").unwrap();
+        fs::write(temp.0.join("included/visible.txt"), b"visible").unwrap();
+
+        let report = scan_with_exclusions(
+            &temp.0,
+            &[
+                PathBuf::from("excluded/../excluded"),
+                PathBuf::from("excluded"),
+            ],
+        )
+        .unwrap();
+        let expected_excluded = fs::canonicalize(excluded).unwrap();
+
+        assert_eq!(report.excluded_directories, [expected_excluded.clone()]);
+        assert_eq!(report.files.len(), 1);
+        assert_eq!(report.files[0].path, temp.0.join("included/visible.txt"));
+        assert!(!report.directories.contains(&expected_excluded));
+        assert_eq!(report.total_bytes, 7);
+        assert_eq!(report.dir_sizes[&report.root], 7);
+    }
+
+    #[test]
+    fn scan_scope_rejects_root_file_and_outside_exclusions() {
+        let temp = TempDir::new();
+        let root = temp.0.join("root");
+        let outside = temp.0.join("outside");
+        fs::create_dir_all(&root).unwrap();
+        fs::create_dir_all(&outside).unwrap();
+        fs::write(root.join("file.txt"), b"file").unwrap();
+
+        assert!(resolve_scan_scope(&root, &[PathBuf::from(".")]).is_err());
+        assert!(resolve_scan_scope(&root, &[PathBuf::from("file.txt")]).is_err());
+        assert!(resolve_scan_scope(&root, &[outside]).is_err());
+        assert!(resolve_scan_scope(&root, &[PathBuf::from("missing")]).is_err());
     }
 
     #[cfg(unix)]

@@ -68,6 +68,15 @@ pub fn to_json(report: &ScanReport, group_by: GroupBy) -> String {
     json_string(&mut output, &display_path(&report.root));
     write!(output, ",\n  \"group_by\": ",).unwrap();
     json_string(&mut output, group_by.as_str());
+    output.push_str(",\n  \"excluded_directories\": [");
+    for (index, directory) in report.excluded_directories.iter().enumerate() {
+        if index > 0 {
+            output.push(',');
+        }
+        output.push_str("\n    ");
+        json_string(&mut output, &display_path(directory));
+    }
+    output.push_str("\n  ]");
     write!(
         output,
         ",\n  \"total_bytes\": {},\n  \"total_files\": {},\n  \"total_directories\": {},\n  \"files\": [",
@@ -193,6 +202,20 @@ pub fn format_saved_json_report(input: &str) -> Result<String, String> {
     let mut output = String::new();
     writeln!(output, "扫描报告").unwrap();
     writeln!(output, "根目录：{root}").unwrap();
+    if let Some(excluded_directories) = report.get("excluded_directories") {
+        let excluded_directories = excluded_directories
+            .as_array()
+            .ok_or_else(|| "报告字段 excluded_directories 必须是数组".to_owned())?;
+        if !excluded_directories.is_empty() {
+            writeln!(output, "排除目录：").unwrap();
+            for directory in excluded_directories {
+                let path = directory
+                    .as_str()
+                    .ok_or_else(|| "报告字段 excluded_directories 必须包含字符串".to_owned())?;
+                writeln!(output, "  {path}").unwrap();
+            }
+        }
+    }
     writeln!(
         output,
         "总计：{total_files} 个文件，{total_directories} 个目录，逻辑占用 {}",
@@ -353,6 +376,12 @@ pub fn to_csv(report: &ScanReport, group_by: GroupBy) -> String {
     row.total_files = report.files.len().to_string();
     row.total_directories = report.directories.len().to_string();
     push_csv_row(&mut csv, row);
+
+    for directory in &report.excluded_directories {
+        let mut row = CsvRow::new("excluded_directory", &root, group_by_name);
+        row.path = display_path(directory);
+        push_csv_row(&mut csv, row);
+    }
 
     for (directory, size) in &report.dir_sizes {
         let mut row = CsvRow::new("directory", &root, group_by_name);
@@ -623,7 +652,7 @@ fn unix_seconds(time: SystemTime) -> i128 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::scan;
+    use crate::{scan, scan_with_exclusions};
     use std::fs;
     use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -728,6 +757,29 @@ mod tests {
     }
 
     #[test]
+    fn exports_include_applied_excluded_directories() {
+        let temp = TempDir::new();
+        let excluded = temp.0.join("excluded");
+        fs::create_dir_all(&excluded).unwrap();
+        fs::write(excluded.join("hidden.txt"), b"hidden").unwrap();
+        fs::write(temp.0.join("visible.txt"), b"visible").unwrap();
+
+        let report = scan_with_exclusions(&temp.0, &[PathBuf::from("excluded")]).unwrap();
+        let json: serde_json::Value =
+            serde_json::from_str(&to_json(&report, GroupBy::Directory)).unwrap();
+        let excluded_directories = json["excluded_directories"].as_array().unwrap();
+        assert_eq!(excluded_directories.len(), 1);
+        assert_eq!(excluded_directories[0], excluded.display().to_string());
+
+        let csv = to_csv(&report, GroupBy::Directory);
+        assert!(csv.contains("\"excluded_directory\""), "{csv}");
+        assert!(
+            csv.contains(&format!("\"{}\"", excluded.display())),
+            "{csv}"
+        );
+    }
+
+    #[test]
     fn saved_json_formats_report_summary_in_chinese() {
         let temp = TempDir::new();
         fs::create_dir_all(temp.0.join("nested")).unwrap();
@@ -742,6 +794,7 @@ mod tests {
 
         let formatted = format_saved_json_report(&saved).unwrap();
         assert!(formatted.contains(&format!("根目录：{}", temp.0.display())));
+        assert!(!formatted.contains("排除目录："));
         assert!(formatted.contains("总计：2 个文件"));
         assert!(formatted.contains("目录占用排行："));
         assert!(formatted.contains("文件类型汇总（按占用从高到低）："));

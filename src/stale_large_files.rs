@@ -59,6 +59,7 @@ mod tests {
     fn report(files: Vec<FileEntry>) -> ScanReport {
         ScanReport {
             root: PathBuf::from("/scan"),
+            excluded_directories: Vec::new(),
             files,
             directories: Vec::new(),
             incomplete_directories: Vec::new(),

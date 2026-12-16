@@ -79,6 +79,8 @@ jobs:
           grep -Fxq "$(printf '  %10s  %s' '25 B' "$tmp/资料/large.bin")" <<<"$output"
       - name: 临时目录扫描脚本实跑
         run: bash scripts/smoke_scan.sh
+      - name: 扫描排除与范围预览实跑
+        run: bash scripts/smoke_scan_exclusions.sh --binary target/debug/spacehound
       - name: 样例目录重复文件实跑
         shell: bash
         run: |
