@@ -122,9 +122,10 @@ def filtered_totals(page) -> tuple[int, int]:
     return int(files), int(size)
 
 
-def submit_type_filter(page, path: str, min_size: int) -> None:
+def submit_type_filter(page, path: str, min_size: int, extension: str = "") -> None:
     page.locator("#type-path").fill(path)
     page.locator("#type-min-size").fill(str(min_size))
+    page.locator("#type-extension").fill(extension)
     with page.expect_navigation(wait_until="domcontentloaded"):
         page.get_by_role("button", name="筛选", exact=True).click()
 
@@ -272,6 +273,26 @@ def verify_browser(root: Path, scratch: Path, screenshot_path: Path) -> None:
             current_rows = visible_rows(page)
             assert filtered_totals(page) == (3, 70)
             assert current_rows == [(".mp4", 3, 70, 100.0)]
+            with page.expect_download() as files_download_info:
+                page.locator("#file-type-usage").get_by_role(
+                    "link", name="下载文件清单 CSV", exact=True
+                ).click()
+            files_download = files_download_info.value
+            assert files_download.suggested_filename == "spacehound-type-files.csv"
+            files_text = Path(files_download.path()).read_text(encoding="utf-8-sig")
+            file_records = list(csv.DictReader(io.StringIO(files_text)))
+            assert [record["统计行"] for record in file_records] == [
+                "汇总",
+                "文件",
+                "文件",
+                "文件",
+            ]
+            assert {record["扩展名"] for record in file_records} == {".mp4"}
+            assert {record["文件路径"] for record in file_records[1:]} == {
+                str(root / "媒体" / "最大.MP4"),
+                str(root / "媒体" / "甲" / "同尺寸.mp4"),
+                str(root / "媒体" / "乙" / "同尺寸.mp4"),
+            }
             with page.expect_download() as download_info:
                 page.locator("#file-type-usage").get_by_role(
                     "link", name="下载当前结果 CSV", exact=True
@@ -289,6 +310,60 @@ def verify_browser(root: Path, scratch: Path, screenshot_path: Path) -> None:
                 float(record["占比"].removesuffix("%")),
             ) == current_rows[0]
             print("[通过] 网页路径/大小组合筛选与汇总 CSV")
+
+            submit_type_filter(page, "", 0, ".MP4")
+            assert filtered_totals(page) == (3, 70)
+            assert visible_rows(page) == [(".mp4", 3, 70, 100.0)]
+            assert page.locator("#type-extension").input_value() == ".mp4"
+            with page.expect_download() as extension_download_info:
+                page.locator("#file-type-usage").get_by_role(
+                    "link", name="下载当前结果 CSV", exact=True
+                ).click()
+            extension_download = extension_download_info.value
+            extension_rows_csv = list(
+                csv.DictReader(
+                    io.StringIO(
+                        Path(extension_download.path()).read_text(encoding="utf-8-sig")
+                    )
+                )
+            )
+            assert len(extension_rows_csv) == 1
+            assert extension_rows_csv[0]["扩展名"] == ".mp4"
+            assert extension_rows_csv[0]["文件数"] == "3"
+            assert extension_rows_csv[0]["占用字节"] == "70"
+            print("[通过] 网页扩展名筛选、大小写归一与汇总 CSV")
+
+            submit_type_filter(page, "", 0, "[无扩展名]")
+            assert filtered_totals(page) == (1, 5)
+            assert visible_rows(page) == [("[无扩展名]", 1, 5, 100.0)]
+            with page.expect_download() as extensionless_download_info:
+                page.locator("#file-type-usage").get_by_role(
+                    "link", name="下载文件清单 CSV", exact=True
+                ).click()
+            extensionless_download = extensionless_download_info.value
+            extensionless_records = list(
+                csv.DictReader(
+                    io.StringIO(
+                        Path(extensionless_download.path()).read_text(
+                            encoding="utf-8-sig"
+                        )
+                    )
+                )
+            )
+            assert [record["统计行"] for record in extensionless_records] == [
+                "汇总",
+                "文件",
+            ]
+            assert all(record["扩展名"] == "[无扩展名]" for record in extensionless_records)
+            assert extensionless_records[1]["文件路径"] == str(root / "无扩展名")
+            print("[通过] 无扩展名筛选、可读分类与文件清单 CSV")
+
+            submit_type_filter(page, "", 0, ".missing")
+            assert filtered_totals(page) == (0, 0)
+            assert visible_rows(page) == []
+            assert "没有符合筛选条件的文件。" in page.locator(
+                "#file-type-usage"
+            ).inner_text()
 
             submit_type_filter(page, "不存在的路径", 0)
             assert filtered_totals(page) == (0, 0)

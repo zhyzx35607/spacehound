@@ -681,6 +681,7 @@ fn file_type_page_and_csv_exports_share_filters_and_full_file_details() {
     assert!(
         type_usage.contains("data-type-extension=\"[无扩展名]\" data-files=\"1\" data-bytes=\"5\"")
     );
+    assert!(type_usage.contains("name=\"type_extension\""));
     assert!(!type_usage.contains(large_video.to_str().unwrap()));
     assert!(page.contains(large_video.to_str().unwrap()));
     assert!(page.contains(small_video.to_str().unwrap()));
@@ -738,6 +739,7 @@ fn file_type_page_and_csv_exports_share_filters_and_full_file_details() {
     assert!(filtered_usage.contains("data-type-filtered-bytes=\"30\">"));
     assert!(filtered_usage.contains("占全部扫描空间 28.30%"));
     assert!(filtered_page.contains("占筛选结果空间 100.0%"));
+    assert!(filtered_usage.contains("placeholder=\"例如 .mp4 或 [无扩展名]\""));
     assert!(!filtered_usage.contains(large_video.to_str().unwrap()));
     assert!(filtered_page.contains(large_video.to_str().unwrap()));
     assert!(!filtered_usage.contains(small_video.to_str().unwrap()));
@@ -768,6 +770,71 @@ fn file_type_page_and_csv_exports_share_filters_and_full_file_details() {
         "{filtered_files}"
     );
     assert!(!filtered_files.contains("clip-two.mp4"), "{filtered_files}");
+
+    let extension_query = "type_extension=.MP4";
+    let extension_page = get(&address, &format!("/?{extension_query}"));
+    assert!(
+        extension_page.starts_with("HTTP/1.1 200 OK"),
+        "{extension_page}"
+    );
+    let extension_usage = extension_page
+        .split_once("<section id=\"file-type-usage\">")
+        .unwrap()
+        .1
+        .split_once("</section>")
+        .unwrap()
+        .0;
+    assert!(extension_usage.contains("data-type-filtered-files=\"2\">2 个文件"));
+    assert!(extension_usage.contains("data-type-filtered-bytes=\"50\">"));
+    assert!(extension_usage.contains(
+        "data-type-extension=\".mp4\" data-files=\"2\" data-bytes=\"50\" data-percent=\"100.00\""
+    ));
+    assert!(extension_usage.contains("value=\".mp4\""));
+    assert!(extension_usage
+        .contains("/types.csv?type_path=&amp;type_min_size=0&amp;type_extension=.mp4"));
+
+    let extension_summary = get(&address, &format!("/types.csv?{extension_query}"));
+    assert!(
+        extension_summary.starts_with("HTTP/1.1 200 OK"),
+        "{extension_summary}"
+    );
+    assert!(
+        extension_summary.contains(&format!("{},.mp4,2,50,100.00%", root.display())),
+        "{extension_summary}"
+    );
+    assert!(!extension_summary.contains(".png"), "{extension_summary}");
+    let extension_files = get(&address, &format!("/type-files.csv?{extension_query}"));
+    assert!(
+        extension_files.starts_with("HTTP/1.1 200 OK"),
+        "{extension_files}"
+    );
+    assert!(
+        extension_files.contains(large_video.to_str().unwrap()),
+        "{extension_files}"
+    );
+    assert!(
+        extension_files.contains(small_video.to_str().unwrap()),
+        "{extension_files}"
+    );
+    assert!(!extension_files.contains("image.png"), "{extension_files}");
+
+    let no_match_page = get(&address, "/?type_extension=.missing");
+    let no_match_usage = no_match_page
+        .split_once("<section id=\"file-type-usage\">")
+        .unwrap()
+        .1
+        .split_once("</section>")
+        .unwrap()
+        .0;
+    assert!(no_match_usage.contains("data-type-filtered-files=\"0\">0 个文件"));
+    assert!(no_match_usage.contains("没有符合筛选条件的文件。"));
+    let no_match_files = get(&address, "/type-files.csv?type_extension=.missing");
+    assert!(
+        no_match_files.starts_with("HTTP/1.1 200 OK"),
+        "{no_match_files}"
+    );
+    assert!(no_match_files.contains("统计行,扫描范围,扩展名,文件数,占用字节,占比,文件路径"));
+    assert!(!no_match_files.contains("文件,"), "{no_match_files}");
 
     for route in [
         "/?type_min_size=invalid",
