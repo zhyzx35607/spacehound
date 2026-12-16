@@ -408,6 +408,7 @@ mod tests {
         let directories = vec![root.clone(), root.join("视频"), root.join("照片")];
         ScanReport {
             root,
+            excluded_directories: Vec::new(),
             files,
             directories,
             incomplete_directories: Vec::new(),

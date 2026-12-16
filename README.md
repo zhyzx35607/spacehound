@@ -40,6 +40,14 @@ cargo install --path . --locked
 spacehound scan "$HOME/Downloads"
 ```
 
+扫描时可重复使用 `--exclude-dir <目录>` 排除多个目录；使用 `--preview-scope` 可在 CLI 预览扫描范围。例如：
+
+```sh
+spacehound scan "$HOME/Downloads" --exclude-dir node_modules --exclude-dir .git --preview-scope
+```
+
+网页端运行 `spacehound web "$HOME/Downloads"` 后，也可在扫描表单中配置要排除的目录并预览扫描范围，再启动扫描。
+
 按扩展名查看文件类型占用和该组的完整文件清单：
 
 ```sh

@@ -3601,6 +3601,7 @@ mod tests {
         };
         let report = ScanReport {
             root,
+            excluded_directories: Vec::new(),
             files: Vec::new(),
             directories: vec![present.clone()],
             incomplete_directories: Vec::new(),

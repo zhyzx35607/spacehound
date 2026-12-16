@@ -135,6 +135,12 @@ enum Command {
         /// 要扫描的目录（也可使用位置参数）
         #[arg(long = "path", value_name = "路径")]
         path_option: Option<PathBuf>,
+        /// 排除指定目录，可重复使用；相对路径以扫描根目录为基准
+        #[arg(long = "exclude-dir", value_name = "路径")]
+        exclude_dir: Vec<PathBuf>,
+        /// 仅预览规范化后的扫描根目录与排除目录，不执行扫描
+        #[arg(long)]
+        preview_scope: bool,
         /// 普通扫描保存快照（.json 为 JSON，其它扩展名为二进制）；完整报告仅接受 .json 或 .csv
         #[arg(short, long, value_name = "文件")]
         output: Option<PathBuf>,
@@ -529,6 +535,8 @@ fn main() -> Result<(), Box<dyn Error>> {
         Command::Scan {
             path,
             path_option,
+            exclude_dir,
+            preview_scope,
             output,
             modified_after,
             modified_before,
@@ -541,6 +549,35 @@ fn main() -> Result<(), Box<dyn Error>> {
             ..
         } => {
             let path = path.or(path_option).expect("clap requires a scan path");
+            let scan_action_requested = output.is_some()
+                || modified_after.is_some()
+                || modified_before.is_some()
+                || format.is_some()
+                || candidate_export.is_some()
+                || files
+                || group_by.is_some()
+                || duplicates
+                || save_report.is_some();
+            if preview_scope && scan_action_requested {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    "--preview-scope 只能与扫描路径和 --exclude-dir 一起使用，不能与输出、报告、过滤或其它扫描选项同时使用。",
+                )
+                .into());
+            }
+            if preview_scope {
+                let scope = spacehound::resolve_scan_scope(&path, &exclude_dir)?;
+                println!("扫描范围根目录：{}", scope.root.display());
+                println!("实际规范化排除目录：");
+                if scope.excluded_directories.is_empty() {
+                    println!("  （无）");
+                } else {
+                    for directory in scope.excluded_directories {
+                        println!("  {}", directory.display());
+                    }
+                }
+                return Ok(());
+            }
             let report_mode = group_by.is_some() || duplicates || save_report.is_some();
             if report_mode
                 && (candidate_export.is_some()
@@ -565,7 +602,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             if let Some(save_report) = save_report.as_deref() {
                 validate_json_report_path(save_report, "完整扫描报告")?;
             }
-            let report = spacehound::scan(&path)?;
+            let report = spacehound::scan_with_exclusions(&path, &exclude_dir)?;
             if let Some(save_report) = save_report {
                 let save_report = output_path_outside_root(&report.root, &save_report, "扫描报告")?;
                 let group_by = group_by
@@ -2464,6 +2501,12 @@ fn signed_bytes(bytes: i128) -> String {
 
 fn print_scan_report(report: &spacehound::ScanReport, show_files: bool) {
     println!("Spacehound 扫描结果：{}", report.root.display());
+    if !report.excluded_directories.is_empty() {
+        println!("已应用排除目录：");
+        for directory in &report.excluded_directories {
+            println!("  {}", directory.display());
+        }
+    }
     println!(
         "总占用 {} · {} 个文件 · {} 个目录",
         format_bytes(report.total_bytes),

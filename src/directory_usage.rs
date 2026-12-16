@@ -163,6 +163,7 @@ mod tests {
         };
         ScanReport {
             root: root.clone(),
+            excluded_directories: Vec::new(),
             files: vec![
                 file(root.join("root.txt"), 3),
                 file(alpha.join("a.txt"), 4),
