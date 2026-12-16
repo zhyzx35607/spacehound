@@ -2525,6 +2525,9 @@ fn print_extension_usage(
         order
     );
     println!(
+        "统计口径：普通文件逻辑大小；目录内符号链接不跟随，硬链接的多个路径按路径分别计入，不等同实际物理块占用。"
+    );
+    println!(
         "\n{:<18} {:>10} {:>14} {:>12}",
         "扩展名", "文件数", "占用", "占比"
     );
@@ -2574,7 +2577,7 @@ fn print_type_usage(
 ) {
     println!("文件类型空间汇总：{}", report.root.display());
     println!(
-        "统计口径：扫描到的普通文件逻辑大小；总占用 {}（{} 字节）",
+        "统计口径：扫描到的普通文件逻辑大小；硬链接的多个路径按路径分别计入。总占用 {}（{} 字节）",
         format_bytes(report.total_bytes),
         report.total_bytes
     );

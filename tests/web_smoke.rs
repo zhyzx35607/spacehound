@@ -664,6 +664,10 @@ fn file_type_page_and_csv_exports_share_filters_and_full_file_details() {
 
     let page = get(&address, "/");
     assert!(page.starts_with("HTTP/1.1 200 OK"), "{page}");
+    assert!(
+        page.contains("硬链接的多个路径按路径分别计入"),
+        "文件类型占用未说明硬链接路径计数口径：{page}"
+    );
     let type_usage = page
         .split_once("<section id=\"file-type-usage\">")
         .unwrap()
