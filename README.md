@@ -639,7 +639,17 @@ spacehound web "$demo_dir/data" --compare "$demo_dir/web-reference.snapshot"
 
 ### CI 检查失败
 
-先核对失败 run 检出的提交 SHA、失败步骤和该步骤的完整日志；其他 run 中的旧错误不能直接作为本次失败原因。若无法读取完整日志，先取得日志再判断。`cargo test --all --locked` 失败时，在同一提交重跑并复现失败后再修复；Clippy 通过或其他测试通过，不能单独证明该测试失败已解决。若失败步骤是全量扫描报告冒烟验证，可在仓库根目录按 CI 的顺序复现：先运行 `cargo build --locked --bin spacehound`，再运行 `python3 scripts/smoke_scan_report.py --binary target/debug/spacehound`。
+先核对失败 run 检出的提交 SHA、失败步骤和完整日志；其他 run 中的旧错误不能直接作为本次失败原因。可用 `gh run view <运行编号> --repo zhyzx35607/spacehound --log` 获取完整日志，并记录运行编号、`head_sha`、失败步骤及失败用例。若日志下载失败，应先解决 GitHub 访问权限，再判断失败原因。
+
+本次复发记录为 GitHub Actions run `49639773430`，`head_sha` 为 `58412e9378dc1020c46ea4c39638dd0e915a7c07`，失败步骤是 `cargo test --all --locked`，该步骤退出码为 101。当前环境获取该 run 完整日志时收到 HTTP 403，因此不能从远端日志确认具体失败用例。本地对现成测试二进制重复运行 20 次，有 2 次在 `canonicalizes_root_symlinks_and_ignores_child_symlinks` 的 `metadata_only` 断言失败；两份同内容夹具文件由文件系统分别分配修改时间，导致比较偶发报告元数据差异。以下命令可在失败提交上定向复现，再运行完整测试：
+
+```sh
+git checkout 58412e9378dc1020c46ea4c39638dd0e915a7c07
+cargo test --locked --test directory_compare_smoke canonicalizes_root_symlinks_and_ignores_child_symlinks -- --exact
+cargo test --all --locked
+```
+
+修复后也应在相同测试二进制上重复运行定向测试，并运行完整 CI 检查。Clippy 通过或其他测试通过，不能单独证明间歇性测试已解决。若失败步骤是全量扫描报告冒烟验证，可按 CI 顺序运行 `cargo build --locked --bin spacehound`，然后运行 `python3 scripts/smoke_scan_report.py --binary target/debug/spacehound`。
 
 ### 安装或构建失败
 
