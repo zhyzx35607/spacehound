@@ -93,7 +93,7 @@ def category_totals(output: str) -> list[tuple[str, int, int, float]]:
 def extension_file_rows(output: str) -> list[tuple[str, int]]:
     rows = []
     for line in output.splitlines():
-        match = re.match(r"^\s*(\d+) B\s{2}(.+)$", line)
+        match = re.match(r"^\s*(\d+) B（\1 字节）\s{2}(.+)$", line)
         if match:
             size, path = match.groups()
             rows.append((path, int(size)))
@@ -101,9 +101,12 @@ def extension_file_rows(output: str) -> list[tuple[str, int]]:
 
 
 def visible_rows(page) -> list[tuple[str, int, int, float]]:
-    return page.locator("#file-type-usage tbody tr[data-type-extension]").evaluate_all(
+    rows = page.locator(
+        "#file-type-usage tbody tr[data-type-extension]"
+    ).evaluate_all(
         "rows => rows.map(row => [row.dataset.typeExtension, Number(row.dataset.files), Number(row.dataset.bytes), Number(row.dataset.percent)])"
     )
+    return [tuple(row) for row in rows]
 
 
 def filtered_totals(page) -> tuple[int, int]:
@@ -120,7 +123,7 @@ def submit_type_filter(page, path: str, min_size: int) -> None:
     page.locator("#type-path").fill(path)
     page.locator("#type-min-size").fill(str(min_size))
     with page.expect_navigation(wait_until="domcontentloaded"):
-        page.get_by_role("button", name="筛选").click()
+        page.get_by_role("button", name="筛选", exact=True).click()
 
 
 def verify_cli(root: Path, files: dict[str, Path]) -> None:
@@ -132,8 +135,8 @@ def verify_cli(root: Path, files: dict[str, Path]) -> None:
     file_output = run_cli("types", str(root), "--files")
     expected_files = [
         (files["largest"], 30),
-        (files["tie_a"], 20),
         (files["tie_b"], 20),
+        (files["tie_a"], 20),
         (files["bundle"], 26),
         (files["image"], 15),
         (files["text"], 10),
@@ -205,26 +208,34 @@ def verify_browser(root: Path, scratch: Path, screenshot_path: Path) -> None:
             )
             assert response is not None and response.status == 200
             assert filtered_totals(page) == (7, 126)
-            assert visible_rows(page) == EXPECTED_EXTENSIONS
+            initial_rows = visible_rows(page)
+            assert initial_rows == EXPECTED_EXTENSIONS, initial_rows
             requests_after_load = len(requests)
-            (root / "媒体" / "扫描后新增.MP4").write_bytes(b"x" * 99)
+            added_file = root / "媒体" / "扫描后新增.MP4"
+            added_file.write_bytes(b"x" * 99)
 
             video_category = page.locator('.type-category[data-category="视频"]')
             assert video_category.count() == 1
-            video_category.locator("summary").click()
+            video_category.locator(":scope > summary").click()
             assert video_category.evaluate("element => element.open")
             video_files = video_category.locator("table.type-file-table").first
-            file_rows = video_files.locator("tbody tr.type-file-row").evaluate_all(
-                "rows => rows.map(row => [Number(row.dataset.size), row.querySelector('.path').innerText])"
-            )
+            file_rows = [
+                tuple(row)
+                for row in video_files.locator(
+                    "tbody tr.type-file-row"
+                ).evaluate_all(
+                    "rows => rows.map(row => [Number(row.dataset.size), row.querySelector('.path').innerText])"
+                )
+            ]
             assert file_rows == [
                 (30, str(root / "媒体" / "最大.MP4")),
-                (20, str(root / "媒体" / "甲" / "同尺寸.mp4")),
                 (20, str(root / "媒体" / "乙" / "同尺寸.mp4")),
+                (20, str(root / "媒体" / "甲" / "同尺寸.mp4")),
             ], file_rows
             assert file_rows[0][0] == 30, file_rows
             assert all("扫描后新增.MP4" not in path for _, path in file_rows)
             assert len(requests) == requests_after_load, requests
+            added_file.unlink()
 
             directory_link = video_category.locator(
                 ".type-directory-table .location-link"
@@ -259,7 +270,9 @@ def verify_browser(root: Path, scratch: Path, screenshot_path: Path) -> None:
             assert filtered_totals(page) == (3, 70)
             assert current_rows == [(".mp4", 3, 70, 100.0)]
             with page.expect_download() as download_info:
-                page.get_by_role("link", name="下载当前结果 CSV").click()
+                page.locator("#file-type-usage").get_by_role(
+                    "link", name="下载当前结果 CSV", exact=True
+                ).click()
             download = download_info.value
             assert download.suggested_filename == "spacehound-types.csv"
             csv_text = Path(download.path()).read_text(encoding="utf-8-sig")
@@ -270,7 +283,7 @@ def verify_browser(root: Path, scratch: Path, screenshot_path: Path) -> None:
                 record["扩展名"],
                 int(record["文件数"]),
                 int(record["占用字节"]),
-                float(record["占比"]),
+                float(record["占比"].removesuffix("%")),
             ) == current_rows[0]
             print("[通过] 网页路径/大小组合筛选与汇总 CSV")
 
@@ -330,6 +343,28 @@ def create_fixture(root: Path) -> dict[str, Path]:
     return files
 
 
+def verify_link_accounting(scratch: Path) -> None:
+    root = scratch / "链接统计样例"
+    original = root / "数据.TXT"
+    hard_link = root / "链接" / "数据副本.txt"
+    symbolic_link = root / "符号链接.txt"
+    hard_link.parent.mkdir(parents=True)
+    original.write_bytes(b"hard-link-content!")
+    hard_link.hardlink_to(original)
+    symbolic_link.symlink_to(original)
+
+    output = run_cli("types", str(root))
+    assert "扫描到 2 个文件，总占用 36 B（36 字节）" in output, output
+    assert extension_rows(output) == [(".txt", 2, 36, 100.0)], output
+    file_output = run_cli("types", str(root), "--files")
+    assert extension_file_rows(file_output) == [
+        (str(original), 18),
+        (str(hard_link), 18),
+    ], file_output
+    assert str(symbolic_link) not in file_output, file_output
+    print("[通过] 硬链接按路径计入、符号链接不跟随")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="真实扫描并核对文件类型占用 CLI 与网页结果。")
     parser.add_argument(
@@ -344,6 +379,7 @@ def main() -> None:
         root.mkdir()
         files = create_fixture(root)
         verify_cli(root, files)
+        verify_link_accounting(scratch)
         screenshot_path = (args.截图 or scratch / "filetype-usage-expanded.png").resolve()
         screenshot_path.parent.mkdir(parents=True, exist_ok=True)
         verify_browser(root, scratch, screenshot_path)
