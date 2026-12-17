@@ -2,6 +2,34 @@
 
 Spacehound 在本机扫描目录，帮助你查看空间占用、定位大文件、重复文件和硬链接路径，并比较不同时期的扫描结果。扫描、检查和比较命令只读取文件，不会删除或移动文件；空目录命令仅在逐项确认后删除空目录本身，不会递归删除内容。
 
+## 快速上手：扫描、保存快照并比较差异
+
+以下示例使用 `~/Downloads` 作为扫描目录。先直接扫描查看当前空间统计，再保存基线和后续快照，最后比较两次扫描的差异：
+
+```sh
+# 扫描目录并显示统计结果
+spacehound scan "$HOME/Downloads"
+
+# 保存第一次扫描，作为基线
+spacehound snapshot "$HOME/Downloads" --name baseline
+
+# 修改目录内容后，再保存一次快照
+spacehound snapshot "$HOME/Downloads" --name current
+
+# 查看该目录已保存的快照
+spacehound snapshots "$HOME/Downloads"
+
+# 比较两份具名快照
+spacehound compare baseline current --root "$HOME/Downloads"
+
+# 将文件变化导出为 CSV，报告文件放在扫描目录之外
+mkdir -p "$HOME/spacehound-reports"
+spacehound compare baseline current --root "$HOME/Downloads" \
+  --format csv --output "$HOME/spacehound-reports/changes.csv"
+```
+
+`snapshot --name` 会把具名快照保存到扫描目录旁的 Spacehound 隐藏目录。`compare` 的两个名称分别表示较早和较新的快照，`--format` 还支持 `json` 和 `table`。如果只需比较两个目录而不保存快照，可运行 `spacehound compare-dirs ./before ./after`。
+
 ## 功能
 
 - 递归统计目录大小、文件类型和大文件，按扩展名查看完整文件清单并导出 CSV，同时汇总视频、图片、音频、压缩包等类别的数量与空间占比。
