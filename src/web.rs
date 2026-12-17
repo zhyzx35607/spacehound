@@ -222,7 +222,7 @@ fn handle_connection(
             )
         }
         ("GET", "/directory-usage") => {
-            let (depth, sort) = match directory_usage_options(&query) {
+            let (depth, sort, limit) = match directory_usage_options(&query) {
                 Ok(options) => options,
                 Err(error) => {
                     return respond(
@@ -235,17 +235,17 @@ fn handle_connection(
                 }
             };
             let report = scan(root)?;
-            let rows = crate::directory_usage::summarize(&report, depth, sort);
+            let rows = directory_usage_rows(&report, depth, sort, limit);
             respond(
                 &mut stream,
                 "200 OK",
-                render_directory_usage_page(root, &report, &rows, depth, sort),
+                render_directory_usage_page(root, &report, &rows, depth, sort, limit),
                 "text/html; charset=utf-8",
                 "",
             )
         }
         ("GET", "/directory-usage.csv" | "/directory-usage.md") => {
-            let (depth, sort) = match directory_usage_options(&query) {
+            let (depth, sort, limit) = match directory_usage_options(&query) {
                 Ok(options) => options,
                 Err(error) => {
                     return respond(
@@ -258,7 +258,7 @@ fn handle_connection(
                 }
             };
             let report = scan(root)?;
-            let rows = crate::directory_usage::summarize(&report, depth, sort);
+            let rows = directory_usage_rows(&report, depth, sort, limit);
             let (body, content_type, filename) = if path.ends_with(".csv") {
                 (
                     crate::directory_usage::to_csv(&report.root, &rows),
@@ -1784,7 +1784,7 @@ struct GrowthRenderOptions<'a> {
 
 fn directory_usage_options(
     query: &std::collections::HashMap<String, String>,
-) -> Result<(usize, crate::directory_usage::SortBy), String> {
+) -> Result<(usize, crate::directory_usage::SortBy, Option<usize>), String> {
     let depth = query
         .get("depth")
         .filter(|value| !value.is_empty())
@@ -1800,7 +1800,28 @@ fn directory_usage_options(
         "path" => crate::directory_usage::SortBy::Path,
         _ => return Err("目录排序方式只能是 size 或 path。".to_owned()),
     };
-    Ok((depth, sort))
+    let limit = query_param(query, "limit", "top")
+        .or_else(|| query.get("n").map(String::as_str))
+        .filter(|value| !value.is_empty())
+        .map(|value| {
+            value
+                .parse::<usize>()
+                .map_err(|_| "目录排行上限必须是非负整数。".to_owned())
+        })
+        .transpose()?;
+    Ok((depth, sort, limit))
+}
+
+fn directory_usage_rows(
+    report: &ScanReport,
+    depth: usize,
+    sort: crate::directory_usage::SortBy,
+    limit: Option<usize>,
+) -> Vec<crate::directory_usage::DirectoryUsage> {
+    match limit {
+        Some(limit) => crate::directory_usage::rank(report, limit),
+        None => crate::directory_usage::summarize(report, depth, sort),
+    }
 }
 
 fn render_directory_usage_page(
@@ -1809,19 +1830,35 @@ fn render_directory_usage_page(
     rows: &[crate::directory_usage::DirectoryUsage],
     depth: usize,
     sort: crate::directory_usage::SortBy,
+    limit: Option<usize>,
 ) -> String {
-    let (size_selected, path_selected, sort_label) = match sort {
-        crate::directory_usage::SortBy::Size => (" selected", "", "同级目录按大小从大到小排序"),
-        crate::directory_usage::SortBy::Path => ("", " selected", "同级目录按路径排序"),
+    let (size_selected, path_selected) = match sort {
+        crate::directory_usage::SortBy::Size => (" selected", ""),
+        crate::directory_usage::SortBy::Path => ("", " selected"),
     };
+    let sort_label = match limit {
+        Some(_) => {
+            "全局排行按累计占用从大到小排序，同大小目录按路径排序；清空上限后将应用所选层级排序"
+        }
+        None => match sort {
+            crate::directory_usage::SortBy::Size => "同级目录按大小从大到小排序",
+            crate::directory_usage::SortBy::Path => "同级目录按路径排序",
+        },
+    };
+    let limit_query = limit
+        .map(|value| format!("&limit={value}"))
+        .unwrap_or_default();
     let csv_url = format!(
-        "/directory-usage.csv?depth={depth}&sort={}",
-        directory_usage_sort_key(sort)
+        "/directory-usage.csv?depth={depth}&sort={}{}",
+        directory_usage_sort_key(sort),
+        limit_query
     );
     let markdown_url = format!(
-        "/directory-usage.md?depth={depth}&sort={}",
-        directory_usage_sort_key(sort)
+        "/directory-usage.md?depth={depth}&sort={}{}",
+        directory_usage_sort_key(sort),
+        limit_query
     );
+    let limit_value = limit.map(|value| value.to_string()).unwrap_or_default();
     let mut html = String::from(
         r#"<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>目录占用层级报告 - Spacehound</title><style>
 *{box-sizing:border-box}body{margin:0;background:#f3f5f7;color:#202a33;font:15px/1.55 system-ui,-apple-system,"Segoe UI",sans-serif}header{background:#172b3a;color:#fff;padding:24px max(24px,calc((100% - 1100px)/2))}header h1{margin:0 0 5px;font-size:25px}header p{margin:0;color:#c8d6df;overflow-wrap:anywhere}main{max-width:1100px;margin:22px auto;padding:0 20px}section{background:#fff;border:1px solid #dce2e7;border-radius:9px;padding:16px;margin-bottom:16px}h2{font-size:19px;margin:0 0 12px}.muted{color:#687782}.file,.path{font-family:ui-monospace,monospace;font-size:13px;overflow-wrap:anywhere}.controls{display:flex;flex-wrap:wrap;gap:9px;align-items:center;margin:10px 0}input[type=number],select{padding:9px;border:1px solid #bac5ce;border-radius:6px;max-width:100%;background:#fff}button,.button{border:0;border-radius:6px;padding:8px 11px;background:#176b87;color:#fff;font:inherit;font-size:13px;font-weight:650;cursor:pointer}.button{display:inline-block;text-decoration:none;font-size:15px;padding:10px 15px}.usage-tree{margin-top:12px}.usage-node{border-top:1px solid #e6eaed;padding:6px 0 6px 12px}.usage-node>summary,.usage-node-row{display:grid;grid-template-columns:minmax(160px,1fr) minmax(0,2fr) auto auto;gap:12px;align-items:baseline;padding:6px;cursor:pointer}.usage-node-row{cursor:default}.usage-node>summary:hover{background:#f5f8fa}.usage-name{font-weight:650;overflow-wrap:anywhere}.usage-stats{white-space:nowrap;color:#596a76;font-size:13px}.usage-children{margin-left:8px;border-left:2px solid #ccdade}.back{color:#176b87}@media(max-width:700px){main{padding:0 12px}.usage-node>summary,.usage-node-row{grid-template-columns:minmax(0,1fr);gap:2px}.usage-stats{white-space:normal}}
@@ -1854,14 +1891,47 @@ fn render_directory_usage_page(
         ));
     }
     html.push_str(&format!(
-        "</select><label for=\"directory-usage-sort\">同级目录排序</label><select id=\"directory-usage-sort\" name=\"sort\"><option value=\"size\"{size_selected}>占用大小</option><option value=\"path\"{path_selected}>路径</option></select><button type=\"submit\">应用</button><a class=\"button\" href=\"{}\">下载 CSV</a><a class=\"button\" href=\"{}\">下载 Markdown</a></form><div id=\"directory-usage-tree\" class=\"usage-tree\">",
+        "</select><label for=\"directory-usage-sort\">同级目录排序</label><select id=\"directory-usage-sort\" name=\"sort\"><option value=\"size\"{size_selected}>占用大小</option><option value=\"path\"{path_selected}>路径</option></select><label for=\"directory-usage-limit\">最多排行</label><input id=\"directory-usage-limit\" name=\"limit\" type=\"number\" min=\"0\" step=\"1\" value=\"{}\" style=\"width:100px\"><button type=\"submit\">应用</button><a class=\"button\" href=\"{}\">下载 CSV</a><a class=\"button\" href=\"{}\">下载 Markdown</a></form><div id=\"directory-usage-tree\" class=\"usage-tree\">",
+        escape(&limit_value),
         escape(&csv_url),
         escape(&markdown_url)
     ));
-    if let Some(root_row) = rows.iter().find(|row| row.path == root) {
-        render_directory_usage_node(&mut html, root_row, rows, true);
+
+    if report.files.is_empty() {
+        if report.directories.len() <= 1 {
+            html.push_str("<p class=\"muted\">扫描目录为空：没有扫描到文件或子目录。</p>");
+        } else {
+            html.push_str("<p class=\"muted\">扫描目录中没有扫描到文件，排行可能包含空目录。</p>");
+        }
+    }
+
+    if let Some(limit) = limit {
+        if limit == 0 {
+            html.push_str(
+                "<p class=\"muted\">显示上限为 0（limit=0），没有符合条件的目录占用结果。</p>",
+            );
+        } else if rows.is_empty() {
+            html.push_str("<p class=\"muted\">没有符合条件的目录占用结果。</p>");
+        } else {
+            html.push_str("<table><thead><tr><th>排行</th><th>目录路径</th><th>文件数</th><th>累计占用</th></tr></thead><tbody>");
+            for (index, row) in rows.iter().enumerate() {
+                html.push_str(&format!(
+                    "<tr><td>{}</td><td class=\"path\">{}</td><td>{}</td><td>{}（{} 字节）</td></tr>",
+                    index + 1,
+                    escape(&row.path.display().to_string()),
+                    row.files,
+                    human_bytes(row.bytes),
+                    row.bytes
+                ));
+            }
+            html.push_str("</tbody></table>");
+        }
     } else {
-        html.push_str("<p class=\"muted\">本次扫描结果不包含根目录汇总。</p>");
+        if let Some(root_row) = rows.iter().find(|row| row.path == root) {
+            render_directory_usage_node(&mut html, root_row, rows, true);
+        } else {
+            html.push_str("<p class=\"muted\">没有符合条件的目录占用结果。</p>");
+        }
     }
     html.push_str("</div></section></main></body></html>");
     html
