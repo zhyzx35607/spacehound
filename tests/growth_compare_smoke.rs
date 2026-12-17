@@ -97,6 +97,48 @@ fn named_scans_can_be_selected_and_compared_from_the_cli() {
 }
 
 #[test]
+fn named_snapshot_comparison_reports_empty_directory_additions_and_deletions() {
+    let temp = TempDir::new();
+    let root = temp.0.join("扫描目录");
+    let empty_removed = root.join("删除的空目录");
+    let empty_added = root.join("新增的空目录");
+    fs::create_dir_all(&empty_removed).unwrap();
+
+    let before = cli(&["snapshot", path_arg(&root), "--name", "before"]);
+    assert!(
+        before.status.success(),
+        "{}",
+        String::from_utf8_lossy(&before.stderr)
+    );
+
+    fs::remove_dir(&empty_removed).unwrap();
+    fs::create_dir(&empty_added).unwrap();
+    let after = cli(&["snapshot", path_arg(&root), "--name", "after"]);
+    assert!(
+        after.status.success(),
+        "{}",
+        String::from_utf8_lossy(&after.stderr)
+    );
+
+    let compared = cli(&["compare", "before", "after", "--root", path_arg(&root)]);
+    assert!(
+        compared.status.success(),
+        "{}",
+        String::from_utf8_lossy(&compared.stderr)
+    );
+    let output = String::from_utf8(compared.stdout).unwrap();
+    for (status, path) in [("新增", empty_added), ("删除", empty_removed)] {
+        assert!(
+            output
+                .lines()
+                .any(|line| line.contains(status) && line.contains(&path.display().to_string())),
+            "CLI 输出未报告{status}空目录 {}：\n{output}",
+            path.display()
+        );
+    }
+}
+
+#[test]
 fn snapshots_compare_exact_growth_resize_and_deletion_and_reject_different_roots() {
     let temp = TempDir::new();
     let root = temp.0.join("扫描目录");

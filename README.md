@@ -147,6 +147,31 @@ bash scripts/smoke_scan.sh
 
 ## 保存与比较扫描快照
 
+### 日常比较目录占用变化
+
+先为同一个扫描目录保存基线，之后再保存本次快照；具名快照保存在扫描目录旁的 Spacehound 隐藏目录中。比较前可列出该目录已保存的快照，变化清单写到扫描目录之外：
+
+```sh
+scan_dir="$HOME/Downloads"
+report_dir="$HOME/spacehound-reports"
+spacehound snapshot "$scan_dir" --name baseline
+# 经过一段时间后，在同一个目录保存新快照
+spacehound snapshot "$scan_dir" --name current
+spacehound snapshots "$scan_dir"
+mkdir -p "$report_dir"
+spacehound compare baseline current --root "$scan_dir" --format csv --output "$report_dir/磁盘变化.csv"
+```
+
+`compare` 的 `--root` 必须是保存这两个具名快照时使用的扫描目录。命令会列出新增、删除和大小变化的文件；目录增长汇总已包含其子目录，不能把父目录和子目录的占用重复相加。
+
+目录即使没有文件、大小变化为 `0 B`，新增和删除状态也会分别显示在增长目录和缩减目录中。可用仓库提供的实跑脚本验证两次真实扫描、具名快照和差异结果；它会在 `$TMPDIR` 下创建隔离样例，核对空目录增删、文件增删及文件大小变化，并在结束时清理样例：
+
+```sh
+bash scripts/smoke_current_head_ci_recovery.sh
+```
+
+脚本默认构建当前源码；若已构建，可通过 `--binary <spacehound>` 指定可执行文件。实跑失败时先检查命令输出和退出码，确认临时目录可写且文件系统扫描完整，再以同一 `--root` 重新保存两份快照。不要把扫描不完整造成的缺失路径当作删除。
+
 ### 快速演示
 
 在仓库根目录运行以下命令。示例先扫描并保存基线，再修改现有文件、删除旧文件并新增文件，随后再次扫描同一目录。最后先查看按增长量排列的目录比较结果，再导出按文件变化量绝对值从大到小排列的 CSV 清单：
@@ -748,7 +773,15 @@ spacehound web "$demo_dir/data" --compare "$demo_dir/web-reference.snapshot"
 
 ### CI 检查失败
 
-先核对失败 run 检出的提交 SHA、失败步骤和该步骤的完整日志；其他 run 中的旧错误不能直接作为本次失败原因。若无法读取完整日志，先取得日志再判断。`cargo test --all --locked` 失败时，在同一提交重跑并复现失败后再修复；Clippy 通过或其他测试通过，不能单独证明该测试失败已解决。
+先确认 CI run 对应当前要核验的提交，再查看失败步骤和完整日志；旧提交上的 run 不能证明当前提交通过或失败。在仓库根目录运行 `git rev-parse HEAD` 查看本地提交 SHA；已认证的 GitHub CLI 可列出最近 CI run 的 `headSha`、事件和结论，并查看指定 run 的日志：
+
+```sh
+git rev-parse HEAD
+gh run list --workflow CI --limit 20 --json databaseId,headSha,event,status,conclusion,url
+gh run view <run-id> --log
+```
+
+`push` run 的 `headSha` 应与待核验提交一致。`pull_request` run 检查的是 GitHub 提供的合并提交，不能将它的 `headSha` 直接当作 PR 分支头提交；本仓库的“验证检出提交”步骤会确认检出的 `HEAD` 等于事件提交 SHA，并确认 PR 头提交包含在该合并提交的历史中。PR 更新后，应查看更新后触发的 CI run。`cargo test --all --locked` 失败时，在同一提交重跑并复现失败后再修复；Clippy 通过或其他测试通过，不能单独证明该测试失败已解决。
 
 ### 安装或构建失败
 
@@ -772,6 +805,8 @@ spacehound web "$demo_dir/data" --compare "$demo_dir/web-reference.snapshot"
 ### 快照无法读取或比较失败
 
 确认输入是成功保存的 JSON 快照或 Spacehound 快照，而不是 CSV、Markdown 报告或中断写出的文件。Spacehound 快照需由兼容的平台读取；仅修改文件扩展名不会转换格式。比较的两份数据必须对应同一个扫描根目录，第二个参数也可以直接使用该目录。
+
+具名快照报“未找到”时，先用 `spacehound snapshots "$HOME/Downloads"` 核对快照是否保存在这个扫描目录下，以及名称拼写是否正确；使用 `compare --root` 时，两个位置参数都会按该目录下的具名快照名称解析。若报扫描根目录范围不同，请改用创建快照时的原目录比较，不能把另一个目录的快照当作当前扫描结果。扫描提示未完整读取时，先处理相应目录的访问或挂载问题，再重新保存快照；不完整扫描中缺少的路径不能据此判断为已删除。导出提示无法写入时，创建输出父目录，并将输出文件放在扫描根目录之外。
 
 保留仍可读取的旧快照，修复路径或权限问题后，将当前目录重新扫描到另一个文件，再比较。以下示例沿用最小扫描流程的下载目录和报告目录：
 
