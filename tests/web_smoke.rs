@@ -393,6 +393,20 @@ fn real_web_server_renders_duplicate_paths_and_downloads_csv() {
     assert!(page.contains(another_second.to_str().unwrap()), "{page}");
     assert!(page.contains("value=\"reclaimable\">可释放空间"), "{page}");
     assert!(page.contains("value=\"occupied\">重复文件占用"), "{page}");
+    assert!(
+        page.contains("id=\"duplicate-export\" class=\"button\" href=\"/duplicates.csv\""),
+        "{page}"
+    );
+    assert!(
+        page.contains("id=\"duplicate-markdown-export\" class=\"button\" href=\"/duplicates.md\""),
+        "{page}"
+    );
+    assert!(
+        page.contains(
+            "duplicateMarkdownExport.href=query?`/duplicates.md?${query}`:'/duplicates.md';"
+        ),
+        "{page}"
+    );
     assert!(page.contains("复制路径"), "{page}");
     assert!(page.contains("<h2>增长与缩减</h2>"), "{page}");
     assert!(page.contains("新增大文件"), "{page}");
@@ -591,6 +605,77 @@ fn real_web_server_renders_duplicate_paths_and_downloads_csv() {
     ] {
         assert!(csv.contains(&row), "CSV 缺少完整组字段 {row:?}：{csv}");
     }
+
+    let markdown = get(&address, "/duplicates.md");
+    assert!(markdown.starts_with("HTTP/1.1 200 OK"), "{markdown}");
+    let markdown_headers = markdown
+        .split("\r\n\r\n")
+        .next()
+        .unwrap()
+        .to_ascii_lowercase();
+    assert!(
+        markdown_headers.contains("content-type: text/markdown; charset=utf-8"),
+        "{markdown}"
+    );
+    assert!(
+        markdown_headers
+            .contains("content-disposition: attachment; filename=spacehound-duplicates.md"),
+        "{markdown}"
+    );
+    assert!(markdown.contains("# Spacehound 重复文件清单"), "{markdown}");
+    assert!(
+        markdown.contains("| 重复组 | 单个文件大小（字节） | 文件数 | 文件占用合计（字节） | 可释放空间（字节） | 硬链接关系 | 文件路径 |"),
+        "{markdown}"
+    );
+    assert!(markdown.contains(first.to_str().unwrap()), "{markdown}");
+    assert!(markdown.contains(second.to_str().unwrap()), "{markdown}");
+    assert!(markdown.contains(hard_link.to_str().unwrap()), "{markdown}");
+    assert!(
+        markdown.contains(another_first.to_str().unwrap()),
+        "{markdown}"
+    );
+    assert!(
+        markdown.contains(another_second.to_str().unwrap()),
+        "{markdown}"
+    );
+    let markdown_first_group = markdown
+        .find(&format!("| 1 | {} | 2 | 56 | 28 |", another_content.len()))
+        .unwrap();
+    let markdown_second_group = markdown
+        .find(&format!("| 2 | {} | 3 | 66 | 22 |", content.len()))
+        .unwrap();
+    assert!(
+        markdown_first_group < markdown_second_group,
+        "Markdown 应遵循默认可释放空间顺序：{markdown}"
+    );
+
+    let filtered_markdown = get(
+        &address,
+        &format!(
+            "/duplicates.md?path={}&min_size=24&sort=occupied&order=asc",
+            encode_query_component("another-copy")
+        ),
+    );
+    assert!(
+        filtered_markdown.starts_with("HTTP/1.1 200 OK"),
+        "{filtered_markdown}"
+    );
+    assert!(
+        filtered_markdown.contains(another_first.to_str().unwrap()),
+        "{filtered_markdown}"
+    );
+    assert!(
+        filtered_markdown.contains(another_second.to_str().unwrap()),
+        "{filtered_markdown}"
+    );
+    assert!(
+        !filtered_markdown.contains(first.to_str().unwrap()),
+        "{filtered_markdown}"
+    );
+    assert!(
+        !filtered_markdown.contains(second.to_str().unwrap()),
+        "{filtered_markdown}"
+    );
 
     assert_eq!(fs::read(&first).unwrap(), content);
     assert_eq!(fs::read(&second).unwrap(), content);
