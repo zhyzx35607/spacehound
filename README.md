@@ -67,13 +67,13 @@ mkdir -p "$HOME/spacehound-reports"
 spacehound scan "$HOME/Downloads" --output "$HOME/spacehound-reports/baseline.snapshot"
 ```
 
-在临时样例目录中一键验证扫描功能，而不使用个人文件：
+在仓库根目录运行以下命令，可在独立临时目录创建已知大小的文件并验证当前 CLI 的真实扫描结果；无需提供个人目录，结束后自动清理：
 
 ```sh
-bash scripts/smoke_scan.sh
+python3 scripts/smoke_current_head_ci_recovery.py
 ```
 
-该脚本需要 Bash 和 Python 3，会自动编译程序、创建并扫描临时文件、核对结果和源文件未被改动，然后清理临时目录。
+该脚本需要 Python 3、稳定版 Rust 和 Cargo，会自动编译程序，核对文件大小、目录总占用和空目录结果，然后清理临时目录。若只想手动扫描自己的目录，可运行 `cargo run --locked -- scan "$HOME/Downloads"`；该命令只读取文件和目录。
 
 如果安装后仍提示找不到 `spacehound`，检查 Cargo 可执行文件目录（默认是 `$HOME/.cargo/bin`）是否已加入 `PATH`，并重新打开终端。也可继续使用 `cargo run --locked -- ...` 在仓库根目录运行。
 
