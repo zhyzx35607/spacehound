@@ -1,4 +1,4 @@
-use crate::snapshots::Snapshot;
+use crate::snapshots::{validate_snapshot_paths, Snapshot};
 use crate::FileEntry;
 use std::collections::{BTreeMap, BTreeSet};
 use std::io;
@@ -56,6 +56,9 @@ pub fn compare(old: &Snapshot, new: &Snapshot) -> io::Result<GrowthReport> {
             "两个快照对应的扫描根目录范围不同，无法可靠比较；新增、删除和大小变化均不可判定",
         ));
     }
+
+    validate_snapshot_paths(old)?;
+    validate_snapshot_paths(new)?;
 
     let old_files = file_sizes(old)?;
     let new_files = file_sizes(new)?;
@@ -514,5 +517,31 @@ mod tests {
             error.to_string(),
             "两个快照对应的扫描根目录范围不同，无法可靠比较；新增、删除和大小变化均不可判定"
         );
+    }
+
+    #[test]
+    fn refuses_paths_that_escape_the_snapshot_root() {
+        let mut invalid = snapshot(Vec::new());
+        invalid.directories.push(PathBuf::from("/scan/../outside"));
+
+        let error = compare(&snapshot(Vec::new()), &invalid).unwrap_err();
+
+        assert_eq!(error.kind(), std::io::ErrorKind::InvalidData);
+    }
+
+    #[test]
+    fn reports_no_changes_for_identical_snapshots() {
+        let current = snapshot(vec![entry("/scan/file.bin", 12)]);
+
+        let report = compare(&current, &current).unwrap();
+
+        assert_eq!(report.old_total_bytes, 12);
+        assert_eq!(report.current_total_bytes, 12);
+        assert_eq!(report.total_delta, 0);
+        assert!(report.directories.is_empty());
+        assert!(report.added_files.is_empty());
+        assert!(report.removed_files.is_empty());
+        assert!(report.resized_files.is_empty());
+        assert!(report.file_changes.is_empty());
     }
 }

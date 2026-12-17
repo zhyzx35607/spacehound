@@ -344,7 +344,7 @@ fn validate_name(name: &str) -> io::Result<()> {
     Ok(())
 }
 
-fn validate_snapshot_paths(snapshot: &Snapshot) -> io::Result<()> {
+pub(crate) fn validate_snapshot_paths(snapshot: &Snapshot) -> io::Result<()> {
     if !snapshot.root.is_absolute() {
         return Err(invalid_snapshot("快照扫描根目录必须是绝对路径"));
     }
@@ -355,6 +355,12 @@ fn validate_snapshot_paths(snapshot: &Snapshot) -> io::Result<()> {
     {
         if !path.is_absolute() || !path.starts_with(&snapshot.root) {
             return Err(invalid_snapshot("快照目录路径不在扫描根目录内"));
+        }
+        if path != &snapshot.root {
+            let relative = path
+                .strip_prefix(&snapshot.root)
+                .map_err(|_| invalid_snapshot("快照目录路径不在扫描根目录内"))?;
+            validate_relative_path(relative)?;
         }
     }
     let mut file_paths = std::collections::HashSet::new();

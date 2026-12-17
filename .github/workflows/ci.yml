@@ -133,6 +133,8 @@ jobs:
         run: bash scripts/smoke_scan_comparison.sh
       - name: 具名扫描快照列表与目录变化实跑
         run: bash scripts/smoke_scan_snapshot_diff.sh --binary target/debug/spacehound
+      - name: 目录快照差异实跑
+        run: bash scripts/smoke_directory_snapshot_diff.sh --binary target/debug/spacehound
       - name: 扫描增长比较端到端实跑
         run: bash scripts/smoke_scan_growth.sh --output artifacts/scan-growth
       - name: 上传扫描增长比较证据
