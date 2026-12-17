@@ -16,17 +16,17 @@ from playwright.sync_api import sync_playwright
 REPOSITORY_ROOT = Path(__file__).resolve().parents[1]
 EXPECTED_EXTENSIONS = [
     (".mp4", 3, 70, 55.56),
-    (".bin", 1, 26, 20.63),
+    (".zip", 1, 26, 20.63),
     (".png", 1, 15, 11.90),
     (".txt", 1, 10, 7.94),
     ("[无扩展名]", 1, 5, 3.97),
 ]
 EXPECTED_CATEGORIES = [
     ("视频", 3, 70, 55.56),
-    ("其他", 3, 41, 32.54),
+    ("压缩包", 1, 26, 20.63),
     ("图片", 1, 15, 11.90),
+    ("其他", 2, 15, 11.90),
     ("音频", 0, 0, 0.0),
-    ("压缩包", 0, 0, 0.0),
 ]
 
 
@@ -130,7 +130,7 @@ def submit_type_filter(page, path: str, min_size: int, extension: str = "") -> N
         page.get_by_role("button", name="筛选", exact=True).click()
 
 
-def verify_cli(root: Path, files: dict[str, Path]) -> None:
+def verify_cli(root: Path, files: dict[str, Path]) -> list[tuple[str, int]]:
     output = run_cli("types", str(root))
     assert "扫描到 7 个文件，总占用 126 B（126 字节）" in output, output
     assert extension_rows(output) == EXPECTED_EXTENSIONS, output
@@ -146,7 +146,8 @@ def verify_cli(root: Path, files: dict[str, Path]) -> None:
         (files["text"], 10),
         (files["extensionless"], 5),
     ]
-    assert extension_file_rows(file_output) == [
+    cli_file_rows = extension_file_rows(file_output)
+    assert cli_file_rows == [
         (str(path), size) for path, size in expected_files
     ], file_output
     assert "[无扩展名]" in file_output, file_output
@@ -160,9 +161,15 @@ def verify_cli(root: Path, files: dict[str, Path]) -> None:
         (str(files["extensionless"]), 5)
     ], extensionless_output
     print("[通过] CLI 中文路径、大小写扩展合并、分类汇总及降序/路径次序")
+    return cli_file_rows
 
 
-def verify_browser(root: Path, scratch: Path, screenshot_path: Path) -> None:
+def verify_browser(
+    root: Path,
+    scratch: Path,
+    screenshot_path: Path,
+    cli_file_rows: list[tuple[str, int]],
+) -> None:
     host, port = available_address()
     address = (host, port)
     server_log_path = scratch / "web-server.log"
@@ -231,15 +238,17 @@ def verify_browser(root: Path, scratch: Path, screenshot_path: Path) -> None:
                     "rows => rows.map(row => [Number(row.dataset.size), row.querySelector('.path').innerText])"
                 )
             ]
-            assert file_rows == [
-                (30, str(root / "媒体" / "最大.MP4")),
-                (20, str(root / "媒体" / "乙" / "同尺寸.mp4")),
-                (20, str(root / "媒体" / "甲" / "同尺寸.mp4")),
-            ], file_rows
+            cli_video_rows = [
+                (size, path)
+                for path, size in cli_file_rows
+                if Path(path).suffix.lower() == ".mp4"
+            ]
+            assert file_rows == cli_video_rows, (file_rows, cli_video_rows)
             assert file_rows[0][0] == 30, file_rows
             assert all("扫描后新增.MP4" not in path for _, path in file_rows)
             assert len(requests) == requests_after_load, requests
             added_file.unlink()
+            assert not added_file.exists()
 
             directory_link = video_category.locator(
                 ".type-directory-table .location-link"
@@ -266,7 +275,7 @@ def verify_browser(root: Path, scratch: Path, screenshot_path: Path) -> None:
             assert filtered_totals(page) == (2, 56)
             assert visible_rows(page) == [
                 (".mp4", 1, 30, 53.57),
-                (".bin", 1, 26, 46.43),
+                (".zip", 1, 26, 46.43),
             ]
 
             submit_type_filter(page, "媒体", 20)
@@ -404,7 +413,7 @@ def create_fixture(root: Path) -> dict[str, Path]:
         "tie_b": root / "媒体" / "乙" / "同尺寸.mp4",
         "image": root / "图片" / "旅行.png",
         "text": root / "文档" / "说明.txt",
-        "bundle": root / "文档" / "压缩包.bin",
+        "bundle": root / "文档" / "压缩包.zip",
         "extensionless": root / "无扩展名",
     }
     sizes = {
@@ -460,6 +469,17 @@ def verify_large_file_listing(scratch: Path) -> None:
     print("[通过] KiB 文件的精确字节数与中文最大文件清单")
 
 
+def verify_fixture_contents(
+    files: dict[str, Path], original_contents: dict[Path, bytes]
+) -> None:
+    for path in files.values():
+        assert path.is_file(), f"fixture file is missing: {path}"
+        assert path.read_bytes() == original_contents[path], (
+            f"fixture contents changed: {path}"
+        )
+    print("[通过] CLI 与网页扫描后所有样例文件内容保持不变")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="真实扫描并核对文件类型占用 CLI 与网页结果。")
     parser.add_argument(
@@ -473,12 +493,14 @@ def main() -> None:
         root = scratch / "中文扫描 样例"
         root.mkdir()
         files = create_fixture(root)
-        verify_cli(root, files)
+        original_contents = {path: path.read_bytes() for path in files.values()}
+        cli_file_rows = verify_cli(root, files)
         verify_large_file_listing(scratch)
         verify_link_accounting(scratch)
         screenshot_path = (args.截图 or scratch / "filetype-usage-expanded.png").resolve()
         screenshot_path.parent.mkdir(parents=True, exist_ok=True)
-        verify_browser(root, scratch, screenshot_path)
+        verify_browser(root, scratch, screenshot_path, cli_file_rows)
+        verify_fixture_contents(files, original_contents)
     print("文件类型占用冒烟检查全部通过。")
 
 

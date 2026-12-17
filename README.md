@@ -398,16 +398,16 @@ CSV 适合在表格软件中筛选和整理，Markdown 适合嵌入文档或代�
 
 ### 文件类型报告与 CSV 导出
 
-`types` 递归汇总文件数量、逻辑大小及占比，默认显示扩展名汇总、常见类别和直属目录分布。`--files` 展开全部文件清单，`--extension` 只查看指定扩展名及其完整清单。以下命令使用仓库自带样例；首次运行时 Cargo 会下载依赖并编译程序：
+`types` 递归汇总文件数量、逻辑大小及占比，默认显示扩展名汇总、常见类别和直属目录分布。`--files` 展开全部文件清单，`--extension` 只查看指定扩展名及其完整清单。以下命令在仓库根目录依次运行，展示一次扫描、按占用排序的扩展名排行，以及 `.mp4` 组的完整文件清单。`types` 命令会各自重新扫描目录。首次运行时 Cargo 会下载依赖并编译程序：
 
 ```sh
-cargo run --locked -- types examples/filetypes
-cargo run --locked -- types examples/filetypes --files
-cargo run --locked -- types examples/filetypes --extension .mp4
+cargo run --locked -- scan examples/filetypes
+cargo run --locked -- types examples/filetypes --sort size
+cargo run --locked -- types examples/filetypes --extension MP4
 cargo run --locked -- types examples/filetypes --extension '[无扩展名]'
 ```
 
-路径也可写成 `--path examples/filetypes`。`--format table|csv` 选择终端输出格式，`--sort size|extension` 分别按占用或扩展名排序；`--files` 展开所有扩展名的文件清单，`--extension` 则仅查看指定扩展名及其清单。扩展名筛选不区分大小写，可省略前导点，也支持 `.tar.gz` 和 `[无扩展名]`。分类只依据文件名扩展名，不读取内容猜测格式；`.JPG` 归一化为 `.jpg`，无扩展名记为 `[无扩展名]`。扩展名默认按占用降序排列，组内文件按大小降序、路径升序排列。CLI 的占比以扫描文件逻辑总量为基数，`--extension` 不改变分母。
+路径也可写成 `--path examples/filetypes`。`--format table|csv` 选择终端输出格式，`--sort size|extension` 分别按占用或扩展名排序；`--files` 展开所有扩展名的文件清单，`--extension` 则仅查看指定扩展名及其清单。扩展名筛选不区分大小写，可省略前导点，也支持 `.tar.gz` 和 `[无扩展名]`。分类只依据文件名扩展名，不读取内容猜测格式；`.JPG` 归一化为 `.jpg`，无扩展名记为 `[无扩展名]`。扩展名默认按占用降序排列，组内文件按大小降序、路径升序排列。CLI 中每个扩展名的占比等于该组逻辑字节数除以本次扫描所有文件的逻辑字节总数。`--extension` 只筛选显示内容，不改变这个分母。
 
 一键导出汇总及对应的完整文件清单：
 
@@ -433,13 +433,20 @@ bash scripts/smoke_file_type_report.sh
 
 脚本自动编译程序、创建临时样例，并核对 CLI 扫描、分类汇总、文件清单及 CSV 导出。网页 CSV 的 HTTP 路由由 `tests/web_smoke.rs` 集成测试覆盖。脚本在退出时清理临时目录。
 
-同时验证 CLI 扩展名筛选、排序与 CSV 导出，以及真实浏览器中的扩展名/路径/大小筛选、明细排序和 CSV 下载，可运行以下冒烟脚本（需要 Bash、Cargo、Python 3、Python Playwright 包及其匹配的 Chromium）：
+同时验证 CLI 扩展名筛选、排序与 CSV 导出，以及真实浏览器中的扩展名/路径/大小筛选、明细排序和 CSV 下载，可运行以下冒烟脚本。它需要 Bash、Cargo、Python 3、Python Playwright 包及 Playwright 对应版本的 Chromium。若尚未安装 Python 浏览器依赖，可先运行：
 
 ```sh
+python3 -m pip install playwright
+python3 -m playwright install chromium
 bash scripts/smoke_extension_usage.sh
 ```
 
-脚本在 `$TMPDIR`（未设置时使用 `/tmp`）中隔离构建程序，创建真实临时文件，并在结束前确认源文件 SHA-256、大小和修改时间均未变化；临时文件和构建产物会自动清理。网页测试还会检查浏览器错误。若要保留网页展开截图，可直接运行 `python3 scripts/smoke_filetype_usage.py --截图 ./文件类型展开.png`。
+`scripts/smoke_extension_usage.sh` 在 `$TMPDIR`（未设置时使用 `/tmp`）中隔离构建程序，创建真实临时文件，并在结束前确认源文件 SHA-256、大小和修改时间均未变化；临时文件和构建产物会自动清理。该脚本还会调用 `scripts/smoke_filetype_usage.py`，用无头 Chromium 检查类型展开、路径与大小筛选、CSV 下载及浏览器错误。也可直接运行 Python 脚本执行 CLI 和浏览器检查；如需保留网页展开截图，将其保存到指定路径：
+
+```sh
+python3 scripts/smoke_filetype_usage.py
+python3 scripts/smoke_filetype_usage.py --截图 ./文件类型展开.png
+```
 
 ### 浏览目录树
 

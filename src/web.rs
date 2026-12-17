@@ -2692,8 +2692,11 @@ fn render_extension_usage(
 }
 
 fn render_file_types(html: &mut String, report: &ScanReport, files: &[crate::FileEntry]) {
-    html.push_str("<section><h2>文件类型占用</h2><p class=\"muted\">统计扫描到的普通文件逻辑大小；目录内符号链接不跟随，硬链接的多个路径按路径分别计入，因此结果不等同实际物理块占用。与上方扩展名清单使用相同的路径与最小大小筛选结果。展开类型查看目录分布、占用较大的文件和扩展名明细；目录分布按直属文件与各直属子目录互斥归类。</p>");
+    html.push_str("<section><h2>文件类型占用</h2><p class=\"muted\">统计扫描到的普通文件逻辑大小；目录内符号链接不跟随，硬链接的多个路径按路径分别计入，因此结果不等同实际物理块占用。与上方扩展名清单使用相同的路径与最小大小筛选结果。点击类型可展开目录分布、占用较大的文件和扩展名明细，再次点击可收起详情并返回类型排行；目录分布按直属文件与各直属子目录互斥归类。</p>");
     let categories = filetype_usage::summarize_files(report, files);
+    if categories.is_empty() {
+        html.push_str("<p class=\"muted\">没有符合筛选条件的文件类型。</p>");
+    }
     for category in &categories {
         render_file_type_category(html, category, report, files);
     }
