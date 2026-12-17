@@ -131,36 +131,37 @@ bash scripts/smoke_scan.sh
 
 ### 快速演示
 
-在仓库根目录运行以下命令。示例安装当前仓库版本，创建一个临时扫描目录，分别保存 JSON 快照和供网页选择的具名快照，并比较前后变化：
+在仓库根目录运行以下命令。示例先扫描并保存基线，再修改现有文件、删除旧文件并新增文件，随后再次扫描同一目录。最后先查看按增长量排列的目录比较结果，再导出按文件变化量绝对值从大到小排列的 CSV 清单：
 
 ```sh
 cargo install --path . --locked
 demo_dir=$(mktemp -d)
-mkdir -p "$demo_dir/data"
-dd if=/dev/zero of="$demo_dir/data/baseline.bin" bs=1024 count=64
-spacehound scan "$demo_dir/data" --output "$demo_dir/before.json"
+mkdir -p "$demo_dir/data/日志" "$demo_dir/data/归档"
+dd if=/dev/zero of="$demo_dir/data/日志/应用.log" bs=1048576 count=1
+dd if=/dev/zero of="$demo_dir/data/归档/旧文件.bin" bs=1048576 count=2
 spacehound snapshot "$demo_dir/data" --name before
-dd if=/dev/zero of="$demo_dir/data/added.bin" bs=1024 count=64
-spacehound scan "$demo_dir/data" --output "$demo_dir/after.json"
+
+dd if=/dev/zero bs=1048576 count=4 >> "$demo_dir/data/日志/应用.log"
+rm "$demo_dir/data/归档/旧文件.bin"
+mkdir -p "$demo_dir/data/缓存/构建"
+dd if=/dev/zero of="$demo_dir/data/缓存/构建/新包.bin" bs=1048576 count=8
 spacehound snapshot "$demo_dir/data" --name current
-spacehound compare "$demo_dir/before.json" "$demo_dir/after.json" --format table
+
+spacehound compare before current --root "$demo_dir/data"
+spacehound compare before current --root "$demo_dir/data" --format csv --output "$demo_dir/changes.csv"
 ```
 
-`dd` 命令各创建一个 64 KiB（64 × 1024 字节）文件。`.json` 扩展名使 `scan --output` 保存 JSON 格式快照；JSON 快照和其他显式指定的快照文件都必须位于扫描目录之外。`snapshot --name` 则保存网页具名快照，供网页中的“之前”和“当前”选择器使用。`compare` 的第一个参数是旧快照，第二个参数可以是新快照，也可以是要实时扫描的目录；两份比较数据必须对应同一个扫描根目录。以下示例将两份 JSON 快照比较并输出为表格，也可选择其他输出格式：
+`dd` 命令创建 1 MiB 和 2 MiB 的基线文件；第二次扫描前，日志增加 4 MiB，旧文件被删除，并新增 8 MiB 文件。因此总占用从 3 MiB 增至 13 MiB，净增 10 MiB。`snapshot --name` 会扫描指定目录并保存具名快照，两个快照都对应同一个扫描根目录。比较表先列出增长最多的目录，再列出缩减目录；CSV 则列出新增、删除和大小变化的文件，并按变化量绝对值从大到小排列。CSV 写在扫描目录之外，不会被计入扫描结果。
 
 ```sh
-spacehound compare "$demo_dir/before.json" "$demo_dir/after.json" --format table
-spacehound compare "$demo_dir/before.json" "$demo_dir/after.json" --format json
-spacehound compare "$demo_dir/before.json" "$demo_dir/after.json" --format csv --output "$demo_dir/changes.csv"
+spacehound compare before current --root "$demo_dir/data" --format json
 ```
 
-也可直接按扫描目录和具名快照名称比较，不必查找快照文件路径：
+`--root` 指定保存具名快照的扫描目录；此时 `compare` 的前两个参数分别是较早和较新的快照名称。完成演示后，可删除临时目录：
 
 ```sh
-spacehound compare before current --root "$demo_dir/data" --format table
+rm -rf "$demo_dir"
 ```
-
-`--root` 指定保存具名快照的扫描目录；此时 `compare` 的前两个参数分别是较早和较新的快照名称。
 
 `--format` 支持 `table`、`json` 和 `csv`；省略时默认显示表格。指定 `--format` 而不指定 `--output` 时，所选格式输出到终端；两者都指定时，所选格式写入文件。仅指定 `--output` 而省略 `--format` 时，表格仍显示在终端，文件中导出 CSV。网页中的大文件和文件年龄清单提供 CSV 下载；重复文件清单提供 CSV 和 Markdown 下载；快照比较提供 CSV 和 JSON 变化清单。
 
