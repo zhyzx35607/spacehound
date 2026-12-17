@@ -147,6 +147,7 @@ mkdir -p "$demo_dir/data/缓存/构建"
 dd if=/dev/zero of="$demo_dir/data/缓存/构建/新包.bin" bs=1048576 count=8
 spacehound snapshot "$demo_dir/data" --name current
 
+spacehound snapshots "$demo_dir/data"
 spacehound compare before current --root "$demo_dir/data"
 spacehound compare before current --root "$demo_dir/data" --format csv --output "$demo_dir/changes.csv"
 ```
@@ -164,6 +165,12 @@ rm -rf "$demo_dir"
 ```
 
 `--format` 支持 `table`、`json` 和 `csv`；省略时默认显示表格。指定 `--format` 而不指定 `--output` 时，所选格式输出到终端；两者都指定时，所选格式写入文件。仅指定 `--output` 而省略 `--format` 时，表格仍显示在终端，文件中导出 CSV。网页中的大文件和文件年龄清单提供 CSV 下载；重复文件清单提供 CSV 和 Markdown 下载；快照比较提供 CSV 和 JSON 变化清单。
+
+可用以下端到端脚本验证具名快照保存、列表以及目录增减。脚本会在 `$TMPDIR` 创建真实临时文件，运行两次扫描并核对 CLI 中的目录变化：
+
+```sh
+bash scripts/smoke_scan_snapshot_diff.sh
+```
 
 为目录保存具名快照。快照存放在扫描目录旁的 Spacehound 隐藏目录中：
 
