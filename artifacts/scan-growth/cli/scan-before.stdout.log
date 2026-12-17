@@ -1,44 +1,49 @@
-Spacehound 扫描结果：/data/factory-tmp/auto-20261218-spacehound-scan-growth-comparison/spacehound-growth-fixture.tpyWKP/扫描目录
-总占用 9.0 MiB · 5 个文件 · 4 个目录
+Spacehound 扫描结果：/data/factory-tmp/auto-20261217-spacehound-current-head-ci-repair/spacehound-growth-fixture.embYr4/扫描目录
+总占用 13.0 MiB · 6 个文件 · 5 个目录
 
 目录占用排行：
-     9.0 MiB  /data/factory-tmp/auto-20261218-spacehound-scan-growth-comparison/spacehound-growth-fixture.tpyWKP/扫描目录
-     6.0 MiB  /data/factory-tmp/auto-20261218-spacehound-scan-growth-comparison/spacehound-growth-fixture.tpyWKP/扫描目录/硬链接
-     2.0 MiB  /data/factory-tmp/auto-20261218-spacehound-scan-growth-comparison/spacehound-growth-fixture.tpyWKP/扫描目录/归档
-     1.0 MiB  /data/factory-tmp/auto-20261218-spacehound-scan-growth-comparison/spacehound-growth-fixture.tpyWKP/扫描目录/日志
+    13.0 MiB  /data/factory-tmp/auto-20261217-spacehound-current-head-ci-repair/spacehound-growth-fixture.embYr4/扫描目录
+     6.0 MiB  /data/factory-tmp/auto-20261217-spacehound-current-head-ci-repair/spacehound-growth-fixture.embYr4/扫描目录/硬链接
+     4.0 MiB  /data/factory-tmp/auto-20261217-spacehound-current-head-ci-repair/spacehound-growth-fixture.embYr4/扫描目录/报告
+     2.0 MiB  /data/factory-tmp/auto-20261217-spacehound-current-head-ci-repair/spacehound-growth-fixture.embYr4/扫描目录/归档
+     1.0 MiB  /data/factory-tmp/auto-20261217-spacehound-current-head-ci-repair/spacehound-growth-fixture.embYr4/扫描目录/日志
 
 目录实际分配空间排行（子树内按文件身份去重；不代表删除后可释放空间）：
-     5.0 MiB  /data/factory-tmp/auto-20261218-spacehound-scan-growth-comparison/spacehound-growth-fixture.tpyWKP/扫描目录
-     2.0 MiB  /data/factory-tmp/auto-20261218-spacehound-scan-growth-comparison/spacehound-growth-fixture.tpyWKP/扫描目录/归档
-     2.0 MiB  /data/factory-tmp/auto-20261218-spacehound-scan-growth-comparison/spacehound-growth-fixture.tpyWKP/扫描目录/硬链接
-     1.0 MiB  /data/factory-tmp/auto-20261218-spacehound-scan-growth-comparison/spacehound-growth-fixture.tpyWKP/扫描目录/日志
+     9.0 MiB  /data/factory-tmp/auto-20261217-spacehound-current-head-ci-repair/spacehound-growth-fixture.embYr4/扫描目录
+     4.0 MiB  /data/factory-tmp/auto-20261217-spacehound-current-head-ci-repair/spacehound-growth-fixture.embYr4/扫描目录/报告
+     2.0 MiB  /data/factory-tmp/auto-20261217-spacehound-current-head-ci-repair/spacehound-growth-fixture.embYr4/扫描目录/归档
+     2.0 MiB  /data/factory-tmp/auto-20261217-spacehound-current-head-ci-repair/spacehound-growth-fixture.embYr4/扫描目录/硬链接
+     1.0 MiB  /data/factory-tmp/auto-20261217-spacehound-current-head-ci-repair/spacehound-growth-fixture.embYr4/扫描目录/日志
 
 硬链接共享占用（按文件身份识别）：
   本次扫描范围内发现 1 组：
   共享数据实际占用（同一文件对象只计一次）：2.0 MiB（2097152 字节） · 扫描内找到 3 个路径 · 系统报告链接数：3
-    /data/factory-tmp/auto-20261218-spacehound-scan-growth-comparison/spacehound-growth-fixture.tpyWKP/扫描目录/硬链接/别名一.bin
-    /data/factory-tmp/auto-20261218-spacehound-scan-growth-comparison/spacehound-growth-fixture.tpyWKP/扫描目录/硬链接/别名二.bin
-    /data/factory-tmp/auto-20261218-spacehound-scan-growth-comparison/spacehound-growth-fixture.tpyWKP/扫描目录/硬链接/数据.bin
+    /data/factory-tmp/auto-20261217-spacehound-current-head-ci-repair/spacehound-growth-fixture.embYr4/扫描目录/硬链接/别名一.bin
+    /data/factory-tmp/auto-20261217-spacehound-current-head-ci-repair/spacehound-growth-fixture.embYr4/扫描目录/硬链接/别名二.bin
+    /data/factory-tmp/auto-20261217-spacehound-current-head-ci-repair/spacehound-growth-fixture.embYr4/扫描目录/硬链接/数据.bin
   删除其中一个路径通常不会释放共享数据块；本报告不预测可回收空间，也不会删除文件。
 
 大文件排行：
-     2.0 MiB  /data/factory-tmp/auto-20261218-spacehound-scan-growth-comparison/spacehound-growth-fixture.tpyWKP/扫描目录/归档/旧文件.bin
-     2.0 MiB  /data/factory-tmp/auto-20261218-spacehound-scan-growth-comparison/spacehound-growth-fixture.tpyWKP/扫描目录/硬链接/别名一.bin
-     2.0 MiB  /data/factory-tmp/auto-20261218-spacehound-scan-growth-comparison/spacehound-growth-fixture.tpyWKP/扫描目录/硬链接/别名二.bin
-     2.0 MiB  /data/factory-tmp/auto-20261218-spacehound-scan-growth-comparison/spacehound-growth-fixture.tpyWKP/扫描目录/硬链接/数据.bin
-     1.0 MiB  /data/factory-tmp/auto-20261218-spacehound-scan-growth-comparison/spacehound-growth-fixture.tpyWKP/扫描目录/日志/应用.log
+     4.0 MiB  /data/factory-tmp/auto-20261217-spacehound-current-head-ci-repair/spacehound-growth-fixture.embYr4/扫描目录/报告/缩小.bin
+     2.0 MiB  /data/factory-tmp/auto-20261217-spacehound-current-head-ci-repair/spacehound-growth-fixture.embYr4/扫描目录/归档/旧文件.bin
+     2.0 MiB  /data/factory-tmp/auto-20261217-spacehound-current-head-ci-repair/spacehound-growth-fixture.embYr4/扫描目录/硬链接/别名一.bin
+     2.0 MiB  /data/factory-tmp/auto-20261217-spacehound-current-head-ci-repair/spacehound-growth-fixture.embYr4/扫描目录/硬链接/别名二.bin
+     2.0 MiB  /data/factory-tmp/auto-20261217-spacehound-current-head-ci-repair/spacehound-growth-fixture.embYr4/扫描目录/硬链接/数据.bin
+     1.0 MiB  /data/factory-tmp/auto-20261217-spacehound-current-head-ci-repair/spacehound-growth-fixture.embYr4/扫描目录/日志/应用.log
 
 文件类型汇总（按占用从高到低）：
-  其他          5 个文件     9.0 MiB  100.0%
-    .bin                4 个文件     8.0 MiB   88.9%
-    .log                1 个文件     1.0 MiB   11.1%
+  其他          6 个文件    13.0 MiB  100.0%
+    .bin                5 个文件    12.0 MiB   92.3%
+    .log                1 个文件     1.0 MiB    7.7%
   视频          0 个文件         0 B    0.0%
   图片          0 个文件         0 B    0.0%
   音频          0 个文件         0 B    0.0%
   压缩包         0 个文件         0 B    0.0%
 
+使用 `spacehound scan <路径> --files` 查看全部文件清单，或使用 `spacehound types <路径> --extension .jpg` 查看指定扩展名。
+
 重复文件：1 组，可释放空间 0 B
-运行 `spacehound duplicates /data/factory-tmp/auto-20261218-spacehound-scan-growth-comparison/spacehound-growth-fixture.tpyWKP/扫描目录` 查看详情。
+运行 `spacehound duplicates /data/factory-tmp/auto-20261217-spacehound-current-head-ci-repair/spacehound-growth-fixture.embYr4/扫描目录` 查看详情。
 
 空目录：
   （没有找到空目录）
