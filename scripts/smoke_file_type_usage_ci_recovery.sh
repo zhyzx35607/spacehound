@@ -2,7 +2,9 @@
 set -euo pipefail
 
 repository_root=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd -P)
-temporary_root=$(mktemp -d "${TMPDIR:-/tmp}/spacehound-file-type-usage-recovery.XXXXXX")
+TMPDIR=$(CDPATH='' cd -- "${TMPDIR:-/tmp}" && pwd -P)
+export TMPDIR
+temporary_root=$(mktemp -d "$TMPDIR/spacehound-file-type-usage-recovery.XXXXXX")
 trap 'rm -rf -- "$temporary_root"' EXIT
 
 binary=

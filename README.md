@@ -486,13 +486,15 @@ python3 scripts/smoke_filetype_usage.py
 python3 scripts/smoke_filetype_usage.py --截图 ./文件类型展开.png
 ```
 
-CI 的文件类型用量恢复回归会在 `$TMPDIR` 中创建一组简体中文路径的真实文件，通过 `types` CLI 重新扫描并核对扩展名、文件数、逻辑字节数及占比；构建产物和样例会自动清理。可单独复现：
+官方历史失败运行在 `scripts/smoke_filetype_usage.py` 读取下载 CSV 的“统计行”列时抛出 `KeyError`。当时网页“下载文件清单 CSV”指向通用 `/type-files.csv` 路由，返回表头缺少该列。专用 `/types-files.csv` 路由及网页入口修复已包含在本任务基线中，按当前筛选条件生成扩展名汇总行和文件行。运行 `bash scripts/smoke_extension_usage.sh` 可验证真实 CLI 扫描、网页筛选及 CSV 下载。[官方失败日志](https://github.com/zhyzx35607/spacehound/actions/runs/50054664430/job/154309663797)
+
+本次补充独立的文件类型用量恢复回归脚本，在 `$TMPDIR` 中创建简体中文路径的真实文件，通过 `types` CLI 重新扫描，并严格核对 CSV 的 UTF-8 BOM、扫描范围、扩展名、文件数、逻辑字节数及占比。本次也修复了脚本保留原始临时路径导致扫描范围误判的问题，在构建和扫描前规范化 `$TMPDIR`，支持符号链接、含 `..` 的路径和相对路径。构建产物和样例会自动清理。可单独复现：
 
 ```sh
 bash scripts/smoke_file_type_usage_ci_recovery.sh
 ```
 
-此前网页“下载文件清单 CSV”使用了通用筛选文件清单路由，返回内容缺少文件类型汇总行，导致浏览器实跑断言失败。当前网页改用专用 `/types-files.csv` 路由，以同一筛选结果生成扩展名汇总行和文件行。运行 `bash scripts/smoke_extension_usage.sh` 可复现原 CI 场景，验证真实 CLI 扫描、网页筛选与 CSV 下载；CI 另运行上述临时目录回归脚本，独立核对 CLI 汇总中的扩展名、文件数、逻辑字节数和占比。
+预期扫描到 4 个文件、共 125 字节，其中大小写不同的 `.MP4` 和 `.mp4` 合并为 2 个文件、100 字节、80.00%，`.txt` 为 1 个文件、20 字节、16.00%，无扩展名为 1 个文件、5 字节、4.00%。全部匹配时输出“通过：真实临时目录扫描的扩展名、文件数、逻辑字节数和占比均符合预期”。CI 在原有文件类型用量实跑之后运行这一独立回归。
 
 ### 浏览目录树
 
