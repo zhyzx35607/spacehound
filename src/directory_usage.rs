@@ -1,7 +1,7 @@
 use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 
-use crate::ScanReport;
+use crate::{FileEntry, ScanReport};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum SortBy {
@@ -115,6 +115,27 @@ pub fn rank(report: &ScanReport, limit: usize) -> Vec<DirectoryUsage> {
     rows
 }
 
+/// Rank scanned files by logical size and return at most `limit` entries.
+///
+/// This uses the complete `report.files` inventory rather than the scanner's
+/// precomputed `report.largest_files` preview, which is capped independently.
+/// Equal-sized files are ordered by path, and a zero limit returns no entries.
+pub fn rank_files(report: &ScanReport, limit: usize) -> Vec<&FileEntry> {
+    if limit == 0 {
+        return Vec::new();
+    }
+
+    let mut files = report.files.iter().collect::<Vec<_>>();
+    files.sort_by(|left, right| {
+        right
+            .size
+            .cmp(&left.size)
+            .then_with(|| left.path.cmp(&right.path))
+    });
+    files.truncate(limit);
+    files
+}
+
 fn directory_file_counts(report: &ScanReport) -> HashMap<PathBuf, u64> {
     let mut file_counts = HashMap::<PathBuf, u64>::new();
     for directory in &report.directories {
@@ -209,7 +230,7 @@ mod tests {
 
     use crate::{FileEntry, ScanReport};
 
-    use super::{rank, summarize, to_csv, to_markdown, DirectoryUsage, SortBy};
+    use super::{rank, rank_files, summarize, to_csv, to_markdown, DirectoryUsage, SortBy};
 
     fn report() -> ScanReport {
         let root = PathBuf::from("/scan");
@@ -370,6 +391,52 @@ mod tests {
                 files: 0,
                 bytes: 0,
             }]
+        );
+    }
+
+    #[test]
+    fn ranks_files_by_size_then_path_and_honors_limit() {
+        let fixture = report();
+        assert_eq!(
+            rank_files(&fixture, 3)
+                .iter()
+                .map(|file| (file.path.as_path(), file.size))
+                .collect::<Vec<_>>(),
+            vec![
+                (Path::new("/scan/alpha/deep/d.txt"), 8),
+                (Path::new("/scan/alpha/a.txt"), 4),
+                (Path::new("/scan/root.txt"), 3),
+            ]
+        );
+        assert!(rank_files(&fixture, 0).is_empty());
+
+        let mut fixture = fixture;
+        fixture.files.push(FileEntry {
+            path: PathBuf::from("/scan/another-root.txt"),
+            size: 3,
+            allocated_size: None,
+            modified: SystemTime::UNIX_EPOCH,
+        });
+        assert_eq!(
+            rank_files(&fixture, 2)
+                .iter()
+                .map(|file| file.path.as_path())
+                .collect::<Vec<_>>(),
+            [
+                Path::new("/scan/alpha/deep/d.txt"),
+                Path::new("/scan/alpha/a.txt")
+            ]
+        );
+        assert_eq!(
+            rank_files(&fixture, 10)
+                .iter()
+                .filter(|file| file.size == 3)
+                .map(|file| file.path.as_path())
+                .collect::<Vec<_>>(),
+            [
+                Path::new("/scan/another-root.txt"),
+                Path::new("/scan/root.txt")
+            ]
         );
     }
 

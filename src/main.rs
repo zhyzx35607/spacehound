@@ -229,7 +229,7 @@ enum Command {
         /// 无 --limit 时同级目录按占用大小从大到小或按路径排序
         #[arg(long = "sort-by", value_enum, default_value_t = DirectoryUsageSortBy::Size, value_name = "方式")]
         sort_by: DirectoryUsageSortBy,
-        /// 最多显示或导出按累计占用排序的此数量目录；指定后对所有层级排行
+        /// 最多显示或导出此数量目录；指定后对所有层级排行，清理清单中的文件也使用此上限
         #[arg(
             short = 'n',
             long = "limit",
@@ -243,6 +243,9 @@ enum Command {
         /// 将报告写入指定文件；省略时输出到终端
         #[arg(short, long, value_name = "文件")]
         output: Option<PathBuf>,
+        /// 导出目录与文件排行清理清单（默认各前 10 项，最多 20 行）；.md/.markdown 为 Markdown，否则为 CSV；仅供人工核对，不会删除或移动
+        #[arg(long, value_name = "文件")]
+        cleaning_manifest: Option<PathBuf>,
     },
     /// 按内容查找重复文件并显示副本占用与可释放空间
     #[command(
@@ -795,9 +798,22 @@ fn main() -> Result<(), Box<dyn Error>> {
             limit,
             format,
             output,
+            cleaning_manifest,
             ..
         } => {
             let report = spacehound::scan(&path)?;
+            if let (Some(output), Some(cleaning_manifest)) = (&output, &cleaning_manifest) {
+                let report_path = output_path_outside_root(&report.root, output, "目录占用报告")?;
+                let manifest_path =
+                    output_path_outside_root(&report.root, cleaning_manifest, "清理清单")?;
+                if report_path == manifest_path {
+                    return Err(io::Error::new(
+                        io::ErrorKind::InvalidInput,
+                        "目录占用报告与清理清单不能使用同一个输出文件。",
+                    )
+                    .into());
+                }
+            }
             let sort = match sort_by {
                 DirectoryUsageSortBy::Size => spacehound::directory_usage::SortBy::Size,
                 DirectoryUsageSortBy::Path => spacehound::directory_usage::SortBy::Path,
@@ -834,6 +850,32 @@ fn main() -> Result<(), Box<dyn Error>> {
                 println!("目录占用报告已写入：{}", output.display());
             } else {
                 print!("{rendered}");
+            }
+            if let Some(cleaning_manifest) = cleaning_manifest {
+                let rank_limit = limit.unwrap_or(10);
+                let directories = spacehound::directory_usage::rank(&report, rank_limit);
+                let files = spacehound::directory_usage::rank_files(&report, rank_limit);
+                let (format, manifest) = match cleaning_manifest_format(&cleaning_manifest) {
+                    DirectoryUsageFormat::Csv => (
+                        "CSV",
+                        directory_usage_cleaning_manifest_csv(&directories, &files),
+                    ),
+                    DirectoryUsageFormat::Markdown => (
+                        "Markdown",
+                        directory_usage_cleaning_manifest_markdown(
+                            &report.root,
+                            &directories,
+                            &files,
+                        ),
+                    ),
+                };
+                let output = write_cleaning_manifest(&report.root, &cleaning_manifest, &manifest)?;
+                println!(
+                    "目录与文件排行清理清单已写入：{}（{} 格式；目录和文件各最多 {} 项；目录占用为累计值，不要与子目录或文件行重复相加；文件大小为逻辑大小；仅供人工核对，不会删除或移动）",
+                    output.display(),
+                    format,
+                    rank_limit,
+                );
             }
         }
         Command::Duplicates { path, output, .. } => {
@@ -2662,6 +2704,97 @@ fn candidate_manifest_format(path: &Path) -> ScanFormat {
         Some("md" | "markdown") => ScanFormat::Markdown,
         _ => ScanFormat::Csv,
     }
+}
+
+fn cleaning_manifest_format(path: &Path) -> DirectoryUsageFormat {
+    match path
+        .extension()
+        .and_then(|extension| extension.to_str())
+        .map(str::to_ascii_lowercase)
+        .as_deref()
+    {
+        Some("md" | "markdown") => DirectoryUsageFormat::Markdown,
+        _ => DirectoryUsageFormat::Csv,
+    }
+}
+
+fn directory_usage_cleaning_manifest_csv(
+    directories: &[spacehound::directory_usage::DirectoryUsage],
+    files: &[&spacehound::FileEntry],
+) -> String {
+    let mut csv = String::from("\u{feff}类型,路径,大小_字节\r\n");
+    for directory in directories {
+        push_cleaning_manifest_csv_row(
+            &mut csv,
+            &[
+                "目录（累计）".to_string(),
+                directory.path.display().to_string(),
+                directory.bytes.to_string(),
+            ],
+        );
+    }
+    for file in files {
+        push_cleaning_manifest_csv_row(
+            &mut csv,
+            &[
+                "文件（逻辑大小）".to_string(),
+                file.path.display().to_string(),
+                file.size.to_string(),
+            ],
+        );
+    }
+    csv
+}
+
+fn push_cleaning_manifest_csv_row(csv: &mut String, columns: &[String]) {
+    for (index, column) in columns.iter().enumerate() {
+        if index > 0 {
+            csv.push(',');
+        }
+        if column
+            .chars()
+            .any(|character| matches!(character, ',' | '"' | '\r' | '\n'))
+        {
+            csv.push('"');
+            csv.push_str(&column.replace('"', "\"\""));
+            csv.push('"');
+        } else {
+            csv.push_str(column);
+        }
+    }
+    csv.push_str("\r\n");
+}
+
+fn directory_usage_cleaning_manifest_markdown(
+    scan_root: &Path,
+    directories: &[spacehound::directory_usage::DirectoryUsage],
+    files: &[&spacehound::FileEntry],
+) -> String {
+    let mut markdown = format!(
+        "# 目录与文件排行清理清单\n\n扫描范围：{}\n\n目录大小为累计值，包含其子目录内容；请勿将父目录、子目录和文件行重复相加。文件大小为逻辑大小。\n\n| 类型 | 路径 | 大小（字节） |\n| --- | --- | ---: |\n",
+        cleaning_manifest_markdown_cell(&scan_root.display().to_string())
+    );
+    for directory in directories {
+        let _ = writeln!(
+            markdown,
+            "| 目录（累计） | {} | {} |",
+            cleaning_manifest_markdown_cell(&directory.path.display().to_string()),
+            directory.bytes
+        );
+    }
+    for file in files {
+        let _ = writeln!(
+            markdown,
+            "| 文件（逻辑大小） | {} | {} |",
+            cleaning_manifest_markdown_cell(&file.path.display().to_string()),
+            file.size
+        );
+    }
+    markdown
+}
+
+fn cleaning_manifest_markdown_cell(value: &str) -> String {
+    value.replace('|', "\\|").replace(['\r', '\n'], " ")
 }
 
 fn print_extension_usage(

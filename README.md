@@ -375,7 +375,7 @@ cargo test --all --locked
 
 删除前先逐项核对完整路径、文件用途和内容，排除仍被应用、项目、同步工具或备份流程需要的文件。将确认要清理的文件复制到扫描目录之外、最好位于独立磁盘或备份位置；检查副本可读取且内容完整，并尝试恢复到另一个临时位置。保留原件和候选清单，直到确认备份可恢复；之后如仍决定清理，再通过系统文件管理器手动删除选定文件。Spacehound 不执行这一步。
 
-### 目录占用层级报告
+### 目录占用层级报告与全局排行
 
 `directory-usage` 默认按层级汇总目录占用，可限制报告深度，并按同级目录大小或路径排列。使用 `--limit N`（简写 `-n N`，也可写 `--top N`）时，改为对所有层级的目录按累计总大小从大到小全局排行；大小相同时按路径升序排列，结果最多 N 行，扫描根目录也计为一行。此模式下 `--depth` 和 `--sort-by` 不生效。父目录统计包含其子目录，不要将父子目录行重复相加。默认在终端查看报告：
 
@@ -395,6 +395,19 @@ spacehound directory-usage ~/Downloads --top 10 --format csv --output 占用排�
 ```
 
 CSV 适合在表格软件中筛选和整理，Markdown 适合嵌入文档或代码仓库。网页工作台的“目录占用”页面也可以设置排行上限；页面及其 CSV、Markdown 下载会采用相同的全局排行。扫描只读取文件，不会删除或移动内容。
+
+需要同时核对目录和大文件时，可用 `--cleaning-manifest` 导出统一清单。默认目录与文件排行各取前 10 项；指定 `--limit N` 后，两类排行都最多导出 N 项。清单按输出文件扩展名选择格式：`.md` 或 `.markdown` 导出 Markdown，其它扩展名导出 CSV。目录大小是包含子目录的累计值，文件大小是逻辑大小；父目录、子目录和文件可能表示重叠内容，不能直接相加。清单仅供人工检查，输出文件必须保存在扫描目录之外：
+
+```sh
+spacehound directory-usage ~/Downloads --cleaning-manifest ~/Desktop/空间清理候选.csv
+spacehound directory-usage ~/Downloads --limit 20 --cleaning-manifest ~/Desktop/空间清理候选.md
+```
+
+网页工作台的“目录占用”入口也会显示前 10 个目录和文件排行：目录排行可下载带路径及累计大小的 CSV 或 Markdown 报告；最大文件排行可下载带完整路径及逻辑大小的 CSV 或 Markdown 清理清单。网页导出与 CLI 清单一样只供核对，不会删除或移动文件。可在仓库根目录用真实临时文件验证目录排行、大文件排行和清单内容：
+
+```sh
+bash scripts/smoke_directory_usage_ranking.sh
+```
 
 ### 文件类型报告与 CSV 导出
 
@@ -456,7 +469,7 @@ python3 scripts/smoke_filetype_usage.py --截图 ./文件类型展开.png
 cargo run -- treemap ~/Downloads
 ```
 
-### 按大小筛选并导出大文件清单
+### 按大小筛选并导出大文件清理清单
 
 `large-files` 递归扫描指定目录，并按文件逻辑大小筛选。`--min-size` 的单位是字节，文件大小达到或超过阈值时会列入结果；例如 `104857600` 字节等于 100 MiB。默认按逻辑大小从大到小排序（`--sort-by size`），并最多显示或导出前 10 个结果；用 `--limit N` 可更改这个上限，且同时适用于终端结果和导出清单。`--sort-by allocated` 按实际分配空间从大到小排序（未知值排在末尾，CLI 仅 Unix 支持）；`--sort-by directory` 先按父目录路径、再按完整文件路径升序排列。可选用 `--directory` 限定扫描目录下的子目录、用 `--type` 限定扩展名。以下示例筛选“电影”目录下至少 100 MiB 的 MP4 文件：
 
@@ -464,7 +477,7 @@ cargo run -- treemap ~/Downloads
 cargo run --locked -- large-files ~/Videos --min-size 104857600 --directory 电影 --type .mp4 --sort-by size --output 大文件清单.csv
 ```
 
-将输出文件扩展名设为 `.md` 或 `.markdown` 可导出 Markdown；其他扩展名导出 CSV。将清单写到扫描目录之外：
+将输出文件扩展名设为 `.md` 或 `.markdown` 可导出 Markdown；其他扩展名导出 CSV。`--output` 生成的是供人工审核的清理候选清单，不会执行删除或移动。将清单写到扫描目录之外：
 
 ```sh
 cargo run --locked -- large-files ~/Videos --min-size 104857600 --directory 电影 --type .mp4 --sort-by size --output 大文件清单.md
