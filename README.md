@@ -486,6 +486,12 @@ python3 scripts/smoke_filetype_usage.py
 python3 scripts/smoke_filetype_usage.py --截图 ./文件类型展开.png
 ```
 
+CI 的文件类型用量恢复回归会在 `$TMPDIR` 中创建一组简体中文路径的真实文件，通过 `types` CLI 重新扫描并核对扩展名、文件数、逻辑字节数及占比；构建产物和样例会自动清理。可单独复现：
+
+```sh
+bash scripts/smoke_file_type_usage_ci_recovery.sh
+```
+
 ### 浏览目录树
 
 查看按占用从大到小排列的目录树：
