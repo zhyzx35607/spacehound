@@ -48,6 +48,24 @@ spacehound scan "$HOME/Downloads" --exclude-dir node_modules --exclude-dir .git 
 
 网页端运行 `spacehound web "$HOME/Downloads"` 后，也可在扫描表单中配置要排除的目录并预览扫描范围，再启动扫描。
 
+### 按条件筛选实时扫描并导出 CSV
+
+`scan` 可在真实目录扫描后，按文件类别、扩展名、目录和最小逻辑大小筛选结果，并将匹配文件导出为 CSV。多个条件同时指定时，文件必须同时满足这些条件。以下示例导出下载目录中“资料/截图”下、大小至少为 1 MiB 的 PNG 图片；报告目录位于扫描目录之外：
+
+```sh
+mkdir -p "$HOME/spacehound-reports"
+spacehound scan "$HOME/Downloads" \
+  --file-type image \
+  --extension .png \
+  --directory "资料/截图" \
+  --min-size 1048576 \
+  --export-filtered-csv "$HOME/spacehound-reports/图片清单.csv"
+```
+
+`--file-type` 可选 `image`（图片）、`video`（视频）、`audio`（音频）、`archive`（压缩包）或 `other`（其他）；`--extension` 按扩展名筛选，例如 `.png`。`--directory` 可使用相对扫描根目录的路径，并包含该目录下的文件；`--min-size` 的单位是字节，按逻辑文件大小筛选。没有文件符合条件时，命令会提示没有匹配的文件；可调整筛选条件后重试。
+
+网页也可筛选并下载真实扫描结果：运行 `spacehound web "$HOME/Downloads"`，在“按扩展名占用”区域填写文件类别、文件名或路径片段、扩展名、目录和最小大小（字节），然后点击“筛选”。路径片段（包括旧链接中的 `type_path`）保持大小写不敏感的任意路径包含匹配；目录则匹配该目录及其子目录。“下载当前结果 CSV”导出筛选后的扩展名汇总，“下载文件清单 CSV”导出匹配文件清单；无匹配结果时，页面会显示提示。
+
 按扩展名查看文件类型占用和该组的完整文件清单：
 
 ```sh

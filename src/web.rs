@@ -14,18 +14,14 @@ use crate::{
     hardlink_inspect::{self, HardlinkInspection},
     large_file_review::{cleaning_manifest, file_type, filter_files, markdown_manifest, Filters},
     scan,
+    scan_report::{self, FileFilters},
     snapshots::{NamedSnapshot, Snapshot},
     DuplicateGroup, ScanReport,
 };
 
 const CURRENT_SCAN: &str = "@current";
 
-#[derive(Clone, Debug, Default)]
-struct FileTypeFilters {
-    path: String,
-    min_size: u64,
-    extension: String,
-}
+type FileTypeFilters = FileFilters;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum DuplicateSort {
@@ -318,12 +314,11 @@ fn handle_connection(
                 }
             };
             let report = scan(root)?;
-            let files = filter_type_files(&report, &filters);
-            let extensions = filetype_usage::summarize_extension_files(&files);
+            let files = scan_report::filter_files(&report, &filters);
             respond(
                 &mut stream,
                 "200 OK",
-                filetype_usage::extension_files_to_csv(&report.root, &extensions),
+                scan_report::filtered_files_csv(&files),
                 "text/csv; charset=utf-8",
                 "Content-Disposition: attachment; filename=spacehound-type-files.csv\r\n",
             )
@@ -1489,8 +1484,7 @@ fn duplicate_groups_for_filters<'a>(
 fn file_type_filters(
     query: &std::collections::HashMap<String, String>,
 ) -> Result<FileTypeFilters, String> {
-    let min_size = query
-        .get("type_min_size")
+    let min_size = query_param(query, "min_size", "type_min_size")
         .filter(|value| !value.is_empty())
         .map(|value| {
             value
@@ -1499,47 +1493,68 @@ fn file_type_filters(
         })
         .transpose()?
         .unwrap_or(0);
-    let path = query.get("type_path").cloned().unwrap_or_default();
-    let extension = query
-        .get("type_extension")
+    let file_type = match query_param(query, "file_type", "type_category") {
+        None | Some("") => None,
+        Some("video" | "视频") => Some(filetype_map::FileCategory::Video),
+        Some("image" | "图片") => Some(filetype_map::FileCategory::Image),
+        Some("audio" | "音频") => Some(filetype_map::FileCategory::Audio),
+        Some("archive" | "压缩包") => Some(filetype_map::FileCategory::Archive),
+        Some("other" | "其他") => Some(filetype_map::FileCategory::Other),
+        Some(_) => return Err("文件类别必须是 video、image、audio、archive 或 other。".to_owned()),
+    };
+    let directory = query
+        .get("directory")
         .filter(|value| !value.trim().is_empty())
-        .map(|value| filetype_map::normalize_extension_filter(value))
-        .unwrap_or_default();
-    Ok(FileTypeFilters {
-        path,
+        .map(PathBuf::from);
+    let path_contains = query
+        .get("path")
+        .or_else(|| query.get("type_path"))
+        .filter(|value| !value.trim().is_empty())
+        .cloned();
+    let extension = query_param(query, "extension", "type_extension")
+        .filter(|value| !value.trim().is_empty())
+        .map(filetype_map::normalize_extension_filter);
+    Ok(FileFilters {
+        file_type,
         min_size,
+        directory,
+        path_contains,
         extension,
     })
 }
 
 fn filter_type_files(report: &ScanReport, filters: &FileTypeFilters) -> Vec<crate::FileEntry> {
-    let path_filter = filters.path.to_lowercase();
-    report
-        .files
-        .iter()
-        .filter(|file| {
-            file.size >= filters.min_size
-                && (filters.extension.is_empty()
-                    || filetype_map::extension_for_path(&file.path) == filters.extension)
-                && (path_filter.is_empty()
-                    || file
-                        .path
-                        .display()
-                        .to_string()
-                        .to_lowercase()
-                        .contains(&path_filter))
-        })
+    scan_report::filter_files(report, filters)
+        .into_iter()
         .cloned()
         .collect()
 }
 
 fn file_type_csv_url(route: &str, filters: &FileTypeFilters) -> String {
     format!(
-        "{route}?type_path={}&type_min_size={}&type_extension={}",
-        percent_encode_component(&filters.path),
+        "{route}?file_type={}&extension={}&directory={}&min_size={}&type_path={}",
+        filters.file_type.map(file_category_key).unwrap_or_default(),
+        percent_encode_component(filters.extension.as_deref().unwrap_or_default()),
+        percent_encode_component(
+            &filters
+                .directory
+                .as_deref()
+                .map(|directory| directory.to_string_lossy().into_owned())
+                .unwrap_or_default()
+        ),
         filters.min_size,
-        percent_encode_component(&filters.extension)
+        percent_encode_component(filters.path_contains.as_deref().unwrap_or_default()),
     )
+}
+
+fn file_category_key(category: filetype_map::FileCategory) -> &'static str {
+    match category {
+        filetype_map::FileCategory::Video => "video",
+        filetype_map::FileCategory::Image => "image",
+        filetype_map::FileCategory::Audio => "audio",
+        filetype_map::FileCategory::Archive => "archive",
+        filetype_map::FileCategory::Other => "other",
+    }
 }
 
 fn file_age_filters(
@@ -2712,16 +2727,30 @@ fn render_extension_usage(
         .fold(0_u64, |total, file| total.saturating_add(file.size));
     let csv_url = file_type_csv_url("/types.csv", filters);
     let files_csv_url = file_type_csv_url("/type-files.csv", filters);
+    let selected_file_type = filters.file_type.map(file_category_key).unwrap_or_default();
+    let directory = filters
+        .directory
+        .as_deref()
+        .map(|directory| directory.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let path_contains = filters.path_contains.as_deref().unwrap_or_default();
     html.push_str(&format!(
-        "<section id=\"file-type-usage\"><h2>按扩展名占用</h2><p class=\"muted\">当前筛选结果：<span data-type-filtered-files=\"{}\">{} 个文件</span>，占用 <span data-type-filtered-bytes=\"{}\">{}（{} 字节）</span>，占全部扫描空间 {:.2}%。扩展名占比按当前筛选结果计算，按占用从大到小排序。</p><form method=\"get\" action=\"/#file-type-usage\" class=\"controls\"><label for=\"type-path\">路径筛选</label><input id=\"type-path\" name=\"type_path\" type=\"search\" value=\"{}\" placeholder=\"输入文件名或路径片段\"><label for=\"type-extension\">扩展名筛选</label><input id=\"type-extension\" name=\"type_extension\" type=\"search\" value=\"{}\" placeholder=\"例如 .mp4 或 [无扩展名]\"><label for=\"type-min-size\">最小文件大小</label><input id=\"type-min-size\" name=\"type_min_size\" type=\"number\" min=\"0\" step=\"1\" value=\"{}\" style=\"width:130px\"><span class=\"muted\">字节</span><button type=\"submit\">筛选</button><a class=\"button\" href=\"{}\">下载当前结果 CSV</a><a class=\"button\" href=\"{}\">下载文件清单 CSV</a></form><table class=\"extension-usage-table\"><thead><tr><th>扩展名</th><th>文件数</th><th>占用</th><th>占筛选结果空间</th></tr></thead><tbody>",
+        "<section id=\"file-type-usage\"><h2>按扩展名占用</h2><p class=\"muted\">当前筛选结果：<span data-type-filtered-files=\"{}\">{} 个文件</span>，占用 <span data-type-filtered-bytes=\"{}\">{}（{} 字节）</span>，占全部扫描空间 {:.2}%。扩展名占比按当前筛选结果计算，按占用从大到小排序。</p><form method=\"get\" action=\"/#file-type-usage\" class=\"controls\"><label for=\"type-category\">文件类别</label><select id=\"type-category\" name=\"file_type\"><option value=\"\"{}>全部类别</option><option value=\"video\"{}>视频</option><option value=\"image\"{}>图片</option><option value=\"audio\"{}>音频</option><option value=\"archive\"{}>压缩包</option><option value=\"other\"{}>其他</option></select><label for=\"type-path\">路径片段筛选</label><input id=\"type-path\" name=\"type_path\" type=\"search\" value=\"{}\" placeholder=\"输入文件名或路径片段\"><label for=\"type-extension\">扩展名筛选</label><input id=\"type-extension\" name=\"extension\" type=\"search\" value=\"{}\" placeholder=\"例如 .mp4 或 [无扩展名]\"><label for=\"type-directory\">目录筛选</label><input id=\"type-directory\" name=\"directory\" type=\"search\" value=\"{}\" placeholder=\"输入目录路径（包含其子目录）\"><label for=\"type-min-size\">最小文件大小</label><input id=\"type-min-size\" name=\"min_size\" type=\"number\" min=\"0\" step=\"1\" value=\"{}\" style=\"width:130px\"><span class=\"muted\">字节</span><button type=\"submit\">筛选</button><a class=\"button\" href=\"{}\">下载当前结果 CSV</a><a class=\"button\" href=\"{}\">下载文件清单 CSV</a></form><table class=\"extension-usage-table\"><thead><tr><th>扩展名</th><th>文件数</th><th>占用</th><th>占筛选结果空间</th></tr></thead><tbody>",
         files.len(),
         files.len(),
         total_bytes,
         human_bytes(total_bytes),
         total_bytes,
         share(total_bytes, report.total_bytes),
-        escape(&filters.path),
-        escape(&filters.extension),
+        if selected_file_type.is_empty() { " selected" } else { "" },
+        if selected_file_type == "video" { " selected" } else { "" },
+        if selected_file_type == "image" { " selected" } else { "" },
+        if selected_file_type == "audio" { " selected" } else { "" },
+        if selected_file_type == "archive" { " selected" } else { "" },
+        if selected_file_type == "other" { " selected" } else { "" },
+        escape(path_contains),
+        escape(filters.extension.as_deref().unwrap_or_default()),
+        escape(&directory),
         filters.min_size,
         escape(&csv_url),
         escape(&files_csv_url)

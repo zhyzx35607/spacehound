@@ -1,3 +1,4 @@
+use crate::filetype_map::{self, FileCategory};
 use crate::{DuplicateGroup, FileEntry, ScanReport};
 use std::collections::HashMap;
 use std::fmt::Write as _;
@@ -14,6 +15,98 @@ pub enum GroupBy {
 }
 
 pub type FileSortOrder = GroupBy;
+
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct FileFilters {
+    pub file_type: Option<FileCategory>,
+    pub extension: Option<String>,
+    pub directory: Option<PathBuf>,
+    pub path_contains: Option<String>,
+    pub min_size: u64,
+}
+
+/// Select files matching all supplied filters, preserving scan order.
+pub fn filter_files<'a>(report: &'a ScanReport, filters: &FileFilters) -> Vec<&'a FileEntry> {
+    let extension = filters
+        .extension
+        .as_deref()
+        .map(filetype_map::normalize_extension_filter);
+    let directory = filters.directory.as_deref().map(|directory| {
+        normalize_path(if directory.is_absolute() {
+            directory.to_path_buf()
+        } else {
+            report.root.join(directory)
+        })
+    });
+    let path_contains = filters.path_contains.as_deref().map(str::to_lowercase);
+
+    report
+        .files
+        .iter()
+        .filter(|file| {
+            file.size >= filters.min_size
+                && filters.file_type.is_none_or(|file_type| {
+                    filetype_map::category_for_path(&file.path) == file_type
+                })
+                && extension.as_ref().is_none_or(|extension| {
+                    filetype_map::extension_for_path(&file.path) == *extension
+                })
+                && directory.as_ref().is_none_or(|directory| {
+                    file.path
+                        .parent()
+                        .is_some_and(|parent| normalize_path(parent).starts_with(directory))
+                })
+                && path_contains.as_ref().is_none_or(|path_contains| {
+                    file.path
+                        .display()
+                        .to_string()
+                        .to_lowercase()
+                        .contains(path_contains)
+                })
+        })
+        .collect()
+}
+
+/// Serialize selected files as a CSV table with escaped fields.
+pub fn filtered_files_csv(files: &[&FileEntry]) -> String {
+    let mut csv = String::from("\u{feff}路径,大小_字节,最后修改时间,文件类型\r\n");
+    for file in files {
+        let fields = [
+            display_path(&file.path),
+            file.size.to_string(),
+            crate::file_age::format_modified(file.modified),
+            filetype_map::category_for_path(&file.path)
+                .label()
+                .to_owned(),
+        ];
+        for (index, field) in fields.iter().enumerate() {
+            if index > 0 {
+                csv.push(',');
+            }
+            csv_field(&mut csv, field);
+        }
+        csv.push_str("\r\n");
+    }
+    csv
+}
+
+fn normalize_path(path: impl AsRef<Path>) -> PathBuf {
+    let mut normalized = PathBuf::new();
+    for component in path.as_ref().components() {
+        match component {
+            std::path::Component::CurDir => {}
+            std::path::Component::ParentDir => {
+                if normalized.file_name().is_some_and(|name| name != "..") {
+                    normalized.pop();
+                } else if !normalized.has_root() {
+                    normalized.push("..");
+                }
+            }
+            component => normalized.push(component.as_os_str()),
+        }
+    }
+    normalized
+}
 
 impl GroupBy {
     fn as_str(self) -> &'static str {
@@ -713,6 +806,110 @@ mod tests {
         assert_eq!(
             file_names(files_by_size(&report)),
             ["large.TXT", "middle.txt", "small.bin"]
+        );
+    }
+
+    fn report_with_files(files: Vec<FileEntry>) -> ScanReport {
+        let root = PathBuf::from("/scan");
+        ScanReport {
+            root,
+            excluded_directories: Vec::new(),
+            total_bytes: files.iter().map(|file| file.size).sum(),
+            type_stats: Default::default(),
+            largest_files: Vec::new(),
+            duplicate_groups: Vec::new(),
+            directories: Vec::new(),
+            incomplete_directories: Vec::new(),
+            dir_sizes: Default::default(),
+            allocated_dir_sizes: Default::default(),
+            files,
+        }
+    }
+
+    fn test_file(path: &str, size: u64) -> FileEntry {
+        FileEntry {
+            path: PathBuf::from(path),
+            size,
+            allocated_size: None,
+            modified: UNIX_EPOCH,
+        }
+    }
+
+    #[test]
+    fn filter_files_combines_category_extension_directory_and_minimum_size() {
+        let report = report_with_files(vec![
+            test_file("/scan/media/picture.JPG", 10),
+            test_file("/scan/media/sub/picture.jpg", 30),
+            test_file("/scan/media/small.jpg", 9),
+            test_file("/scan/media/no-extension", 20),
+            test_file("/scan/other/picture.JPG", 100),
+        ]);
+
+        let matching = filter_files(
+            &report,
+            &FileFilters {
+                file_type: Some(FileCategory::Image),
+                extension: Some("JpG".to_owned()),
+                directory: Some(PathBuf::from("media/sub")),
+                min_size: 10,
+                ..FileFilters::default()
+            },
+        );
+        assert_eq!(matching.len(), 1);
+        assert_eq!(
+            matching[0].path,
+            PathBuf::from("/scan/media/sub/picture.jpg")
+        );
+
+        let no_extension = filter_files(
+            &report,
+            &FileFilters {
+                extension: Some("[无扩展名]".to_owned()),
+                ..FileFilters::default()
+            },
+        );
+        assert_eq!(no_extension.len(), 1);
+        assert_eq!(
+            no_extension[0].path,
+            PathBuf::from("/scan/media/no-extension")
+        );
+    }
+
+    #[test]
+    fn filter_files_matches_path_fragments_case_insensitively() {
+        let report = report_with_files(vec![
+            test_file("/scan/media/Family-PHOTO.JPG", 10),
+            test_file("/scan/media/other.jpg", 20),
+        ]);
+
+        let matching = filter_files(
+            &report,
+            &FileFilters {
+                path_contains: Some("family-photo".to_owned()),
+                ..FileFilters::default()
+            },
+        );
+
+        assert_eq!(matching.len(), 1);
+        assert_eq!(
+            matching[0].path,
+            PathBuf::from("/scan/media/Family-PHOTO.JPG")
+        );
+    }
+
+    #[test]
+    fn filtered_files_csv_quotes_paths_and_includes_required_columns() {
+        let file = FileEntry {
+            path: PathBuf::from("/scan/quoted,\n\"name\".MP4"),
+            size: 42,
+            allocated_size: None,
+            modified: UNIX_EPOCH + std::time::Duration::from_secs(5),
+        };
+        let csv = filtered_files_csv(&[&file]);
+
+        assert_eq!(
+            csv,
+            "\u{feff}路径,大小_字节,最后修改时间,文件类型\r\n\"/scan/quoted,\n\"\"name\"\".MP4\",\"42\",\"1970-01-01T00:00:05Z\",\"视频\"\r\n"
         );
     }
 

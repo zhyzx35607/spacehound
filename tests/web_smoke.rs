@@ -71,6 +71,10 @@ fn post(address: &str, route: &str, body: &str) -> String {
     response
 }
 
+fn response_body(response: &str) -> &str {
+    response.split_once("\r\n\r\n").unwrap().1
+}
+
 fn encode_query_component(value: &str) -> String {
     let mut encoded = String::new();
     for byte in value.bytes() {
@@ -946,7 +950,10 @@ fn file_type_page_and_csv_exports_share_filters_and_full_file_details() {
     assert!(
         type_usage.contains("data-type-extension=\"[无扩展名]\" data-files=\"1\" data-bytes=\"5\"")
     );
-    assert!(type_usage.contains("name=\"type_extension\""));
+    assert!(type_usage.contains("name=\"file_type\""));
+    assert!(type_usage.contains("name=\"extension\""));
+    assert!(type_usage.contains("name=\"directory\""));
+    assert!(type_usage.contains("name=\"min_size\""));
     assert!(!type_usage.contains(large_video.to_str().unwrap()));
     assert!(page.contains(large_video.to_str().unwrap()));
     assert!(page.contains(small_video.to_str().unwrap()));
@@ -969,23 +976,32 @@ fn file_type_page_and_csv_exports_share_filters_and_full_file_details() {
         files_csv.contains("filename=spacehound-type-files.csv"),
         "{files_csv}"
     );
-    assert!(files_csv.contains("统计行,扫描范围,扩展名,文件数,占用字节,占比,文件路径"));
+    let files_csv_body = response_body(&files_csv);
     assert!(
-        files_csv.contains(&format!("文件,{},.mp4,1,30,", root.display())),
+        files_csv_body.starts_with("\u{feff}路径,大小_字节,最后修改时间,文件类型\r\n"),
         "{files_csv}"
     );
     assert!(
-        files_csv.contains(large_video.to_str().unwrap()),
+        files_csv_body.contains(&format!(
+            "\"{}\",\"30\",",
+            fs::canonicalize(&large_video).unwrap().display()
+        )),
         "{files_csv}"
     );
     assert!(
-        files_csv.contains(extensionless.to_str().unwrap()),
+        files_csv_body.contains(&format!(
+            "\"{}\",\"5\",",
+            fs::canonicalize(&extensionless).unwrap().display()
+        )),
         "{files_csv}"
     );
-    assert!(files_csv.contains("[无扩展名]"), "{files_csv}");
+    assert!(
+        !files_csv_body.contains("统计行,扫描范围,扩展名"),
+        "{files_csv}"
+    );
 
     let filtered_query = format!(
-        "type_path={}&type_min_size=25",
+        "directory={}&min_size=25",
         encode_query_component("nested/video")
     );
     let filtered_page = get(&address, &format!("/?{filtered_query}"));
@@ -1027,16 +1043,20 @@ fn file_type_page_and_csv_exports_share_filters_and_full_file_details() {
         "{filtered_files}"
     );
     assert!(
-        filtered_files.contains(&format!("文件,{},.mp4,1,30,", root.display())),
+        response_body(&filtered_files).contains(&format!(
+            "\"{}\",\"30\",",
+            fs::canonicalize(&large_video).unwrap().display()
+        )),
         "{filtered_files}"
     );
+    let filtered_files_body = response_body(&filtered_files);
+    assert!(filtered_files_body.contains(large_video.to_str().unwrap()));
     assert!(
-        filtered_files.contains(large_video.to_str().unwrap()),
+        !filtered_files_body.contains("clip-two.mp4"),
         "{filtered_files}"
     );
-    assert!(!filtered_files.contains("clip-two.mp4"), "{filtered_files}");
 
-    let extension_query = "type_extension=.MP4";
+    let extension_query = "extension=.MP4";
     let extension_page = get(&address, &format!("/?{extension_query}"));
     assert!(
         extension_page.starts_with("HTTP/1.1 200 OK"),
@@ -1056,7 +1076,7 @@ fn file_type_page_and_csv_exports_share_filters_and_full_file_details() {
     ));
     assert!(extension_usage.contains("value=\".mp4\""));
     assert!(extension_usage
-        .contains("/types.csv?type_path=&amp;type_min_size=0&amp;type_extension=.mp4"));
+        .contains("/types.csv?file_type=&amp;extension=.mp4&amp;directory=&amp;min_size=0"));
 
     let extension_summary = get(&address, &format!("/types.csv?{extension_query}"));
     assert!(
@@ -1083,7 +1103,7 @@ fn file_type_page_and_csv_exports_share_filters_and_full_file_details() {
     );
     assert!(!extension_files.contains("image.png"), "{extension_files}");
 
-    let no_match_page = get(&address, "/?type_extension=.missing");
+    let no_match_page = get(&address, "/?extension=.missing");
     let no_match_usage = no_match_page
         .split_once("<section id=\"file-type-usage\">")
         .unwrap()
@@ -1093,24 +1113,167 @@ fn file_type_page_and_csv_exports_share_filters_and_full_file_details() {
         .0;
     assert!(no_match_usage.contains("data-type-filtered-files=\"0\">0 个文件"));
     assert!(no_match_usage.contains("没有符合筛选条件的文件。"));
-    let no_match_files = get(&address, "/type-files.csv?type_extension=.missing");
+    let no_match_files = get(&address, "/type-files.csv?extension=.missing");
     assert!(
         no_match_files.starts_with("HTTP/1.1 200 OK"),
         "{no_match_files}"
     );
-    assert!(no_match_files.contains("统计行,扫描范围,扩展名,文件数,占用字节,占比,文件路径"));
-    assert!(!no_match_files.contains("文件,"), "{no_match_files}");
+    assert!(response_body(&no_match_files)
+        .starts_with("\u{feff}路径,大小_字节,最后修改时间,文件类型\r\n"));
+    assert_eq!(response_body(&no_match_files).lines().count(), 1);
 
     for route in [
-        "/?type_min_size=invalid",
-        "/types.csv?type_min_size=invalid",
-        "/type-files.csv?type_min_size=invalid",
+        "/?min_size=invalid",
+        "/types.csv?min_size=invalid",
+        "/type-files.csv?min_size=invalid",
     ] {
         let response = get(&address, route);
         assert!(
             response.starts_with("HTTP/1.1 400 Bad Request"),
             "{response}"
         );
+    }
+}
+
+#[test]
+fn combined_file_filters_match_page_and_csv_without_mutating_files() {
+    let temp = TempDir::new();
+    let root = temp.0.join("scan");
+    let media_dir = root.join("media").join("video");
+    fs::create_dir_all(&media_dir).unwrap();
+
+    let matching = media_dir.join("match.MP4");
+    let wrong_extension = media_dir.join("other.mkv");
+    let wrong_category = media_dir.join("picture.png");
+    let too_small = media_dir.join("small.mp4");
+    let wrong_directory = root.join("elsewhere").join("clip.mp4");
+    let fixtures = [
+        (&matching, b"matching file".as_slice()),
+        (&wrong_extension, b"wrong extension".as_slice()),
+        (&wrong_category, b"wrong category".as_slice()),
+        (&too_small, b"tiny".as_slice()),
+        (&wrong_directory, b"wrong directory".as_slice()),
+    ];
+    let mut originals = Vec::new();
+    for (path, contents) in fixtures {
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, contents).unwrap();
+        originals.push((
+            path.to_path_buf(),
+            contents.to_vec(),
+            fs::metadata(path).unwrap().modified().unwrap(),
+        ));
+    }
+
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap().to_string();
+    drop(listener);
+    let mut server = Server(
+        Command::new(env!("CARGO_BIN_EXE_spacehound"))
+            .args(["web", root.to_str().unwrap(), "--bind", &address])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap(),
+    );
+
+    let mut ready = false;
+    for _ in 0..60 {
+        if server.0.try_wait().unwrap().is_some() {
+            panic!("内嵌网页服务意外退出");
+        }
+        if TcpStream::connect(&address).is_ok() {
+            ready = true;
+            break;
+        }
+        thread::sleep(Duration::from_millis(50));
+    }
+    assert!(ready, "内嵌网页服务未能启动");
+
+    let query = format!(
+        "file_type=video&extension=.MP4&directory={}&min_size=12",
+        encode_query_component("media/video")
+    );
+    let page = get(&address, &format!("/?{query}"));
+    assert!(page.starts_with("HTTP/1.1 200 OK"), "{page}");
+    let type_usage = page
+        .split_once("<section id=\"file-type-usage\">")
+        .unwrap()
+        .1
+        .split_once("</section>")
+        .unwrap()
+        .0;
+    assert!(type_usage.contains("data-type-filtered-files=\"1\">1 个文件"));
+    assert!(type_usage.contains("data-type-filtered-bytes=\"13\">"));
+    assert!(type_usage.contains("option value=\"video\" selected"));
+    assert!(type_usage.contains("value=\".mp4\""));
+    assert!(type_usage.contains("value=\"media/video\""));
+    assert!(
+        type_usage.contains("name=\"min_size\" type=\"number\" min=\"0\" step=\"1\" value=\"12\"")
+    );
+    assert!(type_usage.contains(
+        "/type-files.csv?file_type=video&amp;extension=.mp4&amp;directory=media%2Fvideo&amp;min_size=12"
+    ));
+
+    let category_details = page
+        .split_once("data-category=\"视频\"")
+        .unwrap()
+        .1
+        .split_once("</details>")
+        .unwrap()
+        .0;
+    assert!(category_details.contains(matching.file_name().unwrap().to_str().unwrap()));
+    assert!(!category_details.contains("other.mkv"));
+    assert!(!category_details.contains("picture.png"));
+    assert!(!category_details.contains("small.mp4"));
+
+    let files_csv = get(&address, &format!("/type-files.csv?{query}"));
+    assert!(files_csv.starts_with("HTTP/1.1 200 OK"), "{files_csv}");
+    let files_csv_body = response_body(&files_csv);
+    let csv_rows = files_csv_body.split_terminator("\r\n").collect::<Vec<_>>();
+    assert_eq!(csv_rows.len(), 2, "{files_csv}");
+    assert!(csv_rows[0].starts_with("\u{feff}路径,大小_字节,最后修改时间,文件类型"));
+    assert!(csv_rows[1].contains(&format!(
+        "\"{}\",\"13\",",
+        fs::canonicalize(&matching).unwrap().display()
+    )));
+    assert!(csv_rows[1].ends_with(",\"视频\""));
+    for excluded in [
+        &wrong_extension,
+        &wrong_category,
+        &too_small,
+        &wrong_directory,
+    ] {
+        assert!(!csv_rows[1].contains(excluded.file_name().unwrap().to_str().unwrap()));
+    }
+
+    let no_match_query = query.replace("min_size=12", "min_size=14");
+    let no_match_page = get(&address, &format!("/?{no_match_query}"));
+    assert!(
+        no_match_page.starts_with("HTTP/1.1 200 OK"),
+        "{no_match_page}"
+    );
+    let no_match_usage = no_match_page
+        .split_once("<section id=\"file-type-usage\">")
+        .unwrap()
+        .1
+        .split_once("</section>")
+        .unwrap()
+        .0;
+    assert!(no_match_usage.contains("data-type-filtered-files=\"0\">0 个文件"));
+    assert!(no_match_usage.contains("没有符合筛选条件的文件。"));
+    let no_match_csv = get(&address, &format!("/type-files.csv?{no_match_query}"));
+    assert!(
+        no_match_csv.starts_with("HTTP/1.1 200 OK"),
+        "{no_match_csv}"
+    );
+    let no_match_csv_body = response_body(&no_match_csv);
+    assert!(no_match_csv_body.starts_with("\u{feff}路径,大小_字节,最后修改时间,文件类型\r\n"));
+    assert_eq!(no_match_csv_body.split_terminator("\r\n").count(), 1);
+
+    for (path, contents, modified) in originals {
+        assert_eq!(fs::read(&path).unwrap(), contents);
+        assert_eq!(fs::metadata(&path).unwrap().modified().unwrap(), modified);
     }
 }
 

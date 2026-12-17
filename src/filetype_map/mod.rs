@@ -142,6 +142,11 @@ pub fn extension_for_path(path: &Path) -> String {
         .unwrap_or_else(|| NO_EXTENSION.to_owned())
 }
 
+/// Return the broad category assigned to a file path's normalized extension.
+pub fn category_for_path(path: &Path) -> FileCategory {
+    classify_extension(&extension_for_path(path))
+}
+
 /// Normalize an extension selector, accepting an optional leading dot.
 pub fn normalize_extension_filter(value: &str) -> String {
     let extension = value.trim().to_lowercase();

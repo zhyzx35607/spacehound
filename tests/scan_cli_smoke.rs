@@ -245,6 +245,95 @@ fn scan_command_exports_csv_report_and_sorts_files_by_size() {
 }
 
 #[test]
+fn scan_command_filters_files_exports_csv_and_reports_no_matches() {
+    let temp = TempDir::new();
+    let root = temp.0.join("scan");
+    let matching_directory = root.join("media/photos");
+    let outside_directory = root.join("media/other");
+    fs::create_dir_all(&matching_directory).unwrap();
+    fs::create_dir_all(&outside_directory).unwrap();
+    let matching_file = matching_directory.join("keep,\"cover\".JPG");
+    let small_file = matching_directory.join("small.jpg");
+    let other_extension = matching_directory.join("keep.png");
+    let outside_file = outside_directory.join("outside.jpg");
+    fs::write(&matching_file, vec![b'a'; 32]).unwrap();
+    fs::write(&small_file, vec![b'b'; 8]).unwrap();
+    fs::write(&other_extension, vec![b'c'; 32]).unwrap();
+    fs::write(&outside_file, vec![b'd'; 32]).unwrap();
+    let modified = UNIX_EPOCH + Duration::from_secs(1_760_000_000);
+    set_modified(&matching_file, modified);
+    let export_path = temp.0.join("filtered.csv");
+
+    let output = Command::new(env!("CARGO_BIN_EXE_spacehound"))
+        .args(["scan"])
+        .arg(&root)
+        .args([
+            "--file-type",
+            "image",
+            "--extension",
+            ".jpg",
+            "--directory",
+            "media/photos",
+            "--min-size",
+            "16",
+            "--export-filtered-csv",
+        ])
+        .arg(&export_path)
+        .output()
+        .unwrap();
+
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    let matching_path = matching_file.canonicalize().unwrap();
+    assert!(stdout.contains("匹配文件：1 个"), "{stdout}");
+    assert!(stdout.contains("32 B"), "{stdout}");
+    assert!(stdout.contains("2025-10-09T08:53:20Z"), "{stdout}");
+    assert!(stdout.contains("图片"), "{stdout}");
+    assert!(
+        stdout.contains(&matching_path.display().to_string()),
+        "{stdout}"
+    );
+    assert!(!stdout.contains("small.jpg"), "{stdout}");
+    assert!(!stdout.contains("keep.png"), "{stdout}");
+    assert!(!stdout.contains("outside.jpg"), "{stdout}");
+
+    let csv = fs::read_to_string(export_path).unwrap();
+    assert!(
+        csv.starts_with("\u{feff}路径,大小_字节,最后修改时间,文件类型\r\n"),
+        "{csv}"
+    );
+    assert!(
+        csv.contains(&format!(
+            "\"{}\",\"32\",\"2025-10-09T08:53:20Z\",\"图片\"\r\n",
+            matching_path.display().to_string().replace('"', "\"\"")
+        )),
+        "{csv}"
+    );
+    assert!(!csv.contains("small.jpg"), "{csv}");
+
+    let no_match = Command::new(env!("CARGO_BIN_EXE_spacehound"))
+        .args(["scan"])
+        .arg(&root)
+        .args(["--file-type", "image", "--extension", ".gif"])
+        .output()
+        .unwrap();
+    assert!(
+        no_match.status.success(),
+        "{}",
+        String::from_utf8_lossy(&no_match.stderr)
+    );
+    let no_match_stdout = String::from_utf8_lossy(&no_match.stdout);
+    assert!(
+        no_match_stdout.contains("没有匹配的文件"),
+        "{no_match_stdout}"
+    );
+}
+
+#[test]
 fn scan_command_output_remains_a_snapshot_without_report_options() {
     let temp = TempDir::new();
     let root = temp.0.join("scan");
