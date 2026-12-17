@@ -55,6 +55,22 @@ fn get(address: &str, route: &str) -> String {
     response
 }
 
+fn post(address: &str, route: &str, body: &str) -> String {
+    let mut stream = TcpStream::connect(address).unwrap();
+    stream
+        .set_read_timeout(Some(Duration::from_secs(3)))
+        .unwrap();
+    write!(
+        stream,
+        "POST {route} HTTP/1.1\r\nHost: {address}\r\nContent-Type: application/x-www-form-urlencoded\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        body.len()
+    )
+    .unwrap();
+    let mut response = String::new();
+    stream.read_to_string(&mut response).unwrap();
+    response
+}
+
 fn encode_query_component(value: &str) -> String {
     let mut encoded = String::new();
     for byte in value.bytes() {
@@ -232,16 +248,105 @@ fn directory_usage_page_and_exports_use_live_scan_results() {
     assert!(page.starts_with("HTTP/1.1 200 OK"), "{page}");
     assert!(page.contains("目录占用层级报告"), "{page}");
     assert!(page.contains("同级目录按大小从大到小排序"), "{page}");
+    let usage_tree = page
+        .split_once("<div id=\"directory-usage-tree\" class=\"usage-tree\">")
+        .unwrap()
+        .1
+        .split_once("</div></section></main>")
+        .unwrap()
+        .0;
     assert!(
-        !page.contains("zeta/nested"),
+        !usage_tree.contains("zeta/nested"),
         "深度 1 不应列出深层目录：{page}"
     );
     assert!(
-        page.find("zeta").unwrap() < page.find("alpha").unwrap(),
+        usage_tree.find("zeta").unwrap() < usage_tree.find("alpha").unwrap(),
         "同级目录应按占用大小排序：{page}"
     );
     assert!(page.contains("2 个文件"), "{page}");
     assert!(page.contains("55 B（55 字节）"), "{page}");
+
+    let rankings = page
+        .split_once("<div class=\"usage-rankings\">")
+        .unwrap()
+        .1
+        .split_once("</div><div id=\"directory-usage-tree\"")
+        .unwrap()
+        .0;
+    let (directory_ranking, file_ranking) = rankings
+        .split_once("<h2>最大文件排行（前 10）</h2>")
+        .unwrap();
+    assert!(
+        directory_ranking.contains("目录占用排行（前 10）"),
+        "{page}"
+    );
+    assert!(
+        directory_ranking.find("/目录占用/zeta</td>").unwrap()
+            < directory_ranking.find("/目录占用/alpha</td>").unwrap(),
+        "目录排行应依累计占用排序：{page}"
+    );
+    assert!(
+        file_ranking.contains("/large-files.csv")
+            && file_ranking.contains("/large-files.md")
+            && file_ranking.contains("下载 CSV 清理清单")
+            && file_ranking.contains("下载 Markdown 清理清单"),
+        "文件排行应提供两种清理清单导出：{page}"
+    );
+    let ranked_files = [
+        root.canonicalize().unwrap().join("zeta/大文件.bin"),
+        root.canonicalize().unwrap().join("alpha/小文件.bin"),
+        root.canonicalize().unwrap().join("zeta/nested/深层.bin"),
+        root.canonicalize().unwrap().join("根目录文件.txt"),
+    ];
+    for (earlier, later) in ranked_files.iter().zip(&ranked_files[1..]) {
+        assert!(
+            file_ranking
+                .find(&earlier.to_string_lossy().to_string())
+                .unwrap()
+                < file_ranking
+                    .find(&later.to_string_lossy().to_string())
+                    .unwrap(),
+            "文件排行应按大小从大到小：{page}"
+        );
+    }
+    let export_form = ranked_files
+        .iter()
+        .map(|path| format!("path={}", encode_query_component(&path.to_string_lossy())))
+        .collect::<Vec<_>>()
+        .join("&");
+    let large_files_csv = post(&address, "/large-files.csv", &export_form);
+    assert!(
+        large_files_csv.starts_with("HTTP/1.1 200 OK"),
+        "{large_files_csv}"
+    );
+    assert!(
+        large_files_csv
+            .to_ascii_lowercase()
+            .contains("content-disposition: attachment; filename=spacehound-large-files.csv"),
+        "{large_files_csv}"
+    );
+    for (earlier, later) in ranked_files.iter().zip(&ranked_files[1..]) {
+        assert!(
+            large_files_csv
+                .find(&earlier.to_string_lossy().to_string())
+                .unwrap()
+                < large_files_csv
+                    .find(&later.to_string_lossy().to_string())
+                    .unwrap(),
+            "CSV 清理清单应保留排行顺序：{large_files_csv}"
+        );
+    }
+    let large_files_markdown = post(&address, "/large-files.md", &export_form);
+    assert!(
+        large_files_markdown.starts_with("HTTP/1.1 200 OK"),
+        "{large_files_markdown}"
+    );
+    assert!(
+        large_files_markdown
+            .to_ascii_lowercase()
+            .contains("content-disposition: attachment; filename=spacehound-large-files.md"),
+        "{large_files_markdown}"
+    );
 
     let csv = get(&address, "/directory-usage.csv?depth=1&sort=size");
     assert!(csv.starts_with("HTTP/1.1 200 OK"), "{csv}");

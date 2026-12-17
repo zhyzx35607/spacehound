@@ -1865,7 +1865,7 @@ fn render_directory_usage_page(
     let limit_value = limit.map(|value| value.to_string()).unwrap_or_default();
     let mut html = String::from(
         r#"<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>目录占用层级报告 - Spacehound</title><style>
-*{box-sizing:border-box}body{margin:0;background:#f3f5f7;color:#202a33;font:15px/1.55 system-ui,-apple-system,"Segoe UI",sans-serif}header{background:#172b3a;color:#fff;padding:24px max(24px,calc((100% - 1100px)/2))}header h1{margin:0 0 5px;font-size:25px}header p{margin:0;color:#c8d6df;overflow-wrap:anywhere}main{max-width:1100px;margin:22px auto;padding:0 20px}section{background:#fff;border:1px solid #dce2e7;border-radius:9px;padding:16px;margin-bottom:16px}h2{font-size:19px;margin:0 0 12px}.muted{color:#687782}.file,.path{font-family:ui-monospace,monospace;font-size:13px;overflow-wrap:anywhere}.controls{display:flex;flex-wrap:wrap;gap:9px;align-items:center;margin:10px 0}input[type=number],select{padding:9px;border:1px solid #bac5ce;border-radius:6px;max-width:100%;background:#fff}button,.button{border:0;border-radius:6px;padding:8px 11px;background:#176b87;color:#fff;font:inherit;font-size:13px;font-weight:650;cursor:pointer}.button{display:inline-block;text-decoration:none;font-size:15px;padding:10px 15px}.usage-tree{margin-top:12px}.usage-node{border-top:1px solid #e6eaed;padding:6px 0 6px 12px}.usage-node>summary,.usage-node-row{display:grid;grid-template-columns:minmax(160px,1fr) minmax(0,2fr) auto auto;gap:12px;align-items:baseline;padding:6px;cursor:pointer}.usage-node-row{cursor:default}.usage-node>summary:hover{background:#f5f8fa}.usage-name{font-weight:650;overflow-wrap:anywhere}.usage-stats{white-space:nowrap;color:#596a76;font-size:13px}.usage-children{margin-left:8px;border-left:2px solid #ccdade}.back{color:#176b87}@media(max-width:700px){main{padding:0 12px}.usage-node>summary,.usage-node-row{grid-template-columns:minmax(0,1fr);gap:2px}.usage-stats{white-space:normal}}
+*{box-sizing:border-box}body{margin:0;background:#f3f5f7;color:#202a33;font:15px/1.55 system-ui,-apple-system,"Segoe UI",sans-serif}header{background:#172b3a;color:#fff;padding:24px max(24px,calc((100% - 1100px)/2))}header h1{margin:0 0 5px;font-size:25px}header p{margin:0;color:#c8d6df;overflow-wrap:anywhere}main{max-width:1100px;margin:22px auto;padding:0 20px}section{background:#fff;border:1px solid #dce2e7;border-radius:9px;padding:16px;margin-bottom:16px}h2{font-size:19px;margin:0 0 12px}.muted{color:#687782}.file,.path{font-family:ui-monospace,monospace;font-size:13px;overflow-wrap:anywhere}.controls{display:flex;flex-wrap:wrap;gap:9px;align-items:center;margin:10px 0}input[type=number],select{padding:9px;border:1px solid #bac5ce;border-radius:6px;max-width:100%;background:#fff}button,.button{border:0;border-radius:6px;padding:8px 11px;background:#176b87;color:#fff;font:inherit;font-size:13px;font-weight:650;cursor:pointer}.button{display:inline-block;text-decoration:none;font-size:15px;padding:10px 15px}.usage-rankings{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin:14px 0}.usage-ranking{min-width:0;margin:0;padding:12px}.usage-ranking h2{font-size:17px}.usage-ranking table{width:100%;border-collapse:collapse}.usage-ranking th,.usage-ranking td{padding:6px 4px;border-bottom:1px solid #e6eaed;text-align:left;vertical-align:top}.usage-ranking td:last-child,.usage-ranking th:last-child{text-align:right;white-space:nowrap}.usage-ranking .path{overflow-wrap:anywhere}.usage-tree{margin-top:12px}.usage-node{border-top:1px solid #e6eaed;padding:6px 0 6px 12px}.usage-node>summary,.usage-node-row{display:grid;grid-template-columns:minmax(160px,1fr) minmax(0,2fr) auto auto;gap:12px;align-items:baseline;padding:6px;cursor:pointer}.usage-node-row{cursor:default}.usage-node>summary:hover{background:#f5f8fa}.usage-name{font-weight:650;overflow-wrap:anywhere}.usage-stats{white-space:nowrap;color:#596a76;font-size:13px}.usage-children{margin-left:8px;border-left:2px solid #ccdade}.back{color:#176b87}@media(max-width:700px){main{padding:0 12px}.usage-rankings{grid-template-columns:minmax(0,1fr)}.usage-node>summary,.usage-node-row{grid-template-columns:minmax(0,1fr);gap:2px}.usage-stats{white-space:normal}}
 </style></head><body><header><h1>目录占用层级报告</h1><p>来自本次实时扫描；父目录统计包含子目录占用，请勿将父子目录行相加。</p></header><main>"#,
     );
     html.push_str(&format!(
@@ -1895,11 +1895,13 @@ fn render_directory_usage_page(
         ));
     }
     html.push_str(&format!(
-        "</select><label for=\"directory-usage-sort\">同级目录排序</label><select id=\"directory-usage-sort\" name=\"sort\"><option value=\"size\"{size_selected}>占用大小</option><option value=\"path\"{path_selected}>路径</option></select><label for=\"directory-usage-limit\">最多排行</label><input id=\"directory-usage-limit\" name=\"limit\" type=\"number\" min=\"0\" step=\"1\" value=\"{}\" style=\"width:100px\"><button type=\"submit\">应用</button><a class=\"button\" href=\"{}\">下载 CSV</a><a class=\"button\" href=\"{}\">下载 Markdown</a></form><div id=\"directory-usage-tree\" class=\"usage-tree\">",
+        "</select><label for=\"directory-usage-sort\">同级目录排序</label><select id=\"directory-usage-sort\" name=\"sort\"><option value=\"size\"{size_selected}>占用大小</option><option value=\"path\"{path_selected}>路径</option></select><label for=\"directory-usage-limit\">最多排行</label><input id=\"directory-usage-limit\" name=\"limit\" type=\"number\" min=\"0\" step=\"1\" value=\"{}\" style=\"width:100px\"><button type=\"submit\">应用</button><a class=\"button\" href=\"{}\">下载 CSV</a><a class=\"button\" href=\"{}\">下载 Markdown</a></form>",
         escape(&limit_value),
         escape(&csv_url),
         escape(&markdown_url)
     ));
+    render_usage_rankings(&mut html, report);
+    html.push_str("<div id=\"directory-usage-tree\" class=\"usage-tree\">");
 
     if report.files.is_empty() {
         if report.directories.len() <= 1 {
@@ -1939,6 +1941,60 @@ fn render_directory_usage_page(
     }
     html.push_str("</div></section></main></body></html>");
     html
+}
+
+fn render_usage_rankings(html: &mut String, report: &ScanReport) {
+    let directories = crate::directory_usage::rank(report, 10);
+    let files = crate::directory_usage::rank_files(report, 10);
+    html.push_str("<div class=\"usage-rankings\"><section class=\"usage-ranking\"><h2>目录占用排行（前 10）</h2><p class=\"muted\">按累计逻辑占用排序；父子目录不可相加。</p><p class=\"controls\"><a class=\"button\" href=\"/directory-usage.csv?limit=10\">下载 CSV</a><a class=\"button\" href=\"/directory-usage.md?limit=10\">下载 Markdown</a></p>");
+    if directories.is_empty() {
+        html.push_str("<p class=\"muted\">没有可显示的目录。</p>");
+    } else {
+        html.push_str(
+            "<table><thead><tr><th>排行</th><th>目录路径</th><th>累计占用</th></tr></thead><tbody>",
+        );
+        for (index, directory) in directories.iter().enumerate() {
+            html.push_str(&format!(
+                "<tr><td>{}</td><td class=\"path\">{}</td><td>{}（{} 字节）</td></tr>",
+                index + 1,
+                escape(&directory.path.display().to_string()),
+                human_bytes(directory.bytes),
+                directory.bytes
+            ));
+        }
+        html.push_str("</tbody></table>");
+    }
+    html.push_str("</section><section class=\"usage-ranking\"><h2>最大文件排行（前 10）</h2><p class=\"muted\">按逻辑文件大小排序；清单仅供人工审核，不会删除文件。</p>");
+    if files.is_empty() {
+        html.push_str("<p class=\"muted\">没有可显示的文件。</p>");
+    } else {
+        html.push_str("<form method=\"post\" action=\"/large-files.csv\" class=\"controls\">");
+        for file in &files {
+            html.push_str(&format!(
+                "<input type=\"hidden\" name=\"path\" value=\"{}\">",
+                escape(&percent_encode_path(&file.path))
+            ));
+        }
+        html.push_str("<button type=\"submit\">下载 CSV 清理清单</button></form><form method=\"post\" action=\"/large-files.md\" class=\"controls\">");
+        for file in &files {
+            html.push_str(&format!(
+                "<input type=\"hidden\" name=\"path\" value=\"{}\">",
+                escape(&percent_encode_path(&file.path))
+            ));
+        }
+        html.push_str("<button type=\"submit\">下载 Markdown 清理清单</button></form><table><thead><tr><th>排行</th><th>文件路径</th><th>大小</th></tr></thead><tbody>");
+        for (index, file) in files.iter().enumerate() {
+            html.push_str(&format!(
+                "<tr><td>{}</td><td class=\"path\">{}</td><td>{}（{} 字节）</td></tr>",
+                index + 1,
+                escape(&file.path.display().to_string()),
+                human_bytes(file.size),
+                file.size
+            ));
+        }
+        html.push_str("</tbody></table>");
+    }
+    html.push_str("</section></div>");
 }
 
 fn directory_usage_sort_key(sort: crate::directory_usage::SortBy) -> &'static str {
