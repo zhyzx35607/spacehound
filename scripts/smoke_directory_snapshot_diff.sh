@@ -31,7 +31,15 @@ done
 
 if [[ -n "$binary" ]]; then
   if [[ "$binary" != /* ]]; then
-    binary=$PWD/$binary
+    configured_binary=$binary
+    binary=$PWD/$configured_binary
+    if [[ ! -x "$binary" && "$configured_binary" == target/* ]]; then
+      target_directory=${CARGO_TARGET_DIR:-$repository_root/target}
+      if [[ "$target_directory" != /* ]]; then
+        target_directory=$repository_root/$target_directory
+      fi
+      binary=$target_directory/${configured_binary#target/}
+    fi
   fi
   if [[ ! -x "$binary" ]]; then
     printf '错误：Spacehound 可执行文件不存在或不可执行：%s\n' "$binary" >&2
