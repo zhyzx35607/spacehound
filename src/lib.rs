@@ -50,18 +50,25 @@ pub(crate) fn allocated_size(metadata: &fs::Metadata) -> Option<u64> {
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct DuplicateGroup {
+    /// Logical size of each file path in the group.
     pub size: u64,
+    /// Files with byte-for-byte identical contents, ordered by path.
     pub files: Vec<FileEntry>,
+    /// Filesystem identities represented by the paths in `files`.
     pub file_identities: Vec<DuplicateFileIdentity>,
     /// Total logical bytes represented by all paths in this group.
     pub duplicate_bytes: u64,
-    /// Bytes that could be freed by retaining one physical copy.
+    /// Estimated logical bytes made reclaimable by retaining one physical copy.
+    /// The estimate uses known filesystem identities and hard-link counts. It is
+    /// zero when those identities cannot be determined reliably.
     pub reclaimable_bytes: u64,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct DuplicateFileIdentity {
+    /// Paths in this duplicate group that refer to the same filesystem object.
     pub paths: Vec<PathBuf>,
+    /// System-wide hard-link count, when provided by the filesystem.
     pub system_links: Option<u64>,
 }
 
@@ -125,6 +132,22 @@ pub struct ScanReport {
     pub type_stats: BTreeMap<String, TypeStat>,
     pub largest_files: Vec<FileEntry>,
     pub duplicate_groups: Vec<DuplicateGroup>,
+}
+
+impl ScanReport {
+    /// Sum the logical bytes represented by all duplicate paths.
+    pub fn duplicate_bytes(&self) -> u64 {
+        self.duplicate_groups.iter().fold(0_u64, |total, group| {
+            total.saturating_add(group.duplicate_bytes)
+        })
+    }
+
+    /// Sum the estimated logical bytes reclaimable across duplicate groups.
+    pub fn reclaimable_bytes(&self) -> u64 {
+        self.duplicate_groups.iter().fold(0_u64, |total, group| {
+            total.saturating_add(group.reclaimable_bytes)
+        })
+    }
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -472,50 +495,52 @@ fn find_duplicates(files: &[FileEntry]) -> io::Result<Vec<DuplicateGroup>> {
     }
 
     let mut groups = Vec::new();
-    for ((size, _), mut files) in by_content {
-        if files.len() < 2 {
-            continue;
-        }
-        files.sort_by(|a, b| a.path.cmp(&b.path));
-        let mut paths_by_file = HashMap::<FileIdentity, Vec<PathBuf>>::new();
-        for file in &files {
-            paths_by_file
-                .entry(file_identity(&file.path)?)
-                .or_default()
-                .push(file.path.clone());
-        }
-        let mut file_identities = paths_by_file
-            .into_iter()
-            .map(|(identity, paths)| DuplicateFileIdentity {
-                paths,
-                system_links: identity.identity_known.then_some(identity.links),
-            })
-            .collect::<Vec<_>>();
-        file_identities.sort_by(|left, right| left.paths[0].cmp(&right.paths[0]));
-        let identities_known = file_identities
-            .iter()
-            .all(|identity| identity.system_links.is_some());
-        let reclaimable_bytes = if identities_known {
-            let reclaimable_copies = file_identities
+    for ((size, _), candidates) in by_content {
+        for mut files in partition_content_matches(candidates, size)? {
+            if files.len() < 2 {
+                continue;
+            }
+            files.sort_by(|a, b| a.path.cmp(&b.path));
+            let mut paths_by_file = HashMap::<FileIdentity, Vec<PathBuf>>::new();
+            for file in &files {
+                paths_by_file
+                    .entry(file_identity(&file.path)?)
+                    .or_default()
+                    .push(file.path.clone());
+            }
+            let mut file_identities = paths_by_file
+                .into_iter()
+                .map(|(identity, paths)| DuplicateFileIdentity {
+                    paths,
+                    system_links: identity.identity_known.then_some(identity.links),
+                })
+                .collect::<Vec<_>>();
+            file_identities.sort_by(|left, right| left.paths[0].cmp(&right.paths[0]));
+            let identities_known = file_identities
                 .iter()
-                .filter(|identity| identity.system_links == Some(identity.paths.len() as u64))
-                .count();
-            let has_outside_links = file_identities
-                .iter()
-                .any(|identity| identity.system_links.unwrap() > identity.paths.len() as u64);
-            size.saturating_mul(
-                reclaimable_copies.saturating_sub(usize::from(!has_outside_links)) as u64,
-            )
-        } else {
-            0
-        };
-        groups.push(DuplicateGroup {
-            size,
-            duplicate_bytes: size.saturating_mul(files.len() as u64),
-            reclaimable_bytes,
-            files,
-            file_identities,
-        });
+                .all(|identity| identity.system_links.is_some());
+            let reclaimable_bytes = if identities_known {
+                let reclaimable_copies = file_identities
+                    .iter()
+                    .filter(|identity| identity.system_links == Some(identity.paths.len() as u64))
+                    .count();
+                let has_outside_links = file_identities
+                    .iter()
+                    .any(|identity| identity.system_links.unwrap() > identity.paths.len() as u64);
+                size.saturating_mul(
+                    reclaimable_copies.saturating_sub(usize::from(!has_outside_links)) as u64,
+                )
+            } else {
+                0
+            };
+            groups.push(DuplicateGroup {
+                size,
+                duplicate_bytes: size.saturating_mul(files.len() as u64),
+                reclaimable_bytes,
+                files,
+                file_identities,
+            });
+        }
     }
     groups.sort_by(|a, b| {
         b.reclaimable_bytes
@@ -524,6 +549,66 @@ fn find_duplicates(files: &[FileEntry]) -> io::Result<Vec<DuplicateGroup>> {
             .then_with(|| a.files[0].path.cmp(&b.files[0].path))
     });
     Ok(groups)
+}
+
+/// Split one size-and-hash bucket into byte-for-byte equal content groups.
+/// Hashes are a candidate filter and do not establish content equality by themselves.
+fn partition_content_matches(
+    mut candidates: Vec<FileEntry>,
+    size: u64,
+) -> io::Result<Vec<Vec<FileEntry>>> {
+    candidates.sort_by(|left, right| left.path.cmp(&right.path));
+    let mut groups = Vec::<Vec<FileEntry>>::new();
+    for candidate in candidates {
+        let mut matching_group = None;
+        for (index, group) in groups.iter().enumerate() {
+            if files_have_equal_content(&candidate.path, &group[0].path, size)? {
+                matching_group = Some(index);
+                break;
+            }
+        }
+        if let Some(index) = matching_group {
+            groups[index].push(candidate);
+        } else {
+            groups.push(vec![candidate]);
+        }
+    }
+    Ok(groups)
+}
+
+fn files_have_equal_content(left: &Path, right: &Path, expected_size: u64) -> io::Result<bool> {
+    let mut left = File::open(left)?;
+    let mut right = File::open(right)?;
+    if left.metadata()?.len() != expected_size || right.metadata()?.len() != expected_size {
+        return Ok(false);
+    }
+
+    let mut left_buffer = [0_u8; 64 * 1024];
+    let mut right_buffer = [0_u8; 64 * 1024];
+    let mut remaining = expected_size;
+    while remaining > 0 {
+        let chunk_size = remaining.min(left_buffer.len() as u64) as usize;
+        if !read_exact_or_eof(&mut left, &mut left_buffer[..chunk_size])?
+            || !read_exact_or_eof(&mut right, &mut right_buffer[..chunk_size])?
+        {
+            return Ok(false);
+        }
+        if left_buffer[..chunk_size] != right_buffer[..chunk_size] {
+            return Ok(false);
+        }
+        remaining -= chunk_size as u64;
+    }
+
+    let mut trailing_byte = [0_u8; 1];
+    Ok(left.read(&mut trailing_byte)? == 0 && right.read(&mut trailing_byte)? == 0)
+}
+
+fn read_exact_or_eof(reader: &mut File, buffer: &mut [u8]) -> io::Result<bool> {
+    match reader.read_exact(buffer) {
+        Ok(()) => Ok(true),
+        Err(error) if error.kind() == io::ErrorKind::UnexpectedEof => Ok(false),
+        Err(error) => Err(error),
+    }
 }
 
 #[derive(Eq, Hash, PartialEq)]
@@ -607,7 +692,9 @@ fn hash_file(path: &Path) -> io::Result<blake3::Hash> {
 
 #[cfg(test)]
 mod tests {
-    use super::{resolve_scan_scope, scan, scan_with_exclusions};
+    use super::{
+        partition_content_matches, resolve_scan_scope, scan, scan_with_exclusions, FileEntry,
+    };
     use std::fs;
     use std::path::PathBuf;
     use std::time::{SystemTime, UNIX_EPOCH};
@@ -658,8 +745,76 @@ mod tests {
         assert_eq!(report.duplicate_groups[0].files.len(), 2);
         assert_eq!(report.duplicate_groups[0].duplicate_bytes, 30);
         assert_eq!(report.duplicate_groups[0].reclaimable_bytes, 15);
+        assert_eq!(report.duplicate_bytes(), 30);
+        assert_eq!(report.reclaimable_bytes(), 15);
         assert_eq!(report.type_stats[".txt"].files, 2);
         assert!(report.excluded_directories.is_empty());
+    }
+
+    #[test]
+    fn equal_hash_candidates_are_partitioned_by_exact_content() {
+        let temp = TempDir::new();
+        let contents = [
+            ("a-copy.txt", b"same bytes".as_slice()),
+            ("a-original.txt", b"same bytes".as_slice()),
+            ("b-copy.txt", b"other text".as_slice()),
+            ("b-original.txt", b"other text".as_slice()),
+        ];
+        let candidates = contents
+            .iter()
+            .map(|(name, bytes)| {
+                let path = temp.0.join(name);
+                fs::write(&path, bytes).unwrap();
+                let metadata = fs::metadata(&path).unwrap();
+                FileEntry {
+                    path,
+                    size: metadata.len(),
+                    allocated_size: None,
+                    modified: metadata.modified().unwrap(),
+                }
+            })
+            .collect();
+
+        // All files are passed as if their hashes collided. Only exact matches
+        // should remain in the same content group.
+        let groups = partition_content_matches(candidates, 10).unwrap();
+        assert_eq!(groups.len(), 2);
+        let group_names: Vec<Vec<String>> = groups
+            .iter()
+            .map(|group| {
+                group
+                    .iter()
+                    .map(|file| {
+                        file.path
+                            .file_name()
+                            .unwrap()
+                            .to_string_lossy()
+                            .into_owned()
+                    })
+                    .collect()
+            })
+            .collect();
+        assert_eq!(
+            group_names,
+            [
+                vec!["a-copy.txt".to_owned(), "a-original.txt".to_owned()],
+                vec!["b-copy.txt".to_owned(), "b-original.txt".to_owned()],
+            ]
+        );
+    }
+
+    #[test]
+    fn empty_files_with_equal_contents_form_a_duplicate_group() {
+        let temp = TempDir::new();
+        fs::write(temp.0.join("empty-a"), []).unwrap();
+        fs::write(temp.0.join("empty-b"), []).unwrap();
+
+        let report = scan(&temp.0).unwrap();
+        assert_eq!(report.duplicate_groups.len(), 1);
+        assert_eq!(report.duplicate_groups[0].size, 0);
+        assert_eq!(report.duplicate_groups[0].files.len(), 2);
+        assert_eq!(report.duplicate_bytes(), 0);
+        assert_eq!(report.reclaimable_bytes(), 0);
     }
 
     #[test]

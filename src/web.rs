@@ -388,7 +388,7 @@ fn handle_connection(
                 &format!("Content-Disposition: attachment; filename={filename}\r\n"),
             )
         }
-        ("GET", "/duplicates.csv") => {
+        ("GET", "/duplicates.csv" | "/duplicates.md") => {
             let filters = match duplicate_filters(&query) {
                 Ok(filters) => filters,
                 Err(error) => {
@@ -403,12 +403,25 @@ fn handle_connection(
             };
             let report = scan(root)?;
             let groups = duplicate_groups_for_filters(&report, &filters);
+            let (body, content_type, filename) = if path == "/duplicates.md" {
+                (
+                    duplicate_markdown_manifest(&groups),
+                    "text/markdown; charset=utf-8",
+                    "spacehound-duplicates.md",
+                )
+            } else {
+                (
+                    crate::duplicate_files::csv_manifest_groups(&groups),
+                    "text/csv; charset=utf-8",
+                    "spacehound-duplicates.csv",
+                )
+            };
             respond(
                 &mut stream,
                 "200 OK",
-                crate::duplicate_files::csv_manifest_groups(&groups),
-                "text/csv; charset=utf-8",
-                "Content-Disposition: attachment; filename=spacehound-duplicates.csv\r\n",
+                body,
+                content_type,
+                &format!("Content-Disposition: attachment; filename={filename}\r\n"),
             )
         }
         ("GET", "/changes.csv" | "/changes.json") => {
@@ -2082,7 +2095,7 @@ fn render_page(
         "<section id=\"duplicate-groups\"><h2>重复文件</h2><p class=\"muted\">扫描范围：<span class=\"file\">{}</span>，递归扫描普通文件，不跟随目录内的符号链接（根路径若为符号链接则先解析目标）。按文件大小预筛选，再以内容哈希确认。文件大小为逻辑长度；可释放空间按逻辑大小、保留一份副本并排除已识别的硬链接重复路径估算，不等同实际物理磁盘块回收量。</p>",
         escape(&report.root.display().to_string())
     ));
-    html.push_str("<div class=\"controls\"><a id=\"duplicate-export\" class=\"button\" href=\"/duplicates.csv\">下载重复文件 CSV</a><label for=\"dupe-sort\">排序依据</label><select id=\"dupe-sort\"><option value=\"reclaimable\">可释放空间</option><option value=\"occupied\">重复文件占用</option></select><button id=\"dupe-sort-direction\" type=\"button\" data-order=\"desc\">从多到少 ↓</button><label for=\"dupe-filter\">路径筛选</label><input id=\"dupe-filter\" type=\"search\" placeholder=\"输入文件名或路径\"><label for=\"min-size\">最小文件大小</label><input id=\"min-size\" type=\"number\" min=\"0\" value=\"0\" style=\"width:130px\"><span class=\"muted\">字节</span></div><p class=\"copy-notice\" aria-live=\"polite\"></p>");
+    html.push_str("<div class=\"controls\"><a id=\"duplicate-export\" class=\"button\" href=\"/duplicates.csv\">下载重复文件 CSV</a><a id=\"duplicate-markdown-export\" class=\"button\" href=\"/duplicates.md\">下载重复文件 Markdown</a><label for=\"dupe-sort\">排序依据</label><select id=\"dupe-sort\"><option value=\"reclaimable\">可释放空间</option><option value=\"occupied\">重复文件占用</option></select><button id=\"dupe-sort-direction\" type=\"button\" data-order=\"desc\">从多到少 ↓</button><label for=\"dupe-filter\">路径筛选</label><input id=\"dupe-filter\" type=\"search\" placeholder=\"输入文件名或路径\"><label for=\"min-size\">最小文件大小</label><input id=\"min-size\" type=\"number\" min=\"0\" value=\"0\" style=\"width:130px\"><span class=\"muted\">字节</span></div><p class=\"copy-notice\" aria-live=\"polite\"></p>");
     let duplicate_groups = crate::duplicate_files::ordered_groups(report);
     if duplicate_groups.is_empty() {
         html.push_str("<p class=\"muted\">没有发现内容相同的重复文件。</p>");
@@ -2225,6 +2238,7 @@ duplicateSortDirection.textContent=direction==='desc'?'从多到少 ↓':'从少
 sortDuplicateGroups();
 });
 const duplicateExport=document.getElementById('duplicate-export');
+const duplicateMarkdownExport=document.getElementById('duplicate-markdown-export');
 const updateDuplicateExport=()=>{
 const parameters=new URLSearchParams();
 const path= document.getElementById('dupe-filter').value;
@@ -2240,6 +2254,7 @@ if(duplicateSort.value==='occupied')parameters.set('sort','occupied');
 if(duplicateSortDirection.dataset.order==='asc')parameters.set('order','asc');
 const query=parameters.toString();
 duplicateExport.href=query?`/duplicates.csv?${query}`:'/duplicates.csv';
+duplicateMarkdownExport.href=query?`/duplicates.md?${query}`:'/duplicates.md';
 };
 document.getElementById('dupe-filter').addEventListener('input',updateDuplicateExport);
 document.getElementById('min-size').addEventListener('input',updateDuplicateExport);
@@ -3324,6 +3339,39 @@ fn render_duplicate_group(html: &mut String, index: usize, group: &DuplicateGrou
         ));
     }
     html.push_str("</details>");
+}
+
+fn duplicate_markdown_manifest(groups: &[&DuplicateGroup]) -> String {
+    let mut markdown = String::from(
+        "# Spacehound 重复文件清单\n\n文件大小为逻辑长度，可释放空间为估算值。此清单供人工核对，不会删除文件。\n\n| 重复组 | 单个文件大小（字节） | 文件数 | 文件占用合计（字节） | 可释放空间（字节） | 硬链接关系 | 文件路径 |\n| ---: | ---: | ---: | ---: | ---: | --- | --- |\n",
+    );
+    for (index, group) in groups.iter().enumerate() {
+        for file in &group.files {
+            let relation = group
+                .identity_for_path(&file.path)
+                .map(|identity| identity.relation_label())
+                .unwrap_or_else(|| "文件身份未知，无法确认硬链接关系".to_owned());
+            markdown.push_str(&format!(
+                "| {} | {} | {} | {} | {} | {} | {} |\n",
+                index + 1,
+                group.size,
+                group.files.len(),
+                group.duplicate_bytes,
+                group.reclaimable_bytes,
+                markdown_table_cell(&relation),
+                markdown_table_cell(&file.path.display().to_string())
+            ));
+        }
+    }
+    markdown
+}
+
+fn markdown_table_cell(value: &str) -> String {
+    value
+        .replace('\\', "\\\\")
+        .replace('|', "\\|")
+        .replace("\r\n", "<br>")
+        .replace(['\r', '\n'], "<br>")
 }
 
 fn changes_json(growth: &GrowthReport) -> String {
