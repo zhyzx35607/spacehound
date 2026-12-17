@@ -113,6 +113,8 @@ jobs:
         run: bash scripts/smoke_extension_usage.sh
       - name: 目录占用报告实跑
         run: bash scripts/smoke_directory_usage.sh
+      - name: 目录占用排行与 CSV 导出实跑
+        run: bash scripts/smoke_directory_usage_report.sh
       - name: 长期未修改大文件实跑
         run: bash scripts/smoke_stale_large_files.sh
       - name: 归档候选时间筛选与导出实跑

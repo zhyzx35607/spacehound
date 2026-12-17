@@ -276,6 +276,81 @@ fn directory_usage_page_and_exports_use_live_scan_results() {
         markdown.contains("/zeta/nested | 2 | 1 | 12 |"),
         "{markdown}"
     );
+
+    let ranked = get(&address, "/directory-usage?depth=0&sort=path&top=4");
+    assert!(ranked.starts_with("HTTP/1.1 200 OK"), "{ranked}");
+    assert!(ranked.contains("name=\"limit\""), "{ranked}");
+    assert!(ranked.contains("value=\"4\""), "{ranked}");
+    assert!(
+        ranked.contains("/directory-usage.csv?depth=0&amp;sort=path&amp;limit=4"),
+        "{ranked}"
+    );
+    assert!(
+        ranked.contains("/directory-usage.md?depth=0&amp;sort=path&amp;limit=4"),
+        "{ranked}"
+    );
+    assert!(
+        ranked.find("/目录占用/alpha").unwrap() < ranked.find("/目录占用/zeta/nested").unwrap(),
+        "排行必须按累计占用从大到小：{ranked}"
+    );
+
+    let limited_csv = get(&address, "/directory-usage.csv?depth=0&sort=path&n=3");
+    assert!(limited_csv.starts_with("HTTP/1.1 200 OK"), "{limited_csv}");
+    assert!(limited_csv.contains("/alpha,1,1,23\r\n"), "{limited_csv}");
+    assert!(!limited_csv.contains("/zeta/nested"), "{limited_csv}");
+
+    let zero_limit = get(&address, "/directory-usage?limit=0");
+    assert!(
+        zero_limit.contains("显示上限为 0（limit=0）"),
+        "{zero_limit}"
+    );
+    assert!(
+        zero_limit.contains("没有符合条件的目录占用结果"),
+        "{zero_limit}"
+    );
+
+    let invalid_limit = get(&address, "/directory-usage?limit=-1");
+    assert!(
+        invalid_limit.starts_with("HTTP/1.1 400 Bad Request"),
+        "{invalid_limit}"
+    );
+}
+
+#[test]
+fn directory_usage_empty_scan_has_chinese_feedback() {
+    let temp = TempDir::new();
+    let root = temp.0.join("空扫描");
+    fs::create_dir_all(root.join("空目录")).unwrap();
+
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap().to_string();
+    drop(listener);
+    let mut server = Server(
+        Command::new(env!("CARGO_BIN_EXE_spacehound"))
+            .args(["web", root.to_str().unwrap(), "--bind", &address])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap(),
+    );
+
+    let mut ready = false;
+    for _ in 0..60 {
+        if server.0.try_wait().unwrap().is_some() {
+            panic!("内嵌网页服务意外退出");
+        }
+        if TcpStream::connect(&address).is_ok() {
+            ready = true;
+            break;
+        }
+        thread::sleep(Duration::from_millis(50));
+    }
+    assert!(ready, "内嵌网页服务未能启动");
+
+    let page = get(&address, "/directory-usage");
+    assert!(page.starts_with("HTTP/1.1 200 OK"), "{page}");
+    assert!(page.contains("扫描目录中没有扫描到文件"), "{page}");
+    assert!(page.contains("空目录"), "{page}");
 }
 
 #[test]

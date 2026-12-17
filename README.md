@@ -6,7 +6,7 @@ Spacehound 在本机扫描目录，帮助你查看空间占用、定位大文件
 
 - 递归统计目录大小、文件类型和大文件，按扩展名查看完整文件清单并导出 CSV，同时汇总视频、图片、音频、压缩包等类别的数量与空间占比。
 - 将扫描结果保存为 JSON 报告，包含目录占用、文件类型汇总和最大文件；可分享报告文件并重新查看，无需再次扫描原目录。
-- 生成目录占用层级报告，可限制显示深度、按占用或路径排序，并导出 CSV 或 Markdown。
+- 生成目录占用层级报告，可限制显示深度、按占用或路径排序，或按累计占用列出全局前 N 个目录，并导出 CSV 或 Markdown。
 - 生成按占用排序的目录树状图，可在终端或本地网页中逐层检查目录和文件。
 - 先按大小筛选候选文件，再通过 BLAKE3 内容哈希确认重复文件。结果显示重复占用和保留一个副本后的可释放空间；硬链接不会被重复计入可释放空间。
 - 在目录扫描结果中按文件系统身份列出硬链接组、共享路径和去重后的实际分配空间；单文件检查还报告系统链接数及扫描完整性。
@@ -376,22 +376,24 @@ cargo test --all --locked
 
 ### 目录占用层级报告
 
-`directory-usage` 按层级汇总目录占用。可限制报告深度，并按目录大小或路径排列；父目录统计包含其子目录，不要将父子目录行重复相加。默认在终端查看报告：
+`directory-usage` 默认按层级汇总目录占用，可限制报告深度，并按同级目录大小或路径排列。使用 `--limit N`（简写 `-n N`，也可写 `--top N`）时，改为对所有层级的目录按累计总大小从大到小全局排行；大小相同时按路径升序排列，结果最多 N 行，扫描根目录也计为一行。此模式下 `--depth` 和 `--sort-by` 不生效。父目录统计包含其子目录，不要将父子目录行重复相加。默认在终端查看报告：
 
 ```sh
 spacehound directory-usage ~/Downloads
 spacehound directory-usage ~/Downloads --depth 2 --sort-by size
 spacehound directory-usage ~/Downloads --depth 3 --sort-by path
+spacehound directory-usage ~/Downloads --limit 10
 ```
 
-使用 `--format` 选择 CSV 或 Markdown，并通过 `--output` 保存报告：
+排行上限同样作用于终端输出和导出的报告；上限为 `0` 时不显示目录行。不指定上限时保留完整的层级视图。使用 `--format` 选择 CSV 或 Markdown，并通过 `--output` 保存报告：
 
 ```sh
 spacehound directory-usage ~/Downloads --depth 3 --sort-by size --format csv --output 目录占用.csv
 spacehound directory-usage ~/Downloads --depth 3 --sort-by path --format markdown --output 目录占用.md
+spacehound directory-usage ~/Downloads --top 10 --format csv --output 占用排行.csv
 ```
 
-CSV 适合在表格软件中筛选和整理，Markdown 适合嵌入文档或代码仓库。扫描只读取文件，不会删除或移动内容。
+CSV 适合在表格软件中筛选和整理，Markdown 适合嵌入文档或代码仓库。网页工作台的“目录占用”页面也可以设置排行上限；页面及其 CSV、Markdown 下载会采用相同的全局排行。扫描只读取文件，不会删除或移动内容。
 
 ### 文件类型报告与 CSV 导出
 
@@ -651,7 +653,7 @@ bash scripts/smoke_open_deleted_files.sh
 cargo run -- web ~/Downloads
 ```
 
-在网页的“目录占用”入口可查看目录层级和占用情况；展开目录可继续检查下级目录。使用页面中的 CSV 或 Markdown 下载操作，可将目录占用报告保存到本地。
+在网页的“目录占用”入口可查看目录层级和占用情况；展开目录可继续检查下级目录。默认报告按目录层级展示，可选择深度和同级排序；填写“最多排行”后，页面改为按累计占用展示所有层级中最大的前 N 个目录，扫描根目录包含在 N 行之内，大小相同时按路径升序排列。排行模式下深度和同级排序设置不生效；清空上限即可恢复层级视图。页面中的 CSV 或 Markdown 下载会保留当前排行上限或层级设置。扫描只读取文件，不会删除或移动内容。
 
 大文件视图默认显示前 10 个匹配结果，可调整显示上限，并按大小依据或目录和路径排序；还可按最小大小、目录、类型和路径筛选。可导出当前显示项 CSV，或勾选项目后分别导出 CSV、Markdown 清理清单供人工核对。文件年龄视图可组合目录、大小和日期筛选，再下载当前结果 CSV。重复文件视图会显示扫描根目录、扫描规则、每组的全部路径、硬链接关系、文件大小和可释放空间，可按路径和最小文件大小筛选，按可释放空间或重复占用排序，并可下载 CSV 或 Markdown 清单。下载入口为 `/duplicates.csv` 和 `/duplicates.md`，文件名分别为 `spacehound-duplicates.csv` 与 `spacehound-duplicates.md`；导出会沿用当前页面的路径、最小大小、排序依据和排序方向筛选条件。大小及空间估算基于逻辑文件长度，不代表物理磁盘块的精确回收量。网页只帮助检查和导出，不会删除或移动文件。
 

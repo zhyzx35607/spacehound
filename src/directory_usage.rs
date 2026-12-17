@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 
 use crate::ScanReport;
@@ -20,10 +20,9 @@ pub struct DirectoryUsage {
 /// Build a depth-limited directory tree, sorting sibling directories by size or path.
 pub fn summarize(report: &ScanReport, max_depth: usize, sort_by: SortBy) -> Vec<DirectoryUsage> {
     let mut children = HashMap::<PathBuf, Vec<PathBuf>>::new();
-    let mut file_counts = HashMap::<PathBuf, u64>::new();
+    let file_counts = directory_file_counts(report);
     for directory in &report.directories {
         children.entry(directory.clone()).or_default();
-        file_counts.entry(directory.clone()).or_default();
         if directory != &report.root {
             if let Some(parent) = directory.parent() {
                 children
@@ -31,21 +30,6 @@ pub fn summarize(report: &ScanReport, max_depth: usize, sort_by: SortBy) -> Vec<
                     .or_default()
                     .push(directory.clone());
             }
-        }
-    }
-
-    for file in &report.files {
-        let mut directory = file.path.parent();
-        while let Some(path) = directory {
-            if !path.starts_with(&report.root) {
-                break;
-            }
-            let count = file_counts.entry(path.to_path_buf()).or_default();
-            *count = count.saturating_add(1);
-            if path == report.root {
-                break;
-            }
-            directory = path.parent();
         }
     }
 
@@ -81,6 +65,83 @@ pub fn summarize(report: &ScanReport, max_depth: usize, sort_by: SortBy) -> Vec<
         }
     }
     rows
+}
+
+/// Rank directories by cumulative logical size and return at most `limit` rows.
+///
+/// A directory's size is read directly from `report.dir_sizes`, where scanner
+/// results already include all files below that directory. This keeps parent
+/// rows cumulative when both a parent and one of its children are returned.
+/// Known zero-byte directories are retained in the ranking, and a zero limit
+/// intentionally produces no rows.
+pub fn rank(report: &ScanReport, limit: usize) -> Vec<DirectoryUsage> {
+    if limit == 0 {
+        return Vec::new();
+    }
+
+    let file_counts = directory_file_counts(report);
+    let mut paths = BTreeSet::new();
+    paths.extend(
+        report
+            .directories
+            .iter()
+            .filter(|path| path.starts_with(&report.root))
+            .cloned(),
+    );
+    paths.extend(
+        report
+            .dir_sizes
+            .keys()
+            .filter(|path| path.starts_with(&report.root))
+            .cloned(),
+    );
+
+    let mut rows: Vec<_> = paths
+        .into_iter()
+        .map(|path| DirectoryUsage {
+            depth: directory_depth(&report.root, &path),
+            files: file_counts.get(&path).copied().unwrap_or_default(),
+            bytes: report.dir_sizes.get(&path).copied().unwrap_or_default(),
+            path,
+        })
+        .collect();
+    rows.sort_by(|left, right| {
+        right
+            .bytes
+            .cmp(&left.bytes)
+            .then_with(|| left.path.cmp(&right.path))
+    });
+    rows.truncate(limit);
+    rows
+}
+
+fn directory_file_counts(report: &ScanReport) -> HashMap<PathBuf, u64> {
+    let mut file_counts = HashMap::<PathBuf, u64>::new();
+    for directory in &report.directories {
+        file_counts.entry(directory.clone()).or_default();
+    }
+
+    for file in &report.files {
+        let mut directory = file.path.parent();
+        while let Some(path) = directory {
+            if !path.starts_with(&report.root) {
+                break;
+            }
+            let count = file_counts.entry(path.to_path_buf()).or_default();
+            *count = count.saturating_add(1);
+            if path == report.root {
+                break;
+            }
+            directory = path.parent();
+        }
+    }
+    file_counts
+}
+
+fn directory_depth(root: &Path, path: &Path) -> usize {
+    path.strip_prefix(root)
+        .map(|relative| relative.components().count())
+        .unwrap_or_default()
 }
 
 /// Export a directory tree as a UTF-8 BOM CSV for spreadsheet applications.
@@ -148,7 +209,7 @@ mod tests {
 
     use crate::{FileEntry, ScanReport};
 
-    use super::{summarize, to_csv, to_markdown, DirectoryUsage, SortBy};
+    use super::{rank, summarize, to_csv, to_markdown, DirectoryUsage, SortBy};
 
     fn report() -> ScanReport {
         let root = PathBuf::from("/scan");
@@ -233,6 +294,82 @@ mod tests {
                 PathBuf::from("/scan/alpha/deep"),
                 PathBuf::from("/scan/beta"),
             ]
+        );
+    }
+
+    #[test]
+    fn ranks_cumulative_directories_and_honors_limit() {
+        let fixture = report();
+        assert_eq!(
+            rank(&fixture, 2),
+            vec![
+                DirectoryUsage {
+                    path: fixture.root.clone(),
+                    depth: 0,
+                    files: 4,
+                    bytes: 17,
+                },
+                DirectoryUsage {
+                    path: fixture.root.join("alpha"),
+                    depth: 1,
+                    files: 2,
+                    bytes: 12,
+                },
+            ]
+        );
+        assert!(rank(&fixture, 0).is_empty());
+    }
+
+    #[test]
+    fn ranks_empty_directories_and_ties_by_path() {
+        let mut fixture = report();
+        let empty = fixture.root.join("empty");
+        let delta = fixture.root.join("delta");
+        let gamma = fixture.root.join("gamma");
+        fixture
+            .directories
+            .extend([empty.clone(), delta.clone(), gamma.clone()]);
+        fixture
+            .dir_sizes
+            .extend([(empty.clone(), 0), (delta.clone(), 2), (gamma.clone(), 2)]);
+
+        let rows = rank(&fixture, 10);
+        assert_eq!(
+            rows.iter().map(|row| row.path.clone()).collect::<Vec<_>>(),
+            vec![
+                fixture.root.clone(),
+                fixture.root.join("alpha"),
+                fixture.root.join("alpha/deep"),
+                fixture.root.join("beta"),
+                delta,
+                gamma,
+                empty.clone(),
+            ]
+        );
+        assert_eq!(
+            rows.iter()
+                .find(|row| row.path == empty)
+                .map(|row| (row.files, row.bytes, row.depth)),
+            Some((0, 0, 1))
+        );
+    }
+
+    #[test]
+    fn ranking_without_directory_metadata_has_no_rows() {
+        let mut fixture = report();
+        fixture.files.clear();
+        fixture.directories.clear();
+        fixture.dir_sizes.clear();
+
+        assert!(rank(&fixture, 10).is_empty());
+        assert_eq!(
+            summarize(&fixture, 1, SortBy::Size),
+            vec![DirectoryUsage {
+                path: fixture.root,
+                depth: 0,
+                files: 0,
+                bytes: 0,
+            }]
         );
     }
 

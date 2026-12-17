@@ -223,12 +223,20 @@ enum Command {
         /// 要扫描的目录
         #[arg(value_name = "路径")]
         path: PathBuf,
-        /// 最多汇总到相对扫描目录的此层级（默认 1）
+        /// 无 --limit 时最多汇总到相对扫描目录的此层级（默认 1）
         #[arg(long, default_value_t = 1, value_name = "层级")]
         depth: usize,
-        /// 排序方式：按占用大小从大到小或按路径排序
+        /// 无 --limit 时同级目录按占用大小从大到小或按路径排序
         #[arg(long = "sort-by", value_enum, default_value_t = DirectoryUsageSortBy::Size, value_name = "方式")]
         sort_by: DirectoryUsageSortBy,
+        /// 最多显示或导出按累计占用排序的此数量目录；指定后对所有层级排行
+        #[arg(
+            short = 'n',
+            long = "limit",
+            visible_alias = "top",
+            value_name = "数量"
+        )]
+        limit: Option<usize>,
         /// 报告格式
         #[arg(long, value_enum, default_value_t = DirectoryUsageFormat::Markdown, value_name = "格式")]
         format: DirectoryUsageFormat,
@@ -784,6 +792,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             path,
             depth,
             sort_by,
+            limit,
             format,
             output,
             ..
@@ -793,7 +802,24 @@ fn main() -> Result<(), Box<dyn Error>> {
                 DirectoryUsageSortBy::Size => spacehound::directory_usage::SortBy::Size,
                 DirectoryUsageSortBy::Path => spacehound::directory_usage::SortBy::Path,
             };
-            let rows = spacehound::directory_usage::summarize(&report, depth, sort);
+            let rows = match limit {
+                Some(limit) => spacehound::directory_usage::rank(&report, limit),
+                None => spacehound::directory_usage::summarize(&report, depth, sort),
+            };
+            if report.files.is_empty() {
+                if report.directories.len() == 1 {
+                    eprintln!("扫描目录为空：该目录下没有扫描到文件或子目录。");
+                } else {
+                    eprintln!("扫描目录中没有扫描到文件。");
+                }
+            }
+            if rows.is_empty() {
+                if limit == Some(0) {
+                    eprintln!("排行上限为 0：没有输出目录占用结果。");
+                } else {
+                    eprintln!("没有可显示的目录占用结果。");
+                }
+            }
             let rendered = match format {
                 DirectoryUsageFormat::Csv => {
                     spacehound::directory_usage::to_csv(&report.root, &rows)
