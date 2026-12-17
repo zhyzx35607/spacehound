@@ -170,7 +170,7 @@ spacehound compare baseline current --root "$scan_dir" --format csv --output "$r
 bash scripts/smoke_current_head_ci_recovery.sh
 ```
 
-脚本默认构建当前源码；若已构建，可通过 `--binary <spacehound>` 指定可执行文件。实跑失败时先检查命令输出和退出码，确认临时目录可写且文件系统扫描完整，再以同一 `--root` 重新保存两份快照。不要把扫描不完整造成的缺失路径当作删除。
+脚本默认构建当前源码；若已构建，可通过 `--binary <spacehound>` 指定可执行文件。实跑失败时先检查命令输出和退出码，确认临时目录可写且文件系统扫描完整；需要重试时重新运行脚本，它会创建并清理新的隔离样例。手动排查时，`snapshot` 的扫描目录是位置参数：两次快照都对同一目录运行，再将该目录传给 `compare --root`。对真实数据，保留已有历史基线，不要为排查而覆盖重建。不要把扫描不完整造成的缺失路径当作删除。
 
 ### 快速演示
 

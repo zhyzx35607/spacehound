@@ -112,7 +112,7 @@ expected_changes = (
     (root / "文件变化/扩写.bin", ["大小变化", "3", "8", "+5"]),
 )
 for path, expected_prefix in expected_changes:
-    rows = [line.strip().split() for line in comparison if line.strip().endswith(str(path))]
+    rows = [line.strip().split(maxsplit=4) for line in comparison if line.strip().endswith(str(path))]
     if rows != [expected_prefix + [str(path)]]:
         raise SystemExit(f"失败：文件变化不匹配 {path}：{rows!r}")
 
