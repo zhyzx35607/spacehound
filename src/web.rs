@@ -276,7 +276,7 @@ fn handle_connection(
                 &format!("Content-Disposition: attachment; filename={filename}\r\n"),
             )
         }
-        ("GET", "/types.csv") => {
+        ("GET", "/types.csv" | "/types-files.csv") => {
             let filters = match file_type_filters(&query) {
                 Ok(filters) => filters,
                 Err(error) => {
@@ -291,13 +291,25 @@ fn handle_connection(
             };
             let report = scan(root)?;
             let files = filter_type_files(&report, &filters);
-            let extensions = filetype_usage::summarize_extensions(&files);
+            let (body, filename) = if path == "/types-files.csv" {
+                let extensions = filetype_usage::summarize_extension_files(&files);
+                (
+                    filetype_usage::extension_files_to_csv(&report.root, &extensions),
+                    "spacehound-type-files.csv",
+                )
+            } else {
+                let extensions = filetype_usage::summarize_extensions(&files);
+                (
+                    filetype_usage::extensions_to_csv(&report.root, &extensions),
+                    "spacehound-types.csv",
+                )
+            };
             respond(
                 &mut stream,
                 "200 OK",
-                filetype_usage::extensions_to_csv(&report.root, &extensions),
+                body,
                 "text/csv; charset=utf-8",
-                "Content-Disposition: attachment; filename=spacehound-types.csv\r\n",
+                &format!("Content-Disposition: attachment; filename={filename}\r\n"),
             )
         }
         ("GET", "/type-files.csv") => {
@@ -320,7 +332,7 @@ fn handle_connection(
                 "200 OK",
                 scan_report::filtered_files_csv(&files),
                 "text/csv; charset=utf-8",
-                "Content-Disposition: attachment; filename=spacehound-type-files.csv\r\n",
+                "Content-Disposition: attachment; filename=spacehound-filtered-files.csv\r\n",
             )
         }
         ("GET", "/hardlinks") => hardlink_detail(&mut stream, &query, root),
@@ -2726,7 +2738,7 @@ fn render_extension_usage(
         .iter()
         .fold(0_u64, |total, file| total.saturating_add(file.size));
     let csv_url = file_type_csv_url("/types.csv", filters);
-    let files_csv_url = file_type_csv_url("/type-files.csv", filters);
+    let files_csv_url = file_type_csv_url("/types-files.csv", filters);
     let selected_file_type = filters.file_type.map(file_category_key).unwrap_or_default();
     let directory = filters
         .directory

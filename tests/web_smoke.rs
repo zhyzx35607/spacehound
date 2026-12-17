@@ -973,7 +973,7 @@ fn file_type_page_and_csv_exports_share_filters_and_full_file_details() {
     let files_csv = get(&address, "/type-files.csv");
     assert!(files_csv.starts_with("HTTP/1.1 200 OK"), "{files_csv}");
     assert!(
-        files_csv.contains("filename=spacehound-type-files.csv"),
+        files_csv.contains("filename=spacehound-filtered-files.csv"),
         "{files_csv}"
     );
     let files_csv_body = response_body(&files_csv);
@@ -998,6 +998,26 @@ fn file_type_page_and_csv_exports_share_filters_and_full_file_details() {
     assert!(
         !files_csv_body.contains("统计行,扫描范围,扩展名"),
         "{files_csv}"
+    );
+
+    let extension_files_csv = get(&address, "/types-files.csv");
+    assert!(
+        extension_files_csv.starts_with("HTTP/1.1 200 OK"),
+        "{extension_files_csv}"
+    );
+    assert!(
+        extension_files_csv.contains("filename=spacehound-type-files.csv"),
+        "{extension_files_csv}"
+    );
+    let extension_files_body = response_body(&extension_files_csv);
+    assert!(
+        extension_files_body
+            .starts_with("\u{feff}统计行,扫描范围,扩展名,文件数,占用字节,占比,文件路径\r\n"),
+        "{extension_files_csv}"
+    );
+    assert!(
+        extension_files_body.contains(&format!("文件,{},.mp4,1,30,", root.display())),
+        "{extension_files_csv}"
     );
 
     let filtered_query = format!(
@@ -1077,6 +1097,8 @@ fn file_type_page_and_csv_exports_share_filters_and_full_file_details() {
     assert!(extension_usage.contains("value=\".mp4\""));
     assert!(extension_usage
         .contains("/types.csv?file_type=&amp;extension=.mp4&amp;directory=&amp;min_size=0"));
+    assert!(extension_usage
+        .contains("/types-files.csv?file_type=&amp;extension=.mp4&amp;directory=&amp;min_size=0"));
 
     let extension_summary = get(&address, &format!("/types.csv?{extension_query}"));
     assert!(
@@ -1088,6 +1110,16 @@ fn file_type_page_and_csv_exports_share_filters_and_full_file_details() {
         "{extension_summary}"
     );
     assert!(!extension_summary.contains(".png"), "{extension_summary}");
+    let extension_manifest = get(&address, &format!("/types-files.csv?{extension_query}"));
+    assert!(
+        extension_manifest.starts_with("HTTP/1.1 200 OK"),
+        "{extension_manifest}"
+    );
+    let extension_manifest_body = response_body(&extension_manifest);
+    assert!(extension_manifest_body.contains("汇总,"));
+    assert!(extension_manifest_body.contains(large_video.to_str().unwrap()));
+    assert!(extension_manifest_body.contains(small_video.to_str().unwrap()));
+    assert!(!extension_manifest_body.contains("image.png"));
     let extension_files = get(&address, &format!("/type-files.csv?{extension_query}"));
     assert!(
         extension_files.starts_with("HTTP/1.1 200 OK"),
@@ -1212,7 +1244,7 @@ fn combined_file_filters_match_page_and_csv_without_mutating_files() {
         type_usage.contains("name=\"min_size\" type=\"number\" min=\"0\" step=\"1\" value=\"12\"")
     );
     assert!(type_usage.contains(
-        "/type-files.csv?file_type=video&amp;extension=.mp4&amp;directory=media%2Fvideo&amp;min_size=12"
+        "/types-files.csv?file_type=video&amp;extension=.mp4&amp;directory=media%2Fvideo&amp;min_size=12"
     ));
 
     let category_details = page
