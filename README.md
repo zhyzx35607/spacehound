@@ -594,6 +594,14 @@ cargo run -- scan ~/Downloads --duplicates --output 空间报告.csv
 cargo run -- candidates ~/Downloads --output 重复文件候选清单.txt
 ```
 
+如需在不触碰个人目录的前提下验证真实 CLI 和 CSV 导出，可运行专用冒烟脚本：
+
+```sh
+bash scripts/smoke_duplicate_file_report.sh
+```
+
+脚本在 `$TMPDIR` 创建两份内容完全相同的文件，以及一份大小相同但有一个字节不同的文件；随后实跑 `spacehound duplicates --output`，检查终端汇总、CSV 表头、重复路径和可释放字节数，确认近似但不完全相同的文件不会被误报。脚本会自动清理临时目录。
+
 `candidates` 输出供人工核对的带注释制表符文本，不是 CSV。每组按路径排序，首个路径标为 `保留`，其余标为 `候选`；该清单不执行删除。完整报告的扫描选项和 JSON/CSV 字段见“全量空间报告”一节。
 
 重复文件占用按“单个文件逻辑大小 × 组内路径数”统计。可释放空间按保留一份内容副本估算，并扣除已识别为同一文件对象的硬链接路径。估算基于逻辑大小，不代表文件系统实际可回收的磁盘块；文件系统未提供文件身份或扫描不完整时，硬链接关系和估算也可能不完整。
