@@ -35,6 +35,27 @@ enum ScanGroupBy {
     Size,
 }
 
+#[derive(Clone, Copy, Debug, ValueEnum)]
+enum ScanFileType {
+    Image,
+    Video,
+    Audio,
+    Archive,
+    Other,
+}
+
+impl From<ScanFileType> for spacehound::filetype_map::FileCategory {
+    fn from(file_type: ScanFileType) -> Self {
+        match file_type {
+            ScanFileType::Image => Self::Image,
+            ScanFileType::Video => Self::Video,
+            ScanFileType::Audio => Self::Audio,
+            ScanFileType::Archive => Self::Archive,
+            ScanFileType::Other => Self::Other,
+        }
+    }
+}
+
 impl From<ScanGroupBy> for spacehound::scan_report::GroupBy {
     fn from(group_by: ScanGroupBy) -> Self {
         match group_by {
@@ -138,6 +159,21 @@ enum Command {
         /// 排除指定目录，可重复使用；相对路径以扫描根目录为基准
         #[arg(long = "exclude-dir", value_name = "路径")]
         exclude_dir: Vec<PathBuf>,
+        /// 按文件类别筛选：image、video、audio、archive 或 other
+        #[arg(long, value_enum, value_name = "类别")]
+        file_type: Option<ScanFileType>,
+        /// 按扩展名筛选，不区分大小写，例如 .png
+        #[arg(long, value_name = "扩展名")]
+        extension: Option<String>,
+        /// 只选择此目录及其子目录中的文件；相对路径以扫描根目录为基准
+        #[arg(long, value_name = "路径")]
+        directory: Option<PathBuf>,
+        /// 按逻辑文件大小筛选，单位为字节
+        #[arg(long, value_name = "字节")]
+        min_size: Option<u64>,
+        /// 将匹配文件导出为 CSV；输出路径必须在扫描目录之外
+        #[arg(long, value_name = "文件.csv")]
+        export_filtered_csv: Option<PathBuf>,
         /// 仅预览规范化后的扫描根目录与排除目录，不执行扫描
         #[arg(long)]
         preview_scope: bool,
@@ -547,6 +583,11 @@ fn main() -> Result<(), Box<dyn Error>> {
             path,
             path_option,
             exclude_dir,
+            file_type,
+            extension,
+            directory,
+            min_size,
+            export_filtered_csv,
             preview_scope,
             output,
             modified_after,
@@ -560,6 +601,11 @@ fn main() -> Result<(), Box<dyn Error>> {
             ..
         } => {
             let path = path.or(path_option).expect("clap requires a scan path");
+            let has_file_filters = file_type.is_some()
+                || extension.is_some()
+                || directory.is_some()
+                || min_size.is_some();
+            let filtered_scan_requested = has_file_filters || export_filtered_csv.is_some();
             let scan_action_requested = output.is_some()
                 || modified_after.is_some()
                 || modified_before.is_some()
@@ -568,7 +614,8 @@ fn main() -> Result<(), Box<dyn Error>> {
                 || files
                 || group_by.is_some()
                 || duplicates
-                || save_report.is_some();
+                || save_report.is_some()
+                || filtered_scan_requested;
             if preview_scope && scan_action_requested {
                 return Err(io::Error::new(
                     io::ErrorKind::InvalidInput,
@@ -595,11 +642,12 @@ fn main() -> Result<(), Box<dyn Error>> {
                     || format.is_some()
                     || modified_after.is_some()
                     || modified_before.is_some()
-                    || files)
+                    || files
+                    || filtered_scan_requested)
             {
                 return Err(io::Error::new(
                     io::ErrorKind::InvalidInput,
-                    "完整空间报告不能与 --format、--export、--files 或修改时间筛选选项同时使用。",
+                    "完整空间报告不能与 --format、--export、--files、修改时间筛选或文件筛选选项同时使用。",
                 )
                 .into());
             }
@@ -657,6 +705,43 @@ fn main() -> Result<(), Box<dyn Error>> {
                     eprintln!("扫描报告已导出：{}", output.display());
                 } else {
                     print!("{rendered}");
+                }
+                return Ok(());
+            }
+            if filtered_scan_requested {
+                if output.is_some()
+                    || modified_after.is_some()
+                    || modified_before.is_some()
+                    || format.is_some()
+                    || candidate_export.is_some()
+                    || files
+                {
+                    return Err(io::Error::new(
+                        io::ErrorKind::InvalidInput,
+                        "文件筛选不能与 --output、--format、--export、--files 或修改时间筛选选项同时使用。",
+                    )
+                    .into());
+                }
+                let filters = spacehound::scan_report::FileFilters {
+                    file_type: file_type.map(Into::into),
+                    extension,
+                    directory,
+                    path_contains: None,
+                    min_size: min_size.unwrap_or_default(),
+                };
+                let matching_files = spacehound::scan_report::filter_files(&report, &filters);
+                if let Some(export) = export_filtered_csv {
+                    let export = output_path_outside_root(&report.root, &export, "筛选文件清单")?;
+                    fs::write(
+                        &export,
+                        spacehound::scan_report::filtered_files_csv(&matching_files),
+                    )?;
+                    println!("筛选文件 CSV 已导出：{}", export.display());
+                }
+                if matching_files.is_empty() {
+                    println!("没有匹配的文件。");
+                } else {
+                    print_filtered_files(&matching_files);
                 }
                 return Ok(());
             }
@@ -2689,6 +2774,23 @@ fn print_archive_candidates(files: &[spacehound::FileEntry]) {
             "{:>12}  {:<25}  {}",
             format_bytes(file.size),
             spacehound::file_age::format_modified(file.modified),
+            file.path.display()
+        );
+    }
+}
+
+fn print_filtered_files(files: &[&spacehound::FileEntry]) {
+    println!("匹配文件：{} 个", files.len());
+    println!(
+        "{:>12}  {:<25}  {:<8}  文件路径",
+        "大小", "最后修改时间", "文件类型"
+    );
+    for file in files {
+        println!(
+            "{:>12}  {:<25}  {:<8}  {}",
+            format_bytes(file.size),
+            spacehound::file_age::format_modified(file.modified),
+            spacehound::filetype_map::category_for_path(&file.path).label(),
             file.path.display()
         );
     }
