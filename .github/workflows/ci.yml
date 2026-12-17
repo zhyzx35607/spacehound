@@ -113,6 +113,8 @@ jobs:
         run: bash scripts/smoke_file_type_report.sh
       - name: 文件类型用量实跑
         run: bash scripts/smoke_extension_usage.sh
+      - name: 文件类型用量恢复回归实跑
+        run: bash scripts/smoke_file_type_usage_ci_recovery.sh --binary target/debug/spacehound
       - name: 目录占用报告实跑
         run: bash scripts/smoke_directory_usage.sh
       - name: 目录占用排行与 CSV 导出实跑
