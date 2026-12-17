@@ -3,7 +3,7 @@ use std::io::{self, BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use crate::{
     file_age::{self, AgeBucket, FileAgeFilters, FileAgeSort},
@@ -986,12 +986,22 @@ fn render_comparison_page(
     let growth = match growth_compare::compare(options.previous, options.current) {
         Ok(growth) => growth,
         Err(error) => {
+            let notice = if options.previous.root != options.current.root {
+                format!(
+                    "{}：{error}。之前的扫描根目录：{}；当前扫描根目录：{}。请确保两个快照对应同一扫描目录范围。",
+                    options.error_label,
+                    options.previous.root.display(),
+                    options.current.root.display()
+                )
+            } else {
+                format!("{}：{error}", options.error_label)
+            };
             return render_page(
                 root,
                 report,
                 None,
                 PageOptions {
-                    notice: Some(&format!("{}：{error}", options.error_label)),
+                    notice: Some(&notice),
                     named_snapshots: options.named_snapshots,
                     selected_old: options.selected_old,
                     selected_new: options.selected_new,
@@ -1004,7 +1014,7 @@ fn render_comparison_page(
                     age_filters: options.age_filters,
                     age_now: options.age_now,
                 },
-            )
+            );
         }
     };
     let (selected_change_dir, notice) = match options.query.get("change_dir") {
@@ -1261,13 +1271,7 @@ fn growth_navigation_url(
 }
 
 fn snapshot_from_report(report: &ScanReport) -> Snapshot {
-    Snapshot {
-        root: report.root.clone(),
-        files: report.files.clone(),
-        directories: report.directories.clone(),
-        incomplete_directories: report.incomplete_directories.clone(),
-        captured_at: 0,
-    }
+    Snapshot::from_report(report)
 }
 
 fn open_location(stream: &mut TcpStream, target: &str, root: &Path) -> io::Result<()> {
@@ -2021,6 +2025,12 @@ fn render_page(
 #folder-treemap .treemap-actions{margin-top:auto;padding-top:5px}
 #folder-treemap .treemap-sort{background:transparent;color:#176b87;padding:3px 7px}
 #folder-treemap .open-location{font-size:13px;white-space:nowrap}
+.snapshot-meta-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:10px;margin:12px 0}
+.snapshot-meta-card{border:1px solid #dce2e7;border-radius:7px;padding:12px;min-width:0}
+.snapshot-meta-card h3{margin-bottom:8px;overflow-wrap:anywhere}
+.snapshot-meta-card dl{display:grid;grid-template-columns:max-content minmax(0,1fr);gap:4px 10px;margin:0;font-size:13px}
+.snapshot-meta-card dt{color:#687782}
+.snapshot-meta-card dd{margin:0;overflow-wrap:anywhere}
 </style>"#;
     let head_end = html.find("</head>").expect("网页模板包含 head 元素");
     html.insert_str(head_end, style);
@@ -2032,6 +2042,7 @@ fn render_page(
     );
     render_snapshot_selector(
         &mut html,
+        &report.root,
         options.named_snapshots,
         options.selected_old,
         options.selected_new,
@@ -2817,12 +2828,16 @@ fn render_type_file_table(html: &mut String, files: &[&crate::FileEntry], report
 
 fn render_snapshot_selector(
     html: &mut String,
+    root: &Path,
     snapshots: &[NamedSnapshot],
     selected_old: Option<&str>,
     selected_new: Option<&str>,
     growth_filters: &GrowthFilters,
 ) {
-    html.push_str("<section id=\"snapshot-comparison\"><h2>快照比较</h2><p class=\"muted\">选择此扫描目录中已保存的快照，或将当前设为本次扫描，比较两个时间点的文件变化。快照可通过命令行的 <code>snapshot --name</code> 创建。</p>");
+    html.push_str(&format!(
+        "<section id=\"snapshot-comparison\"><h2>快照比较</h2><p class=\"muted\">选择此扫描目录中已保存的快照，或将当前设为本次扫描，比较两个时间点的文件变化。快照可通过命令行的 <code>snapshot --name</code> 创建。</p><p>扫描范围：<code class=\"path\">{}</code></p>",
+        escape(&root.display().to_string())
+    ));
     if snapshots.is_empty() {
         html.push_str("<p class=\"muted\">尚无已保存的快照。保存一个快照后即可开始比较。</p>");
     }
@@ -2845,7 +2860,7 @@ fn render_snapshot_options(
 ) {
     for snapshot in snapshots {
         html.push_str(&format!(
-            "<option value=\"{}\"{}>{} · {} 个文件 · {}</option>",
+            "<option value=\"{}\"{}>{} · {}（UTC） · {} 个文件 · {}</option>",
             escape(&snapshot.name),
             if selected == Some(snapshot.name.as_str()) {
                 " selected"
@@ -2853,6 +2868,7 @@ fn render_snapshot_options(
                 ""
             },
             escape(&snapshot.name),
+            escape(&snapshot_capture_time(snapshot.captured_at)),
             snapshot.files,
             human_bytes(snapshot.total_bytes)
         ));
@@ -2870,6 +2886,44 @@ fn render_snapshot_options(
     }
 }
 
+fn snapshot_capture_time(captured_at: u64) -> String {
+    if captured_at == 0 {
+        return "未知".to_owned();
+    }
+
+    UNIX_EPOCH
+        .checked_add(Duration::from_secs(captured_at))
+        .map(file_age::format_modified)
+        .unwrap_or_else(|| "未知".to_owned())
+}
+
+fn snapshot_display_label(selected: Option<&str>, fallback: &str) -> String {
+    match selected {
+        Some(CURRENT_SCAN) => "本次扫描".to_owned(),
+        Some(name) if !name.is_empty() => name.to_owned(),
+        _ => fallback.to_owned(),
+    }
+}
+
+fn render_snapshot_metadata(html: &mut String, snapshot: &Snapshot, label: String) {
+    let total_bytes = snapshot
+        .files
+        .iter()
+        .map(|file| file.size)
+        .fold(0_u64, u64::saturating_add);
+    html.push_str(&format!(
+        "<article class=\"snapshot-meta-card\"><h3>{}</h3><dl><dt>捕获时间（UTC）</dt><dd>{}</dd><dt>扫描根目录</dt><dd><code class=\"path\">{}</code></dd><dt>文件数</dt><dd>{}</dd><dt>文件总大小</dt><dd>{}（{} 字节）</dd><dt>目录数</dt><dd>{}</dd><dt>未完整扫描目录数</dt><dd>{}</dd></dl></article>",
+        escape(&label),
+        escape(&snapshot_capture_time(snapshot.captured_at)),
+        escape(&snapshot.root.display().to_string()),
+        snapshot.files.len(),
+        human_bytes(total_bytes),
+        total_bytes,
+        snapshot.directories.len(),
+        snapshot.incomplete_directories.len()
+    ));
+}
+
 fn render_growth(
     html: &mut String,
     growth: &GrowthReport,
@@ -2885,11 +2939,25 @@ fn render_growth(
         .iter()
         .find(|change| change.path == growth.root);
     html.push_str(&format!(
-        "<section id=\"growth-results\"><h2>增长与缩减</h2><p class=\"muted\">{}</p><p><a class=\"button\" href=\"{}\">下载变化清单 CSV</a> <a class=\"button\" href=\"{}\">下载变化清单 JSON</a></p><p class=\"muted\">目录大小按文件逻辑大小汇总，包含其子目录中的文件，因此父目录和子目录的变化金额会重叠。占用减少不等于可释放空间，也不代表物理磁盘块回收量。</p>",
+        "<section id=\"growth-results\"><h2>增长与缩减</h2><p class=\"muted\">{}</p><p><a class=\"button\" href=\"{}\">下载变化清单 CSV</a> <a class=\"button\" href=\"{}\">下载变化清单 JSON</a></p><p class=\"muted\">下方目录汇总仅列出扫描根目录的直接子目录；进入“变化详情”可逐层查看直接子项，避免同时列出父目录和子目录而重复呈现汇总金额。根目录总量按文件逐个计入一次。占用减少不等于可释放空间，也不代表物理磁盘块回收量。</p>",
         escape(options.description),
         escape(options.csv_url),
         escape(options.json_url)
     ));
+    if let Some((previous, current)) = options.directory_snapshots {
+        html.push_str("<h3>比较快照范围</h3><div class=\"snapshot-meta-grid\">");
+        render_snapshot_metadata(
+            html,
+            previous,
+            snapshot_display_label(options.selected_old, "之前快照"),
+        );
+        render_snapshot_metadata(
+            html,
+            current,
+            snapshot_display_label(options.selected_new, "当前快照"),
+        );
+        html.push_str("</div>");
+    }
     html.push_str("<form method=\"get\" action=\"/\" class=\"controls\">");
     if let Some(old_name) = options.selected_old {
         html.push_str(&format!(
@@ -2960,7 +3028,8 @@ fn render_growth(
     let mut growing: Vec<_> = directory_changes
         .iter()
         .filter(|change| {
-            change.path != growth.root && (change.delta > 0 || change.status == "新增")
+            change.path.parent() == Some(growth.root.as_path())
+                && (change.delta > 0 || change.status == "新增")
         })
         .collect();
     growing.sort_by(|left, right| {
@@ -2972,7 +3041,8 @@ fn render_growth(
     let mut shrinking: Vec<_> = directory_changes
         .iter()
         .filter(|change| {
-            change.path != growth.root && (change.delta < 0 || change.status == "消失")
+            change.path.parent() == Some(growth.root.as_path())
+                && (change.delta < 0 || change.status == "消失")
         })
         .collect();
     shrinking.sort_by(|left, right| {
@@ -2983,7 +3053,9 @@ fn render_growth(
     let mut unchanged: Vec<_> = directory_changes
         .iter()
         .filter(|change| {
-            change.path != growth.root && change.delta == 0 && change.status == "仍存在"
+            change.path.parent() == Some(growth.root.as_path())
+                && change.delta == 0
+                && change.status == "仍存在"
         })
         .collect();
     unchanged.sort_by(|left, right| left.path.cmp(&right.path));

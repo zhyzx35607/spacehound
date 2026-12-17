@@ -1,10 +1,14 @@
 #!/usr/bin/env python3
 import argparse
+import csv
+import hashlib
+import io
 import json
 import os
 import socket
 import subprocess
 import sys
+import tempfile
 import time
 from pathlib import Path
 
@@ -72,8 +76,10 @@ class Evidence:
             "checks": self.checks,
             "artifacts": {
                 "comparison_report": "comparison-report.json",
+                "comparison_csv": "comparison.csv",
                 "snapshot_comparison_report": "comparison-snapshots.json",
                 "playwright_screenshot": "growth-comparison.png",
+                "web_comparison_csv": "web-comparison.csv",
                 "cli_logs": "cli/",
                 "web_server_log": "web-server.log",
             },
@@ -98,21 +104,24 @@ def create_fixture(root: Path) -> dict[str, Path]:
     root.mkdir(parents=True)
     log_file = root / "日志" / "应用.log"
     deleted_file = root / "归档" / "旧文件.bin"
+    shrunk_file = root / "报告" / "缩小.bin"
     hardlink_original = root / "硬链接" / "数据.bin"
     hardlink_alias_one = root / "硬链接" / "别名一.bin"
     hardlink_alias_two = root / "硬链接" / "别名二.bin"
     added_file = root / "缓存" / "构建" / "新包.bin"
 
-    for file_path in (log_file, deleted_file, hardlink_original):
+    for file_path in (log_file, deleted_file, shrunk_file, hardlink_original):
         file_path.parent.mkdir(parents=True, exist_ok=True)
     log_file.write_bytes(b"l" * MIB)
     deleted_file.write_bytes(b"d" * (2 * MIB))
+    shrunk_file.write_bytes(b"s" * (4 * MIB))
     hardlink_original.write_bytes(b"h" * (2 * MIB))
     os.link(hardlink_original, hardlink_alias_one)
     os.link(hardlink_original, hardlink_alias_two)
     return {
         "log": log_file,
         "deleted": deleted_file,
+        "shrunk": shrunk_file,
         "hardlink_original": hardlink_original,
         "hardlink_alias_one": hardlink_alias_one,
         "hardlink_alias_two": hardlink_alias_two,
@@ -139,6 +148,33 @@ def unique_allocated_bytes(paths: list[Path]) -> tuple[int, int]:
         path_total += allocated
         identities[identity] = allocated
     return sum(identities.values()), path_total
+
+
+def source_file_manifest(root: Path) -> dict[str, tuple[int, str]]:
+    manifest = {}
+    for file_path in sorted(path for path in root.rglob("*") if path.is_file()):
+        contents = file_path.read_bytes()
+        manifest[file_path.relative_to(root).as_posix()] = (
+            len(contents),
+            hashlib.sha256(contents).hexdigest(),
+        )
+    return manifest
+
+
+def verify_source_files_unchanged(
+    root: Path, expected: dict[str, tuple[int, str]], phase: str
+) -> dict:
+    actual = source_file_manifest(root)
+    if actual != expected:
+        changed = sorted(
+            path
+            for path in expected.keys() | actual.keys()
+            if expected.get(path) != actual.get(path)
+        )
+        raise AssertionError(
+            f"{phase} 后扫描源文件发生变化：{changed!r}"
+        )
+    return {"phase": phase, "file_count": len(actual), "unchanged": True}
 
 
 def verify_scan_output(
@@ -185,6 +221,35 @@ def relative_file_changes(root: Path, report: dict) -> list[tuple[str, str, int]
     return changes
 
 
+def expected_changes_csv_rows(root: Path) -> list[list[str]]:
+    return [
+        ["变化类型", "路径", "之前大小字节", "当前大小字节", "变化字节"],
+        ["新增", str(root / "缓存/构建/新包.bin"), "", str(8 * MIB), str(8 * MIB)],
+        [
+            "大小变化",
+            str(root / "日志/应用.log"),
+            str(MIB),
+            str(5 * MIB),
+            str(4 * MIB),
+        ],
+        [
+            "大小变化",
+            str(root / "报告/缩小.bin"),
+            str(4 * MIB),
+            str(MIB),
+            str(-3 * MIB),
+        ],
+        ["删除", str(root / "归档/旧文件.bin"), str(2 * MIB), "", str(-2 * MIB)],
+        [
+            "删除",
+            str(root / "硬链接/别名二.bin"),
+            str(2 * MIB),
+            "",
+            str(-2 * MIB),
+        ],
+    ]
+
+
 def available_address() -> tuple[str, int]:
     with socket.socket() as listener:
         listener.bind(("127.0.0.1", 0))
@@ -212,7 +277,7 @@ def verify_web(
     evidence: Evidence,
     root: Path,
     screenshot_path: Path,
-) -> list[tuple[str, int]]:
+) -> dict[str, object]:
     try:
         from playwright.sync_api import sync_playwright
     except ImportError as error:
@@ -283,12 +348,58 @@ def verify_web(
                         )
                     expected_growth = [
                         ("缓存", 8 * MIB, "新增"),
-                        ("缓存/构建", 8 * MIB, "新增"),
                         ("日志", 4 * MIB, "仍存在"),
                     ]
                     if growth != expected_growth:
                         raise AssertionError(
                             f"网页增长目录排序不匹配：预期 {expected_growth!r}，实际 {growth!r}"
+                        )
+
+                    growth_table = page.locator(
+                        "#growth-results .change-grid > section:first-child "
+                        ".growth-directory-table"
+                    )
+                    growth_sort = growth_table.locator("button.sort-by-delta")
+                    growth_sort.click()
+                    ascending_deltas = [
+                        int(growth_table.locator("tbody tr").nth(index).get_attribute("data-delta"))
+                        for index in range(growth_table.locator("tbody tr").count())
+                    ]
+                    if growth_table.get_attribute("data-order") != "asc" or ascending_deltas != [
+                        4 * MIB,
+                        8 * MIB,
+                    ]:
+                        raise AssertionError(
+                            "网页变化字节排序控件未切换到升序："
+                            f"order={growth_table.get_attribute('data-order')!r}, "
+                            f"deltas={ascending_deltas!r}"
+                        )
+                    growth_sort.click()
+                    descending_deltas = [
+                        int(growth_table.locator("tbody tr").nth(index).get_attribute("data-delta"))
+                        for index in range(growth_table.locator("tbody tr").count())
+                    ]
+                    if growth_table.get_attribute("data-order") != "desc" or descending_deltas != [
+                        8 * MIB,
+                        4 * MIB,
+                    ]:
+                        raise AssertionError("网页变化字节排序控件未恢复到降序")
+
+                    web_csv_path = evidence.output / "web-comparison.csv"
+                    with page.expect_download() as download_info:
+                        page.get_by_role("link", name="下载变化清单 CSV").click()
+                    download = download_info.value
+                    download.save_as(str(web_csv_path))
+                    web_csv_rows = list(
+                        csv.reader(
+                            io.StringIO(web_csv_path.read_text(encoding="utf-8"), newline="")
+                        )
+                    )
+                    expected_csv_rows = expected_changes_csv_rows(root)
+                    if web_csv_rows != expected_csv_rows:
+                        raise AssertionError(
+                            "网页 CSV 下载内容或变化量排序不匹配："
+                            f"预期 {expected_csv_rows!r}，实际 {web_csv_rows!r}"
                         )
 
                     shrink_rows = page.locator(
@@ -302,6 +413,14 @@ def verify_web(
                         raise AssertionError("网页未将归档目录标记为消失")
                     if archive_row.locator("a.location-link").count() != 0:
                         raise AssertionError("网页为已消失的归档目录提供了无效详情链接")
+                    report_row = shrink_rows.filter(has_text="报告").first
+                    if report_row.count() != 1:
+                        raise AssertionError("网页缩减目录未显示仍存在的报告目录")
+                    if (
+                        report_row.locator("td").nth(0).inner_text().strip() != "仍存在"
+                        or int(report_row.get_attribute("data-delta")) != -3 * MIB
+                    ):
+                        raise AssertionError("网页未将报告目录的缩减量精确显示为 -3 MiB")
                     hardlink_row = shrink_rows.filter(has_text="硬链接").first
                     if hardlink_row.count() != 1:
                         raise AssertionError("网页缩减目录未显示硬链接路径变化")
@@ -311,6 +430,25 @@ def verify_web(
                         raise AssertionError("网页未为仍存在的硬链接目录提供详情链接")
                     if "别名二.bin" not in results.inner_text():
                         raise AssertionError("网页文件变化未显示已删除的硬链接路径")
+                    resized_table = results.locator("table.file-change-table").last
+                    resized_rows = resized_table.locator("tbody tr")
+                    resized_deltas = [
+                        int(resized_rows.nth(index).get_attribute("data-delta"))
+                        for index in range(resized_rows.count())
+                    ]
+                    if resized_deltas != [4 * MIB, -3 * MIB]:
+                        raise AssertionError(
+                            "网页大小变化文件未按绝对变化字节排序："
+                            f"{resized_deltas!r}"
+                        )
+                    shrunk_row = resized_rows.filter(has_text="缩小.bin")
+                    if (
+                        shrunk_row.count() != 1
+                        or int(shrunk_row.get_attribute("data-delta")) != -3 * MIB
+                        or str(4 * MIB) not in shrunk_row.locator("td").nth(0).inner_text()
+                        or str(MIB) not in shrunk_row.locator("td").nth(1).inner_text()
+                    ):
+                        raise AssertionError("网页缩小文件清单未精确显示 4 MiB → 1 MiB")
 
                     screenshot_path.parent.mkdir(parents=True, exist_ok=True)
                     results.screenshot(path=str(screenshot_path))
@@ -328,7 +466,16 @@ def verify_web(
                             "网页运行错误："
                             f"页面={page_errors!r} 控制台={console_errors!r} HTTP5xx={http_errors!r}"
                         )
-                    return [(path, delta) for path, delta, _ in growth]
+                    return {
+                        "growth_directory_order": [
+                            {"path": path, "delta": delta} for path, delta, _ in growth
+                        ],
+                        "ascending_sort_deltas": ascending_deltas,
+                        "csv_rows_verified": len(web_csv_rows) - 1,
+                        "report_directory_delta": -3 * MIB,
+                        "shrunk_file_delta": -3 * MIB,
+                        "resized_file_sort_deltas": resized_deltas,
+                    }
                 finally:
                     browser.close()
         finally:
@@ -344,6 +491,18 @@ def verify_web(
 def run_smoke(evidence: Evidence) -> None:
     root = evidence.fixture_root.resolve()
     files = create_fixture(root)
+    expected_initial_sizes = {
+        "日志/应用.log": MIB,
+        "归档/旧文件.bin": 2 * MIB,
+        "报告/缩小.bin": 4 * MIB,
+        "硬链接/数据.bin": 2 * MIB,
+        "硬链接/别名一.bin": 2 * MIB,
+        "硬链接/别名二.bin": 2 * MIB,
+    }
+    initial_manifest = source_file_manifest(root)
+    if {path: size for path, (size, _) in initial_manifest.items()} != expected_initial_sizes:
+        raise AssertionError("初始 fixture 文件路径或已知逻辑大小不匹配")
+    source_checks = []
     original_identity = stat_allocation(files["hardlink_original"])[0]
     alias_identities = [
         stat_allocation(files[name])[0]
@@ -356,6 +515,7 @@ def run_smoke(evidence: Evidence) -> None:
     before_paths = [
         files["log"],
         files["deleted"],
+        files["shrunk"],
         files["hardlink_original"],
         files["hardlink_alias_one"],
         files["hardlink_alias_two"],
@@ -365,12 +525,15 @@ def run_smoke(evidence: Evidence) -> None:
         raise AssertionError("GNU stat fixture 未体现硬链接唯一 inode 去重")
 
     scan_before = evidence.cli("scan-before", "scan", root)
-    verify_scan_output(scan_before, root, 5, 9 * MIB, before_allocated)
+    verify_scan_output(scan_before, root, 6, 13 * MIB, before_allocated)
+    source_checks.append(
+        verify_source_files_unchanged(root, initial_manifest, "基线 CLI scan")
+    )
     evidence.check(
         "基线扫描及硬链接分配空间去重",
         {
-            "logical_total_bytes": 9 * MIB,
-            "file_paths": 5,
+            "logical_total_bytes": 13 * MIB,
+            "file_paths": 6,
             "gnu_stat_unique_inode_allocated_bytes": before_allocated,
             "gnu_stat_per_path_allocated_bytes": before_path_sum,
             "hardlink_path_count": initial_link_count,
@@ -380,14 +543,28 @@ def run_smoke(evidence: Evidence) -> None:
     baseline_snapshot = saved_snapshot_path(
         evidence.cli("snapshot-before", "snapshot", root, "--name", "smoke-old")
     )
+    source_checks.append(
+        verify_source_files_unchanged(root, initial_manifest, "基线 CLI snapshot")
+    )
 
     with files["log"].open("ab") as log_file:
         log_file.write(b"l" * (4 * MIB))
+    files["shrunk"].write_bytes(b"s" * MIB)
     files["deleted"].unlink()
     files["deleted"].parent.rmdir()
     files["hardlink_alias_two"].unlink()
     files["added"].parent.mkdir(parents=True)
     files["added"].write_bytes(b"n" * (8 * MIB))
+    expected_current_sizes = {
+        "日志/应用.log": 5 * MIB,
+        "报告/缩小.bin": MIB,
+        "硬链接/数据.bin": 2 * MIB,
+        "硬链接/别名一.bin": 2 * MIB,
+        "缓存/构建/新包.bin": 8 * MIB,
+    }
+    current_manifest = source_file_manifest(root)
+    if {path: size for path, (size, _) in current_manifest.items()} != expected_current_sizes:
+        raise AssertionError("修改后 fixture 文件路径或已知逻辑大小不匹配")
 
     remaining_identity = stat_allocation(files["hardlink_original"])[0]
     remaining_alias_identity = stat_allocation(files["hardlink_alias_one"])[0]
@@ -399,6 +576,7 @@ def run_smoke(evidence: Evidence) -> None:
 
     after_paths = [
         files["log"],
+        files["shrunk"],
         files["hardlink_original"],
         files["hardlink_alias_one"],
         files["added"],
@@ -408,12 +586,15 @@ def run_smoke(evidence: Evidence) -> None:
         raise AssertionError("修改后 GNU stat fixture 未体现硬链接唯一 inode 去重")
 
     scan_after = evidence.cli("scan-after", "scan", root)
-    verify_scan_output(scan_after, root, 4, 17 * MIB, after_allocated)
+    verify_scan_output(scan_after, root, 5, 18 * MIB, after_allocated)
+    source_checks.append(
+        verify_source_files_unchanged(root, current_manifest, "修改后 CLI scan")
+    )
     evidence.check(
         "修改后扫描及硬链接路径变化",
         {
-            "logical_total_bytes": 17 * MIB,
-            "file_paths": 4,
+            "logical_total_bytes": 18 * MIB,
+            "file_paths": 5,
             "gnu_stat_unique_inode_allocated_bytes": after_allocated,
             "gnu_stat_per_path_allocated_bytes": after_path_sum,
             "remaining_hardlink_path_count": remaining_link_count,
@@ -424,7 +605,13 @@ def run_smoke(evidence: Evidence) -> None:
     current_snapshot = saved_snapshot_path(
         evidence.cli("snapshot-after", "snapshot", root, "--name", "smoke-new")
     )
+    source_checks.append(
+        verify_source_files_unchanged(root, current_manifest, "修改后 CLI snapshot")
+    )
     snapshots_output = evidence.cli("snapshots", "snapshots", root)
+    source_checks.append(
+        verify_source_files_unchanged(root, current_manifest, "CLI snapshots")
+    )
     if "smoke-old" not in snapshots_output or "smoke-new" not in snapshots_output:
         raise AssertionError("具名快照列表缺少 smoke-old 或 smoke-new")
 
@@ -437,6 +624,9 @@ def run_smoke(evidence: Evidence) -> None:
         "json",
     )
     report = json.loads(report_stdout)
+    source_checks.append(
+        verify_source_files_unchanged(root, current_manifest, "CLI 实时比较")
+    )
     (evidence.output / "comparison-report.json").write_text(
         report_stdout, encoding="utf-8"
     )
@@ -446,15 +636,16 @@ def run_smoke(evidence: Evidence) -> None:
         report["old_total_bytes"],
         report["current_total_bytes"],
         report["total_delta"],
-    ) != (9 * MIB, 17 * MIB, 8 * MIB):
-        raise AssertionError("比较报告总量应为 9 MiB → 17 MiB，净增 8 MiB")
+    ) != (13 * MIB, 18 * MIB, 5 * MIB):
+        raise AssertionError("比较报告总量应为 13 MiB → 18 MiB，净增 5 MiB")
 
     directories = relative_directory_changes(root, report)
     expected_directories = [
-        (".", "修改", 8 * MIB),
         ("缓存", "新增", 8 * MIB),
         ("缓存/构建", "新增", 8 * MIB),
+        (".", "修改", 5 * MIB),
         ("日志", "修改", 4 * MIB),
+        ("报告", "修改", -3 * MIB),
         ("归档", "删除", -2 * MIB),
         ("硬链接", "修改", -2 * MIB),
     ]
@@ -463,18 +654,29 @@ def run_smoke(evidence: Evidence) -> None:
             f"目录增长/缩减排序、类型或净变化不匹配：{directories!r}"
         )
     file_changes = relative_file_changes(root, report)
-    expected_file_changes = {
+    expected_file_changes = [
         ("缓存/构建/新包.bin", "新增", 8 * MIB),
         ("日志/应用.log", "大小变化", 4 * MIB),
+        ("报告/缩小.bin", "大小变化", -3 * MIB),
         ("归档/旧文件.bin", "删除", -2 * MIB),
         ("硬链接/别名二.bin", "删除", -2 * MIB),
-    }
-    if set(file_changes) != expected_file_changes:
+    ]
+    if file_changes != expected_file_changes:
         raise AssertionError(f"文件变化清单不匹配：{file_changes!r}")
-    if not (directories[1][2] > directories[3][2] > 0):
-        raise AssertionError("目录增长排序未将 +8 MiB 放在 +4 MiB 之前")
+    shrink_change = next(
+        change
+        for change in report["file_changes"]
+        if relative_path(root, change["path"]) == "报告/缩小.bin"
+    )
+    if (
+        shrink_change["type"],
+        shrink_change["previous_size"],
+        shrink_change["current_size"],
+        shrink_change["delta"],
+    ) != ("大小变化", 4 * MIB, MIB, -3 * MIB):
+        raise AssertionError(f"CLI JSON 缩小文件类型、大小或负 delta 不匹配：{shrink_change!r}")
     evidence.check(
-        "CLI 比较报告增长排序、已删除目录与硬链接路径变化",
+        "CLI 比较报告增长/缩减排序、缩小文件与硬链接路径变化",
         {
             "old_total_bytes": report["old_total_bytes"],
             "current_total_bytes": report["current_total_bytes"],
@@ -491,6 +693,34 @@ def run_smoke(evidence: Evidence) -> None:
         },
     )
 
+    csv_stdout = evidence.cli(
+        "compare-csv",
+        "compare",
+        baseline_snapshot,
+        root,
+        "--format",
+        "csv",
+    )
+    source_checks.append(
+        verify_source_files_unchanged(root, current_manifest, "CLI CSV 比较")
+    )
+    csv_rows = list(csv.reader(io.StringIO(csv_stdout, newline="")))
+    expected_csv_rows = expected_changes_csv_rows(root)
+    if csv_rows != expected_csv_rows:
+        raise AssertionError(
+            f"CLI CSV 内容、变化字节或按变化量排序不匹配：{csv_rows!r}"
+        )
+    (evidence.output / "comparison.csv").write_text(csv_stdout, encoding="utf-8")
+    evidence.check(
+        "CLI CSV 内容及按绝对变化字节排序",
+        {
+            "header": csv_rows[0],
+            "rows": len(csv_rows) - 1,
+            "sort_order": "变化字节绝对值降序，平局按完整路径升序",
+            "exact_changes_verified": True,
+        },
+    )
+
     snapshot_report_stdout = evidence.cli(
         "compare-snapshots",
         "compare",
@@ -498,6 +728,9 @@ def run_smoke(evidence: Evidence) -> None:
         current_snapshot,
         "--format",
         "json",
+    )
+    source_checks.append(
+        verify_source_files_unchanged(root, current_manifest, "CLI 快照比较")
     )
     snapshot_report = json.loads(snapshot_report_stdout)
     (evidence.output / "comparison-snapshots.json").write_text(
@@ -512,35 +745,84 @@ def run_smoke(evidence: Evidence) -> None:
 
     screenshot = evidence.output / "growth-comparison.png"
     web_growth = verify_web(evidence, root, screenshot)
+    source_checks.append(
+        verify_source_files_unchanged(root, current_manifest, "Playwright 网页比较")
+    )
     evidence.check(
         "Playwright 网页比较及真实截图",
         {
             "selected_old_snapshot": "smoke-old",
             "selected_new_snapshot": "@current",
-            "growth_directory_order": [
-                {"path": path, "delta": delta} for path, delta in web_growth
-            ],
+            **web_growth,
             "screenshot": screenshot.name,
         },
+    )
+    evidence.check(
+        "CLI 与网页未修改扫描源文件",
+        {"phases": source_checks, "verified_file_states": 2},
     )
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="实跑扫描增长比较 CLI 与 Playwright smoke")
-    parser.add_argument("--binary", type=Path, required=True)
-    parser.add_argument("--fixture-root", type=Path, required=True)
-    parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--binary", type=Path, help="Spacehound 可执行文件；省略时自动构建 release")
+    parser.add_argument("--fixture-root", type=Path, help="临时扫描目录；省略时创建于 TMPDIR")
+    parser.add_argument("--output", type=Path, help="证据输出目录；省略时创建于 TMPDIR")
     arguments = parser.parse_args()
-    binary = arguments.binary.resolve()
-    output = arguments.output.resolve()
-    fixture_root = arguments.fixture_root.resolve()
-    if not binary.is_file():
-        parser.error(f"未找到 Spacehound 可执行文件：{binary}")
+    repository_root = Path(__file__).resolve().parent.parent
+    temporary_root = None
+    if (
+        arguments.fixture_root is None
+        or arguments.output is None
+        or (arguments.binary is None and "CARGO_TARGET_DIR" not in os.environ)
+    ):
+        temporary_root = Path(
+            tempfile.mkdtemp(prefix="spacehound-scan-growth-", dir=tempfile.gettempdir())
+        )
+    fixture_root = (
+        arguments.fixture_root.resolve()
+        if arguments.fixture_root is not None
+        else temporary_root / "fixture"
+    )
+    output = (
+        arguments.output.resolve()
+        if arguments.output is not None
+        else temporary_root / "evidence"
+    )
+    target_directory = Path(
+        os.environ.get(
+            "CARGO_TARGET_DIR",
+            temporary_root / "target" if temporary_root is not None else repository_root / "target",
+        )
+    )
+    if not target_directory.is_absolute():
+        target_directory = repository_root / target_directory
+    binary = (
+        arguments.binary.resolve()
+        if arguments.binary is not None
+        else target_directory / "release" / "spacehound"
+    )
     output.mkdir(parents=True, exist_ok=True)
     (output / "cli").mkdir(parents=True, exist_ok=True)
     evidence = Evidence(output, fixture_root, binary)
 
     try:
+        if arguments.binary is None:
+            build = subprocess.run(
+                ["cargo", "build", "--release", "--locked", "--bin", "spacehound"],
+                cwd=repository_root,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+            )
+            (output / "cargo-build.stdout.log").write_text(build.stdout, encoding="utf-8")
+            (output / "cargo-build.stderr.log").write_text(build.stderr, encoding="utf-8")
+            if build.returncode:
+                raise RuntimeError(
+                    f"自动构建失败（退出码 {build.returncode}）：{build.stderr.strip()}"
+                )
+        if not binary.is_file():
+            raise RuntimeError(f"未找到 Spacehound 可执行文件：{binary}")
         run_smoke(evidence)
     except Exception as error:
         evidence.write("failed", str(error))
@@ -550,6 +832,7 @@ def main() -> int:
     print("PASS: CLI 扫描、快照、比较及增长排序断言通过。")
     print("PASS: 硬链接按唯一 inode 统计；删除仅记录为路径变化。")
     print(f"PASS: Playwright 截图：{output / 'growth-comparison.png'}")
+    print(f"PASS: 网页 CSV：{output / 'web-comparison.csv'}")
     print(f"PASS: 比较报告：{output / 'comparison-report.json'}")
     print(f"PASS: 断言结果：{output / 'assertions.json'}")
     return 0

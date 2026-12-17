@@ -53,7 +53,7 @@ pub fn compare(old: &Snapshot, new: &Snapshot) -> io::Result<GrowthReport> {
     if old.root != new.root {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
-            "两个快照的扫描路径不同，无法比较",
+            "两个快照对应的扫描根目录范围不同，无法可靠比较；新增、删除和大小变化均不可判定",
         ));
     }
 
@@ -97,7 +97,7 @@ pub fn compare(old: &Snapshot, new: &Snapshot) -> io::Result<GrowthReport> {
             let previous_size = previous_size.unwrap_or(0);
             let current_size = current_size.unwrap_or(0);
             let delta = i128::from(current_size) - i128::from(previous_size);
-            (delta != 0).then_some(DirectoryChange {
+            (delta != 0 || status == "新增" || status == "删除").then_some(DirectoryChange {
                 path,
                 status,
                 previous_size,
@@ -374,6 +374,9 @@ mod tests {
 
         let report = compare(&old, &new).unwrap();
 
+        assert_eq!(report.old_total_bytes, 46);
+        assert_eq!(report.current_total_bytes, 29);
+        assert_eq!(report.total_delta, -17);
         assert_eq!(
             report.new_files,
             vec![
@@ -457,11 +460,34 @@ mod tests {
     }
 
     #[test]
+    fn reports_empty_directories_that_appear_or_disappear() {
+        let mut old = snapshot(Vec::new());
+        old.directories.push(PathBuf::from("/scan/empty-removed"));
+        let mut new = snapshot(Vec::new());
+        new.directories.push(PathBuf::from("/scan/empty-added"));
+
+        let report = compare(&old, &new).unwrap();
+
+        assert_eq!(
+            report
+                .directories
+                .iter()
+                .map(|change| (change.path.as_path(), change.status, change.delta))
+                .collect::<Vec<_>>(),
+            vec![
+                (Path::new("/scan/empty-added"), "新增", 0),
+                (Path::new("/scan/empty-removed"), "删除", 0),
+            ]
+        );
+    }
+
+    #[test]
     fn incomplete_prefix_suppresses_uncertain_files_and_related_directory_deltas() {
-        let old = snapshot(vec![
+        let mut old = snapshot(vec![
             entry("/scan/a/unreadable.bin", 30),
             entry("/scan/other.bin", 10),
         ]);
+        old.incomplete_directories.push(PathBuf::from("/scan/a"));
         let mut new = snapshot(vec![entry("/scan/other.bin", 10)]);
         new.incomplete_directories.push(PathBuf::from("/scan/a"));
 
@@ -481,9 +507,12 @@ mod tests {
         let old = snapshot(Vec::new());
         let mut new = snapshot(Vec::new());
         new.root = PathBuf::from("/scan-b");
+        let error = compare(&old, &new).unwrap_err();
+
+        assert_eq!(error.kind(), std::io::ErrorKind::InvalidInput);
         assert_eq!(
-            compare(&old, &new).unwrap_err().kind(),
-            std::io::ErrorKind::InvalidInput
+            error.to_string(),
+            "两个快照对应的扫描根目录范围不同，无法可靠比较；新增、删除和大小变化均不可判定"
         );
     }
 }

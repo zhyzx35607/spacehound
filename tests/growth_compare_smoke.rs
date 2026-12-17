@@ -266,7 +266,9 @@ fn snapshots_compare_exact_growth_resize_and_deletion_and_reject_different_roots
     ]);
     assert!(!rejected.status.success());
     assert!(
-        String::from_utf8_lossy(&rejected.stderr).contains("两个快照的扫描路径不同，无法比较"),
+        String::from_utf8_lossy(&rejected.stderr).contains(
+            "两个快照对应的扫描根目录范围不同，无法可靠比较；新增、删除和大小变化均不可判定"
+        ),
         "{}",
         String::from_utf8_lossy(&rejected.stderr)
     );
