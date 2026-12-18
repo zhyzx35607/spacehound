@@ -2202,7 +2202,9 @@ fn growth_comparison_table(report: &spacehound::growth_compare::GrowthReport) ->
     let growth = report
         .directories
         .iter()
-        .filter(|change| change.path != report.root && change.delta > 0)
+        .filter(|change| {
+            change.path != report.root && (change.delta > 0 || change.status == "新增")
+        })
         .collect::<Vec<_>>();
     if growth.is_empty() {
         let _ = writeln!(output, "  （没有增长的子目录）");
@@ -2224,7 +2226,9 @@ fn growth_comparison_table(report: &spacehound::growth_compare::GrowthReport) ->
     let shrink = report
         .directories
         .iter()
-        .filter(|change| change.path != report.root && change.delta < 0)
+        .filter(|change| {
+            change.path != report.root && (change.delta < 0 || change.status == "删除")
+        })
         .collect::<Vec<_>>();
     if shrink.is_empty() {
         let _ = writeln!(output, "  （没有缩减的子目录）");
