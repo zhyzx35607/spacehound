@@ -141,7 +141,7 @@ enum Command {
     #[command(
         disable_help_flag = true,
         help_template = "{before-help}{about-with-newline}用法：{usage}\n\n参数：\n{positionals}\n\n选项：\n{options}{after-help}",
-        after_help = "示例：\n  spacehound scan /数据目录 --save-report /tmp/空间报告.json\n  spacehound report /tmp/空间报告.json"
+        after_help = "首次扫描示例：\n  spacehound scan \"$HOME/Downloads\"\n\n扫描只读取文件，不会删除或移动内容。目录排行按文件路径的逻辑长度统计，父目录包含后代目录；结果会给出可复制的继续扫描命令。\n\n保存报告示例：\n  spacehound scan /数据目录 --save-report /tmp/空间报告.json\n  spacehound report /tmp/空间报告.json"
     )]
     Scan {
         #[command(flatten)]
@@ -780,7 +780,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                 }
                 print!("{manifest}");
             } else {
-                print_scan_report(&report, files);
+                print_scan_report(&report, files, &std::env::current_exe()?);
                 if files {
                     let extensions =
                         spacehound::filetype_usage::summarize_extension_files(&report.files);
@@ -2656,7 +2656,35 @@ fn signed_bytes(bytes: i128) -> String {
     format!("{sign}{}", format_bytes(bytes.unsigned_abs() as u64))
 }
 
-fn print_scan_report(report: &spacehound::ScanReport, show_files: bool) {
+fn shell_argument(argument: &str) -> String {
+    if !argument.is_empty()
+        && argument
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || b"._/-".contains(&byte))
+    {
+        argument.to_owned()
+    } else {
+        format!("'{}'", argument.replace('\'', "'\\''"))
+    }
+}
+
+fn scan_command(executable: &Path, root: &Path, excluded_directories: &[PathBuf]) -> String {
+    let mut command = format!(
+        "{} scan {}",
+        shell_argument(&executable.display().to_string()),
+        shell_argument(&root.display().to_string())
+    );
+    for directory in excluded_directories
+        .iter()
+        .filter(|directory| directory.starts_with(root))
+    {
+        command.push_str(" --exclude-dir ");
+        command.push_str(&shell_argument(&directory.display().to_string()));
+    }
+    command
+}
+
+fn print_scan_report(report: &spacehound::ScanReport, show_files: bool, executable: &Path) {
     println!("Spacehound 扫描结果：{}", report.root.display());
     if !report.excluded_directories.is_empty() {
         println!("已应用排除目录：");
@@ -2670,6 +2698,9 @@ fn print_scan_report(report: &spacehound::ScanReport, show_files: bool) {
         report.files.len(),
         report.directories.len()
     );
+    println!(
+        "逻辑占用按文件路径的逻辑长度累计；硬链接的每条路径分别计入，目录行包含后代目录，不能直接相加。"
+    );
 
     println!("\n目录占用排行：");
     let mut directories: Vec<_> = report.dir_sizes.iter().collect();
@@ -2681,7 +2712,34 @@ fn print_scan_report(report: &spacehound::ScanReport, show_files: bool) {
     } else {
         for (path, size) in directories.into_iter().take(10) {
             println!("  {:>10}  {}", format_bytes(*size), path.display());
+            println!(
+                "    {}",
+                scan_command(executable, path, &report.excluded_directories)
+            );
         }
+    }
+
+    if let Some((path, size)) = report
+        .dir_sizes
+        .iter()
+        .filter(|(path, _)| *path != &report.root)
+        .max_by(|(path_a, size_a), (path_b, size_b)| {
+            size_a.cmp(size_b).then_with(|| path_b.cmp(path_a))
+        })
+    {
+        println!(
+            "\n最大子目录（不含扫描根目录）：{}  {}",
+            format_bytes(*size),
+            path.display()
+        );
+        println!(
+            "继续扫描：{}",
+            scan_command(executable, path, &report.excluded_directories)
+        );
+        println!(
+            "进入该目录：cd {}",
+            shell_argument(&path.display().to_string())
+        );
     }
 
     println!("\n目录实际分配空间排行（子树内按文件身份去重；不代表删除后可释放空间）：");
@@ -2760,8 +2818,9 @@ fn print_scan_report(report: &spacehound::ScanReport, show_files: bool) {
     );
     if !report.duplicate_groups.is_empty() {
         println!(
-            "运行 `spacehound duplicates {}` 查看详情。",
-            report.root.display()
+            "运行 `{} duplicates {}` 查看详情。",
+            shell_argument(&executable.display().to_string()),
+            shell_argument(&report.root.display().to_string())
         );
     }
 }
@@ -3358,7 +3417,10 @@ fn format_bytes(bytes: u64) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{parse_snapshot_json, snapshot_json, sort_large_files_by_allocated_size};
+    use super::{
+        parse_snapshot_json, scan_command, shell_argument, snapshot_json,
+        sort_large_files_by_allocated_size,
+    };
     use spacehound::snapshots::Snapshot;
     use spacehound::FileEntry;
     use std::path::{Path, PathBuf};
@@ -3397,6 +3459,31 @@ mod tests {
                 Path::new("unknown-a"),
                 Path::new("unknown-z")
             ]
+        );
+    }
+
+    #[test]
+    fn shell_arguments_quote_special_characters_with_posix_single_quotes() {
+        assert_eq!(shell_argument(""), "''");
+        assert_eq!(
+            shell_argument("/tmp/ordinary-path_1.txt"),
+            "/tmp/ordinary-path_1.txt"
+        );
+        assert_eq!(shell_argument("/tmp/a b/it's"), "'/tmp/a b/it'\\''s'");
+    }
+
+    #[test]
+    fn continuation_command_quotes_root_and_each_exclusion() {
+        let executable = Path::new("/tmp/单文件 程序/space'hound");
+        let root = Path::new("/tmp/扫描 样例/一级");
+        let exclusions = [
+            PathBuf::from("/tmp/扫描 样例/一级/忽略 子目录"),
+            PathBuf::from("/tmp/扫描 样例/其他目录"),
+        ];
+
+        assert_eq!(
+            scan_command(executable, root, &exclusions),
+            "'/tmp/单文件 程序/space'\\''hound' scan '/tmp/扫描 样例/一级' --exclude-dir '/tmp/扫描 样例/一级/忽略 子目录'"
         );
     }
 

@@ -49,6 +49,8 @@ jobs:
         run: cargo test --all --locked
       - name: 构建
         run: cargo build --locked --bin spacehound
+      - name: 首次扫描真实冒烟验证
+        run: cargo build --locked --release && python3 scripts/smoke_first_scan.py
       - name: 已保存扫描报告端到端实跑
         run: bash scripts/smoke_scan_report.sh --binary target/debug/spacehound
       - name: 全量扫描报告冒烟验证

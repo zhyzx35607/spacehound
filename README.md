@@ -34,6 +34,16 @@ rustup override set stable
 cargo install --path . --locked
 ```
 
+不想安装全局命令时，可在仓库根目录直接构建 release 并扫描仓库自带的样例，无需使用个人文件：
+
+```sh
+cargo run --locked --release -- scan "./examples/filetypes"
+```
+
+首次运行会自动编译程序。扫描结果显示总占用、文件和目录数量、文件类型汇总及大文件排行；扫描只读取文件，不会删除或移动内容。
+
+目录占用排行使用逻辑大小，并非实际物理空间；扫描根目录和父目录包含后代，父子行不能累加。输出会标出“最大子目录（不含扫描根目录）”，并提供适用于 POSIX shell（含 Bash/zsh）的可复制续扫命令。命令使用当前程序的绝对路径，复制“继续扫描：”后的完整命令即可继续检查，无需安装全局命令或切换工作目录。
+
 安装后运行 `spacehound --help` 查看命令。扫描下载目录只需一条命令：
 
 ```sh
@@ -72,10 +82,10 @@ spacehound scan "$HOME/Downloads" \
 spacehound types "$HOME/Downloads" --extension .jpg
 ```
 
-也可以不安装命令，直接在仓库根目录用 Cargo 构建并扫描。首次运行会自动编译程序：
+检查自己的目录时，可将样例路径替换为一个已存在且你有权读取的目录，例如：
 
 ```sh
-cargo run --locked -- scan "$HOME/Downloads"
+cargo run --locked --release -- scan "$HOME/Downloads"
 ```
 
 扫描只读取文件和目录，不会删除或移动内容。将 `$HOME/Downloads` 换成要检查的目录；路径中含空格时保留双引号。需要保存扫描结果时，使用扫描目录之外的输出位置：
@@ -85,7 +95,15 @@ mkdir -p "$HOME/spacehound-reports"
 spacehound scan "$HOME/Downloads" --output "$HOME/spacehound-reports/baseline.snapshot"
 ```
 
-在临时样例目录中一键验证扫描功能，而不使用个人文件：
+验证首次扫描的统计、排行和续扫流程（需要 Python 3）：
+
+```sh
+cargo build --locked --release && python3 scripts/smoke_first_scan.py
+```
+
+脚本通过 Cargo JSON 获取 release 产物路径，在临时目录覆盖中文、空格及单引号路径，实际执行输出的续扫命令，并核对源文件内容和元数据未被改动。
+
+也可在临时样例目录中运行通用扫描验证，而不使用个人文件：
 
 ```sh
 bash scripts/smoke_scan.sh
