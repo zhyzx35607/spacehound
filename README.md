@@ -40,6 +40,12 @@ cargo install --path . --locked
 spacehound scan "$HOME/Downloads"
 ```
 
+扫描包含中文和空格的路径时，保留双引号，并将示例路径换成实际存在的目录：
+
+```sh
+spacehound scan "$HOME/下载/项目 资料"
+```
+
 扫描时可重复使用 `--exclude-dir <目录>` 排除多个目录；使用 `--preview-scope` 可在 CLI 预览扫描范围。例如：
 
 ```sh
@@ -78,7 +84,7 @@ spacehound types "$HOME/Downloads" --extension .jpg
 cargo run --locked -- scan "$HOME/Downloads"
 ```
 
-扫描只读取文件和目录，不会删除或移动内容。将 `$HOME/Downloads` 换成要检查的目录；路径中含空格时保留双引号。需要保存扫描结果时，使用扫描目录之外的输出位置：
+扫描只读取文件和目录，不会修改、删除或移动源文件。默认占用按文件的逻辑字节大小统计。将 `$HOME/Downloads` 换成要检查的目录；路径中含空格时保留双引号。需要保存扫描结果时，使用扫描目录之外的输出位置：
 
 ```sh
 mkdir -p "$HOME/spacehound-reports"
@@ -117,16 +123,17 @@ set -eu
 tmp=$(mktemp -d)
 trap 'find "$tmp" -depth -delete' EXIT
 tmp=$(cd "$tmp" && pwd -P)
-mkdir "$tmp/资料"
-printf 'small-file' > "$tmp/说明.txt"
-printf 'large-file-for-scan-smoke' > "$tmp/资料/已知大小.bin"
-output=$(cargo run --locked --quiet -- scan "$tmp")
+scan_root="$tmp/扫描 样例"
+mkdir -p "$scan_root/资料"
+printf 'small-file' > "$scan_root/说明.txt"
+printf 'large-file-for-scan-smoke' > "$scan_root/资料/已知大小.bin"
+output=$(cargo run --locked --quiet -- scan "$scan_root")
 if ! printf '%s\n' "$output" | grep -Fq '总占用 35 B · 2 个文件 · 2 个目录'; then
     printf '%s\n' "$output" >&2
     echo '扫描摘要与预期不符' >&2
     exit 1
 fi
-if ! printf '%s\n' "$output" | grep -F "$tmp/资料/已知大小.bin" | grep -Fq '25 B'; then
+if ! printf '%s\n' "$output" | grep -F "$scan_root/资料/已知大小.bin" | grep -Fq '25 B'; then
     printf '%s\n' "$output" >&2
     echo '大文件排行与预期不符' >&2
     exit 1
@@ -135,7 +142,7 @@ printf '%s\n' "$output"
 )
 ```
 
-预期输出为 `总占用 35 B · 2 个文件 · 2 个目录`。目录数包括扫描根目录和 `资料`。目录排行中，根目录为 35 B，`资料` 为 25 B；大文件排行首项是 25 B 的 `资料/已知大小.bin`。命令退出时会自动清理临时目录。
+预期输出为 `总占用 35 B · 2 个文件 · 2 个目录`，大小按逻辑字节统计。扫描根目录 `扫描 样例` 同时包含中文和空格；目录数包括根目录和 `资料`。目录排行中，根目录为 35 B，`资料` 为 25 B；父目录占用已包含子目录，不能将这两行重复相加。大文件排行首项是 25 B 的 `资料/已知大小.bin`。命令退出时会自动清理临时目录。
 
 仓库还提供可重复执行的完整冒烟脚本。它会在 `$TMPDIR`（未设置时使用 `/tmp`）创建临时目录，构建当前 CLI，扫描 `说明.txt` 和 `资料/已知大小.bin`，并核对摘要、目录排行、每个文件的路径与大小、标准错误输出，以及扫描前后源文件内容和修改时间是否一致，结束后自动清理：
 
@@ -143,7 +150,7 @@ printf '%s\n' "$output"
 bash scripts/smoke_scan.sh
 ```
 
-脚本成功时会打印扫描结果和各项 `PASS`，失败时会返回非零状态并保留清晰的断言信息。它只扫描脚本在临时目录中创建的文件，不读取或修改其他用户文件。
+脚本成功时会打印扫描结果和各项“通过：”提示，失败时会返回非零状态并保留清晰的断言信息。它只扫描脚本在临时目录中创建的文件，不读取或修改其他用户文件。
 
 ## 保存与比较扫描快照
 
@@ -783,6 +790,18 @@ gh run view <run-id> --log
 
 `push` run 的 `headSha` 应与待核验提交一致。`pull_request` run 检查的是 GitHub 提供的合并提交，不能将它的 `headSha` 直接当作 PR 分支头提交；本仓库的“验证检出提交”步骤会确认检出的 `HEAD` 等于事件提交 SHA，并确认 PR 头提交包含在该合并提交的历史中。PR 更新后，应查看更新后触发的 CI run。`cargo test --all --locked` 失败时，在同一提交重跑并复现失败后再修复；Clippy 通过或其他测试通过，不能单独证明该测试失败已解决。
 
+### 本地扫描复验
+
+需要核实当前源码的测试、release 构建和基本扫描行为时，在仓库根目录依次运行以下命令（需要 Rust、Cargo 和 Python 3）：
+
+```sh
+cargo test --all --locked
+cargo build --release --locked
+python3 scripts/smoke_scan_ci_recovery.py
+```
+
+该 Python 脚本自动找到本次 release 构建的二进制，在 `$TMPDIR`（未设置时使用系统临时目录）下创建临时夹具并核对实际扫描结果，不需要个人文件。扫描只读取样例文件，不会修改源文件。若某一步失败，保留完整输出，先处理该步骤的报错再继续。
+
 ### 安装或构建失败
 
 - 提示找不到 `cargo` 或 `rustc`：确认已安装稳定版 Rust，重新打开终端后重试安装与运行步骤。
@@ -796,7 +815,7 @@ gh run view <run-id> --log
 
 遇到权限不足或“未完整扫描”提示时，检查列出的目录是否允许当前用户读取和进入，并确认没有在扫描期间被移走或卸载。仅在符合本机权限策略的前提下调整访问权限，再用同一个根目录重新扫描。未完整扫描的结果不能作为完整占用或删除清单；比较时也不会把这些位置中未读到的文件直接当成已删除。
 
-需要核实扫描功能时，可在仓库根目录运行 `bash scripts/smoke_scan.sh`；脚本会在临时目录创建样例、验证扫描并自动清理。
+需要区分路径或权限问题与基本扫描行为时，可使用前面的“本地扫描复验”步骤。临时样例复验通过不能代替对原目录访问权限和扫描完整性的检查。
 
 ### 扫描或导出被中断
 
