@@ -494,6 +494,26 @@ cargo run --locked -- types examples/filetypes --extension MP4
 cargo run --locked -- types examples/filetypes --extension '[无扩展名]'
 ```
 
+下面的命令会在临时目录生成可复制的中文路径样例。`旅行.JPG` 与 `风景.jpg` 会合并到 `.jpg`，`报告.TxT` 会归一化为 `.txt`，`无扩展名` 会归类为 `[无扩展名]`。输出文件放在扫描根目录之外，避免把报告本身计入扫描结果：
+
+```sh
+sample_root="$(mktemp -d "${TMPDIR:-/tmp}/spacehound-types-XXXXXX")"
+csv_output="$(mktemp "${TMPDIR:-/tmp}/spacehound-types-report-XXXXXX.csv")"
+trap 'rm -rf "$sample_root" "$csv_output"' EXIT
+mkdir -p "$sample_root/中文资料/子目录"
+printf '%s' '12345' > "$sample_root/中文资料/无扩展名"
+printf '%s' 'txt-data' > "$sample_root/中文资料/报告.TxT"
+printf '%s' 'jpg-upper' > "$sample_root/中文资料/旅行.JPG"
+printf '%s' 'jpg-lower' > "$sample_root/中文资料/风景.jpg"
+
+cargo build --release --locked --bin spacehound
+./target/release/spacehound types "$sample_root" --sort size --limit 2
+./target/release/spacehound types "$sample_root" --format csv --sort size --limit 2 --export "$csv_output"
+./target/release/spacehound types "$sample_root" --extension '[无扩展名]' --files
+```
+
+不指定 `--limit` 时显示完整的扩展名排行。`--limit N` 只截断表格和仅汇总 CSV 中的扩展名排行，`--files`、`--extension` 以及文件清单 CSV 仍保留对应扩展名组的完整文件明细；`--limit 0` 不显示扩展名排行。排序先按 `--sort size|extension` 应用，再取前 N 组。
+
 路径也可写成 `--path examples/filetypes`。`--format table|csv` 选择终端输出格式，`--sort size|extension` 分别按占用或扩展名排序；`--files` 展开所有扩展名的文件清单，`--extension` 则仅查看指定扩展名及其清单。扩展名筛选不区分大小写，可省略前导点，也支持 `.tar.gz` 和 `[无扩展名]`。分类只依据文件名扩展名，不读取内容猜测格式；`.JPG` 归一化为 `.jpg`，无扩展名记为 `[无扩展名]`。扩展名默认按占用降序排列，组内文件按大小降序、路径升序排列。CLI 中每个扩展名的占比等于该组逻辑字节数除以本次扫描所有文件的逻辑字节总数。`--extension` 只筛选显示内容，不改变这个分母。
 
 一键导出汇总及对应的完整文件清单：
@@ -510,7 +530,7 @@ CSV 使用带 BOM 的 UTF-8 编码，可直接用表格软件打开。导出文�
 
 网页中可在“按扩展名占用”区块按文件类别、文件名或路径片段、扩展名、目录和最小逻辑文件大小（字节）筛选汇总。路径片段保持大小写不敏感的任意路径包含匹配，目录筛选包含指定目录及其子目录；扩展名筛选不区分大小写，可输入 `.mp4` 或 `mp4`；无扩展名文件可用 `[无扩展名]` 筛选。没有匹配文件时，页面会显示“没有符合筛选条件的文件。”下方“文件类型占用”区块会使用相同的筛选结果。顶部显示的筛选结果总占用占全部扫描空间比例，以完整扫描的逻辑总大小为基数；扩展名表按占用从大到小排列，其占比、类别及类别内扩展名的占比则以筛选结果逻辑总大小为基数。展开类别可查看目录分布和最多 10 个较大的文件，再展开扩展名即可查看该扩展名的完整文件清单。点击“下载当前结果 CSV”导出筛选后的扩展名汇总，点击“下载文件清单 CSV”导出筛选结果的汇总及文件行；CSV 占比也以筛选结果逻辑总大小为基数。
 
-文件类型统计以扫描到的普通文件路径为单位，使用逻辑大小而非实际磁盘分配空间。同一文件的多个硬链接路径会分别计数并累加逻辑大小，不按文件身份去重；扫描不会跟随目录内的符号链接，符号链接本身也不计为普通文件。若扫描根路径本身是符号链接，则会先解析其目标目录。
+文件类型统计以扫描到的普通文件路径为单位，使用逻辑大小而非实际磁盘分配空间。同一文件的多个硬链接路径会分别计数并累加逻辑大小，不按文件身份去重；扫描不会跟随目录内的符号链接，符号链接本身也不计为普通文件。若扫描根路径本身是符号链接，则会先解析其目标目录。无法读取的子目录会标记为未完整扫描，类型表格会列出警告且结果可能不完整，应先修复访问问题再重新扫描。
 
 在仓库根目录一键验证报告和 CSV 导出（需要 Bash、Cargo 和 Python 3 标准库）：
 

@@ -545,6 +545,9 @@ enum Command {
         /// 排序方式
         #[arg(long, value_enum, default_value_t = TypesSortBy::Size)]
         sort: TypesSortBy,
+        /// 最多显示此数量的扩展名排行；不限制 --files、--extension 或文件清单 CSV 的文件明细
+        #[arg(long, value_name = "数量")]
+        limit: Option<usize>,
         /// 按扩展名列出全部文件及大小
         #[arg(long)]
         files: bool,
@@ -1394,6 +1397,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             path_option,
             format,
             sort,
+            limit,
             files,
             extension,
             export,
@@ -1432,6 +1436,10 @@ fn main() -> Result<(), Box<dyn Error>> {
                 .iter()
                 .map(|group| group.summary.clone())
                 .collect::<Vec<_>>();
+            let ranking_extensions = match limit {
+                Some(limit) => &extensions[..extensions.len().min(limit)],
+                None => &extensions[..],
+            };
 
             match format {
                 TypesFormat::Csv => {
@@ -1441,7 +1449,10 @@ fn main() -> Result<(), Box<dyn Error>> {
                             &extension_files,
                         )
                     } else {
-                        spacehound::filetype_usage::extensions_to_csv(&report.root, &extensions)
+                        spacehound::filetype_usage::extensions_to_csv(
+                            &report.root,
+                            ranking_extensions,
+                        )
                     };
                     if let Some(export) = export {
                         fs::write(&export, &csv)?;
@@ -1450,7 +1461,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                     print!("{csv}");
                 }
                 TypesFormat::Table => {
-                    print_extension_usage(&report, &extensions, sort);
+                    print_extension_usage(&report, ranking_extensions, sort, limit);
                     if extension.is_none() {
                         let categories = spacehound::filetype_usage::summarize(&report);
                         print_type_usage(&report, &categories);
@@ -2924,6 +2935,7 @@ fn print_extension_usage(
     report: &spacehound::ScanReport,
     extensions: &[spacehound::filetype_usage::ExtensionUsage],
     sort: TypesSortBy,
+    limit: Option<usize>,
 ) {
     println!("文件扩展名占用：{}", report.root.display());
     let order = match sort {
@@ -2940,6 +2952,15 @@ fn print_extension_usage(
     println!(
         "统计口径：普通文件逻辑大小；目录内符号链接不跟随，硬链接的多个路径按路径分别计入，不等同实际物理块占用。"
     );
+    if !report.incomplete_directories.is_empty() {
+        println!(
+            "注意：{} 个目录未能完整读取，扩展名统计结果可能不完整：",
+            report.incomplete_directories.len()
+        );
+        for directory in &report.incomplete_directories {
+            println!("  {}", directory.display());
+        }
+    }
     println!(
         "\n{:<18} {:>10} {:>14} {:>12}",
         "扩展名", "文件数", "占用", "占比"
@@ -2957,6 +2978,8 @@ fn print_extension_usage(
     if extensions.is_empty() {
         if report.files.is_empty() {
             println!("没有扫描到文件。");
+        } else if limit == Some(0) {
+            println!("排行上限为 0：没有输出扩展名排行。");
         } else {
             println!("没有匹配的扩展名；请检查 --extension 的值。");
         }

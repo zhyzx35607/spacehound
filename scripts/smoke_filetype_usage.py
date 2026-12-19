@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 import csv
 import argparse
+import hashlib
 import io
 import re
 import socket
@@ -28,6 +29,7 @@ EXPECTED_CATEGORIES = [
     ("其他", 2, 15, 11.90),
     ("音频", 0, 0, 0.0),
 ]
+INCOMPLETE_SCAN_MARKERS = ("未能完整读取", "扫描可能不完整", "结果可能不完整")
 
 
 def run_cli(*args: str) -> str:
@@ -39,7 +41,38 @@ def run_cli(*args: str) -> str:
         check=False,
     )
     assert result.returncode == 0, result.stdout + result.stderr
-    return result.stdout
+    output = result.stdout + result.stderr
+    for marker in INCOMPLETE_SCAN_MARKERS:
+        assert marker not in output, output
+    return output
+
+
+def source_manifest(files: dict[str, Path]) -> dict[Path, tuple[int, int, int, int, str]]:
+    manifest = {}
+    for path in files.values():
+        stat = path.stat()
+        assert path.is_file(), f"fixture file is missing: {path}"
+        manifest[path] = (
+            stat.st_size,
+            stat.st_mtime_ns,
+            stat.st_mode & 0o7777,
+            stat.st_ino,
+            hashlib.sha256(path.read_bytes()).hexdigest(),
+        )
+    assert set(manifest) == set(files.values()), manifest
+    return manifest
+
+
+def assert_source_manifest(
+    files: dict[str, Path], expected: dict[Path, tuple[int, int, int, int, str]], phase: str
+) -> None:
+    current = source_manifest(files)
+    assert set(current) == set(expected), f"{phase} changed the fixture file set"
+    for path, metadata in expected.items():
+        assert current[path] == metadata, (
+            f"{phase} changed fixture metadata for {path}: "
+            f"expected {metadata!r}, got {current[path]!r}"
+        )
 
 
 def available_address() -> tuple[str, int]:
@@ -132,11 +165,18 @@ def submit_type_filter(page, path: str, min_size: int, extension: str = "") -> N
 
 def verify_cli(root: Path, files: dict[str, Path]) -> list[tuple[str, int]]:
     output = run_cli("types", str(root))
-    assert "扫描到 7 个文件，总占用 126 B（126 字节）" in output, output
+    assert str(root) in output, output
+    assert (
+        "扫描到 7 个文件，总占用 126 B（126 字节）；按扩展名占用从高到低排序。"
+        in output
+    ), output
     assert extension_rows(output) == EXPECTED_EXTENSIONS, output
     assert category_totals(output) == EXPECTED_CATEGORIES, output
 
     file_output = run_cli("types", str(root), "--files")
+    assert str(root) in file_output, file_output
+    for path in files.values():
+        assert str(path) in file_output, file_output
     expected_files = [
         (files["largest"], 30),
         (files["tie_b"], 20),
@@ -154,12 +194,48 @@ def verify_cli(root: Path, files: dict[str, Path]) -> list[tuple[str, int]]:
     extensionless_output = run_cli(
         "types", str(root), "--extension", "[无扩展名]"
     )
+    assert (
+        "扫描到 7 个文件，总占用 126 B（126 字节）；按扩展名占用从高到低排序。"
+        in extensionless_output
+    ), extensionless_output
     assert extension_rows(extensionless_output) == [EXPECTED_EXTENSIONS[-1]], (
         extensionless_output
     )
     assert extension_file_rows(extensionless_output) == [
         (str(files["extensionless"]), 5)
     ], extensionless_output
+
+    extension_filter_output = run_cli("types", str(root), "--extension", ".MP4")
+    assert extension_rows(extension_filter_output) == [EXPECTED_EXTENSIONS[0]], (
+        extension_filter_output
+    )
+    assert extension_file_rows(extension_filter_output) == [
+        (str(files["largest"]), 30),
+        (str(files["tie_b"]), 20),
+        (str(files["tie_a"]), 20),
+    ], extension_filter_output
+
+    sorted_output = run_cli("types", str(root), "--sort", "extension")
+    assert "扫描到 7 个文件，总占用 126 B（126 字节）；按扩展名排序。" in sorted_output, (
+        sorted_output
+    )
+    assert [row[0] for row in extension_rows(sorted_output)] == [
+        ".mp4",
+        ".png",
+        ".txt",
+        ".zip",
+        "[无扩展名]",
+    ], sorted_output
+
+    limited_output = run_cli("types", str(root), "--limit", "2")
+    assert extension_rows(limited_output) == EXPECTED_EXTENSIONS[:2], limited_output
+    assert "扫描到 7 个文件，总占用 126 B（126 字节）；按扩展名占用从高到低排序。" in (
+        limited_output
+    ), limited_output
+
+    zero_limit_output = run_cli("types", str(root), "--limit", "0")
+    assert extension_rows(zero_limit_output) == [], zero_limit_output
+    assert "排行上限为 0：没有输出扩展名排行。" in zero_limit_output, zero_limit_output
     print("[通过] CLI 中文路径、大小写扩展合并、分类汇总及降序/路径次序")
     return cli_file_rows
 
@@ -190,6 +266,7 @@ def verify_browser(
         stdout=server_log_path.open("w+", encoding="utf-8"),
         stderr=subprocess.STDOUT,
     )
+    added_file = root / "媒体" / "扫描后新增.MP4"
     try:
         with server_log_path.open("r+", encoding="utf-8") as server_log:
             wait_for_server(process, address, server_log)
@@ -222,8 +299,10 @@ def verify_browser(
             initial_rows = visible_rows(page)
             assert initial_rows == EXPECTED_EXTENSIONS, initial_rows
             requests_after_load = len(requests)
-            added_file = root / "媒体" / "扫描后新增.MP4"
             added_file.write_bytes(b"x" * 99)
+            assert filtered_totals(page) == (7, 126)
+            assert visible_rows(page) == initial_rows
+            assert len(requests) == requests_after_load, requests
 
             video_category = page.locator('.type-category[data-category="视频"]')
             assert video_category.count() == 1
@@ -247,8 +326,6 @@ def verify_browser(
             assert file_rows[0][0] == 30, file_rows
             assert all("扫描后新增.MP4" not in path for _, path in file_rows)
             assert len(requests) == requests_after_load, requests
-            added_file.unlink()
-            assert not added_file.exists()
 
             directory_link = video_category.locator(
                 ".type-directory-table .location-link"
@@ -265,6 +342,8 @@ def verify_browser(
             )
             video_category.screenshot(path=str(screenshot_path))
             assert screenshot_path.is_file() and screenshot_path.stat().st_size > 0
+            added_file.unlink()
+            assert not added_file.exists()
             print("[通过] 网页类型展开、最大文件/同尺寸路径排序及展开截图")
 
             submit_type_filter(page, "媒体/乙", 0)
@@ -272,6 +351,20 @@ def verify_browser(
             assert visible_rows(page) == [(".mp4", 1, 20, 100.0)]
 
             submit_type_filter(page, "", 25)
+            assert filtered_totals(page) == (2, 56)
+            assert visible_rows(page) == [
+                (".mp4", 1, 30, 53.57),
+                (".zip", 1, 26, 46.43),
+            ]
+
+            submit_type_filter(page, "", 20)
+            assert filtered_totals(page) == (4, 96)
+            assert visible_rows(page) == [
+                (".mp4", 3, 70, 72.92),
+                (".zip", 1, 26, 27.08),
+            ]
+
+            submit_type_filter(page, "", 21)
             assert filtered_totals(page) == (2, 56)
             assert visible_rows(page) == [
                 (".mp4", 1, 30, 53.57),
@@ -389,6 +482,8 @@ def verify_browser(
         assert not browser_errors["http_5xx"], browser_errors
         print("[通过] 浏览器零 pageerror、console.error 与 HTTP 5xx")
     finally:
+        if added_file.exists():
+            added_file.unlink()
         if process.poll() is None:
             process.terminate()
             try:
@@ -494,13 +589,20 @@ def main() -> None:
         root.mkdir()
         files = create_fixture(root)
         original_contents = {path: path.read_bytes() for path in files.values()}
+        original_manifest = source_manifest(files)
+        assert_source_manifest(files, original_manifest, "初始 fixture")
         cli_file_rows = verify_cli(root, files)
+        assert_source_manifest(files, original_manifest, "CLI 扫描")
         verify_large_file_listing(scratch)
         verify_link_accounting(scratch)
         screenshot_path = (args.截图 or scratch / "filetype-usage-expanded.png").resolve()
         screenshot_path.parent.mkdir(parents=True, exist_ok=True)
-        verify_browser(root, scratch, screenshot_path, cli_file_rows)
+        try:
+            verify_browser(root, scratch, screenshot_path, cli_file_rows)
+        finally:
+            assert_source_manifest(files, original_manifest, "浏览器扫描")
         verify_fixture_contents(files, original_contents)
+        assert_source_manifest(files, original_manifest, "最终 fixture")
     print("文件类型占用冒烟检查全部通过。")
 
 
