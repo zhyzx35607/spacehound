@@ -154,6 +154,23 @@ bash scripts/smoke_scan.sh
 
 ## 保存与比较扫描快照
 
+### 保存快照文件并比较
+
+以下示例以下载目录为例，请按需替换 `scan_dir`。快照输出目录由 `mktemp` 新建在下载目录之外，两个快照使用不同文件名，因此不会覆盖已有文件。先在同一个终端中运行第一段，修改扫描目录中的文件后，再运行第二段：
+
+```sh
+scan_dir="$HOME/Downloads"
+report_dir=$(mktemp -d "$HOME/spacehound-snapshots.XXXXXX")
+spacehound snapshot "$scan_dir" --output "$report_dir/baseline.snapshot"
+```
+
+```sh
+spacehound snapshot "$scan_dir" --output "$report_dir/current.snapshot"
+spacehound compare "$report_dir/baseline.snapshot" "$report_dir/current.snapshot"
+```
+
+比较结果会显示增长最多和缩减最多的目录，以及新增、删除、变大或变小的文件；大小变化项用正负变化量表示。将输出文件保存在扫描目录外，可避免快照被计入后续扫描。
+
 ### 日常比较目录占用变化
 
 先为同一个扫描目录保存基线，之后再保存本次快照；具名快照保存在扫描目录旁的 Spacehound 隐藏目录中。比较前可列出该目录已保存的快照，变化清单写到扫描目录之外：

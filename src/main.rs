@@ -330,7 +330,8 @@ enum Command {
     /// 扫描目录并保存磁盘快照，供之后比较增长和缩减
     #[command(
         disable_help_flag = true,
-        help_template = "{before-help}{about-with-newline}用法：{usage}\n\n参数：\n{positionals}\n\n选项：\n{options}{after-help}"
+        help_template = "{before-help}{about-with-newline}用法：{usage}\n\n参数：\n{positionals}\n\n选项：\n{options}{after-help}",
+        after_help = "示例：\n  spacehound snapshot /数据目录 --output /备份/基线.snapshot"
     )]
     Snapshot {
         #[command(flatten)]
@@ -375,7 +376,8 @@ enum Command {
     /// 比较两份快照，可按扫描目录从具名快照中选择，或将基线快照与当前目录比较
     #[command(
         disable_help_flag = true,
-        help_template = "{before-help}{about-with-newline}用法：{usage}\n\n参数：\n{positionals}\n\n选项：\n{options}{after-help}"
+        help_template = "{before-help}{about-with-newline}用法：{usage}\n\n参数：\n{positionals}\n\n选项：\n{options}{after-help}",
+        after_help = "示例：\n  spacehound compare /备份/基线.snapshot /备份/新快照.snapshot"
     )]
     Compare {
         #[command(flatten)]
@@ -808,7 +810,22 @@ fn main() -> Result<(), Box<dyn Error>> {
                     let output = output_path_outside_root(&report.root, &output, "快照")?;
                     if output.extension().and_then(|extension| extension.to_str()) == Some("json") {
                         let snapshot = spacehound::snapshots::Snapshot::from_report(&report);
-                        fs::write(&output, snapshot_json(&snapshot)?)?;
+                        let contents = snapshot_json(&snapshot)?;
+                        let mut file = OpenOptions::new()
+                            .write(true)
+                            .create_new(true)
+                            .open(&output)
+                            .map_err(|error| {
+                                if error.kind() == io::ErrorKind::AlreadyExists {
+                                    io::Error::new(
+                                        io::ErrorKind::AlreadyExists,
+                                        format!("快照文件已存在：{}", output.display()),
+                                    )
+                                } else {
+                                    error
+                                }
+                            })?;
+                        file.write_all(contents.as_bytes())?;
                     } else {
                         spacehound::snapshots::save(&report, &output)?;
                     }

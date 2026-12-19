@@ -124,12 +124,23 @@ pub fn save_snapshot(snapshot: &Snapshot, path: impl AsRef<Path>) -> io::Result<
         writer.flush()?;
         writer.get_ref().sync_all()?;
         drop(writer);
-        fs::rename(&temporary_path, path)
+        fs::hard_link(&temporary_path, path).map_err(|error| {
+            if error.kind() == io::ErrorKind::AlreadyExists {
+                io::Error::new(
+                    io::ErrorKind::AlreadyExists,
+                    format!("快照文件已存在：{}", path.display()),
+                )
+            } else {
+                error
+            }
+        })
     })();
-    if result.is_err() {
-        let _ = fs::remove_file(&temporary_path);
+    let _ = fs::remove_file(&temporary_path);
+    if result.is_ok() {
+        Ok(())
+    } else {
+        result
     }
-    result
 }
 
 /// Reads v1-v4 snapshots. Versions before v3 do not store per-file modification
@@ -636,6 +647,27 @@ mod tests {
             report.incomplete_directories
         );
         assert!(snapshot.captured_at > 0);
+    }
+
+    #[test]
+    fn saving_snapshot_does_not_replace_an_existing_file() {
+        let temp = TempDir::new();
+        let root = temp.0.join("tree");
+        fs::create_dir_all(&root).unwrap();
+        fs::write(root.join("file.bin"), b"first").unwrap();
+        let first_report = scan(&root).unwrap();
+        let snapshot_path = temp.0.join("baseline.snapshot");
+        save(&first_report, &snapshot_path).unwrap();
+        let original_contents = fs::read(&snapshot_path).unwrap();
+
+        fs::write(root.join("file.bin"), b"second version").unwrap();
+        let second_report = scan(&root).unwrap();
+        let error = save(&second_report, &snapshot_path).unwrap_err();
+
+        assert_eq!(error.kind(), std::io::ErrorKind::AlreadyExists);
+        assert!(error.to_string().contains("快照文件已存在"));
+        assert_eq!(fs::read(&snapshot_path).unwrap(), original_contents);
+        assert_eq!(load(&snapshot_path).unwrap().files[0].size, 5);
     }
 
     #[test]
