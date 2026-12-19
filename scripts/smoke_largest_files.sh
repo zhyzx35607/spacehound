@@ -24,7 +24,7 @@ trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
-scan_root="$temporary_root/扫描目录"
+scan_root="$temporary_root/扫描 目录"
 mkdir -p -- "$scan_root"
 fixture_paths=()
 
@@ -36,18 +36,18 @@ create_fixture() {
   fixture_paths+=("$path")
 }
 
-create_fixture alpha 'a,top.bin' 128
-create_fixture alpha middle.bin 32
-create_fixture alpha z-last.bin 96
-create_fixture beta a-top.bin 128
-create_fixture beta middle.bin 64
-create_fixture beta z-last.bin 80
-create_fixture gamma a-top.bin 96
-create_fixture gamma middle.bin 48
-create_fixture gamma z-last.bin 16
-create_fixture zeta a-top.bin 64
-create_fixture zeta middle.bin 8
-create_fixture zeta z-last.bin 40
+create_fixture 'alpha 目录' 'a,最大 文件.bin' 128
+create_fixture 'alpha 目录' 'm 中间 文件.bin' 32
+create_fixture 'alpha 目录' 'z 较小 文件.bin' 96
+create_fixture 'beta 目录' 'a 最大 文件.bin' 128
+create_fixture 'beta 目录' 'm 中间 文件.bin' 64
+create_fixture 'beta 目录' 'z 较小 文件.bin' 80
+create_fixture 'gamma 目录' 'a 最大 文件.bin' 96
+create_fixture 'gamma 目录' 'm 中间 文件.bin' 48
+create_fixture 'gamma 目录' 'z 较小 文件.bin' 16
+create_fixture 'zeta 目录' 'a 最大 文件.bin' 64
+create_fixture 'zeta 目录' 'm 中间 文件.bin' 8
+create_fixture 'zeta 目录' 'z 较小 文件.bin' 40
 
 write_source_manifest() {
   python3 - "$1" "${fixture_paths[@]}" <<'PY'
@@ -87,7 +87,23 @@ fail() {
   exit 1
 }
 
-default_csv="$temporary_root/default-limit.csv"
+if ! cli_output=$("$binary" large-files "$scan_root" --limit 2 2> "$temporary_root/cli-limit.stderr"); then
+  cat "$temporary_root/cli-limit.stderr" >&2
+  fail 'large-files explicit terminal limit failed'
+fi
+[[ "$cli_output" == *'2 个符合条件的文件'* ]] || fail "explicit terminal limit was not applied: $cli_output"
+[[ "$cli_output" == *'按大小从大到小'* ]] || fail "terminal size ordering was not reported: $cli_output"
+expected_first_line=$(printf '%12s  %-14s  %s' '128 B' '.bin' "$scan_root/alpha 目录/a,最大 文件.bin")
+expected_second_line=$(printf '%12s  %-14s  %s' '128 B' '.bin' "$scan_root/beta 目录/a 最大 文件.bin")
+[[ "$cli_output" == *"$expected_first_line"* ]] || fail "terminal output lost exact size or Unicode/spaced path: $cli_output"
+[[ "$cli_output" == *"$expected_second_line"* ]] || fail "terminal output lost exact size or Unicode/spaced path: $cli_output"
+[[ $(grep -cF '.bin' <<<"$cli_output") -eq 2 ]] || fail "explicit terminal limit returned an unexpected number of files: $cli_output"
+[[ ! -s "$temporary_root/cli-limit.stderr" ]] || {
+  cat "$temporary_root/cli-limit.stderr" >&2
+  fail 'limit-sorted large-files wrote unexpected stderr'
+}
+
+default_csv="$temporary_root/默认 排行 清单.csv"
 if ! cli_output=$("$binary" large-files "$scan_root" --output "$default_csv" 2> "$temporary_root/cli.stderr"); then
   cat "$temporary_root/cli.stderr" >&2
   fail 'large-files default ranking failed'
@@ -99,7 +115,7 @@ fi
   fail 'large-files wrote unexpected stderr'
 }
 
-directory_csv="$temporary_root/directory-limit.csv"
+directory_csv="$temporary_root/目录 排序 清单.csv"
 if ! cli_output=$("$binary" large-files "$scan_root" --sort-by directory --limit 4 --output "$directory_csv" 2> "$temporary_root/cli-directory.stderr"); then
   cat "$temporary_root/cli-directory.stderr" >&2
   fail 'large-files directory ranking failed'
@@ -247,6 +263,7 @@ if ! cmp -s "$source_manifest_before" "$source_manifest_after"; then
   fail 'CLI or web scan changed a fixture file'
 fi
 
+printf 'PASS: CLI prints exact human-readable capacities and Chinese/spaced paths with --limit\n'
 printf 'PASS: CLI ranks by size, applies the default limit, and exports exact CSV rows\n'
 printf 'PASS: CLI sorts by directory and applies an explicit limit\n'
 printf 'PASS: real web page embeds ranked files and exposes limit/sort controls\n'

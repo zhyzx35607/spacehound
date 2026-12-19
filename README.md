@@ -561,6 +561,12 @@ cargo run -- treemap ~/Downloads
 cargo run --locked -- large-files ~/Videos --min-size 104857600 --directory 电影 --type .mp4 --sort-by size --output 大文件清单.csv
 ```
 
+路径支持中文和空格；在 shell 命令中，请将每个含空格的路径参数用引号括起来。终端按人类可读单位显示容量，CSV 清单的“大小_字节”列保留精确字节数。例如扫描“我的 视频”并导出前 5 个文件：
+
+```sh
+cargo run --locked -- large-files "$HOME/我的 视频" --limit 5 --output "$HOME/桌面/大文件 清单.csv"
+```
+
 将输出文件扩展名设为 `.md` 或 `.markdown` 可导出 Markdown；其他扩展名导出 CSV。`--output` 生成的是供人工审核的清理候选清单，不会执行删除或移动。将清单写到扫描目录之外：
 
 ```sh

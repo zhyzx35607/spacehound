@@ -44,19 +44,19 @@ fn run_large_files(args: &[&str]) -> std::process::Output {
 #[test]
 fn large_files_supports_size_and_directory_ordering_with_limits_and_csv() {
     let temp = TempDir::new();
-    let root = temp.0.join("扫描目录");
-    let alpha_a = create_fixture_file(&root, "alpha", "a.bin", 120);
-    let alpha_m = create_fixture_file(&root, "alpha", "m.bin", 10);
-    let alpha_z = create_fixture_file(&root, "alpha", "z.bin", 110);
-    let beta_a = create_fixture_file(&root, "beta", "a.bin", 90);
-    let beta_m = create_fixture_file(&root, "beta", "m.bin", 20);
-    let beta_z = create_fixture_file(&root, "beta", "z.bin", 80);
-    let gamma_a = create_fixture_file(&root, "gamma", "a.bin", 70);
-    let gamma_m = create_fixture_file(&root, "gamma", "m.bin", 30);
-    let gamma_z = create_fixture_file(&root, "gamma", "z.bin", 60);
-    let zeta_a = create_fixture_file(&root, "zeta", "a.bin", 50);
-    let zeta_m = create_fixture_file(&root, "zeta", "m.bin", 1);
-    let zeta_z = create_fixture_file(&root, "zeta", "z.bin", 40);
+    let root = temp.0.join("扫描 目录");
+    let alpha_a = create_fixture_file(&root, "alpha 目录", "a 最大 文件.bin", 120);
+    let alpha_m = create_fixture_file(&root, "alpha 目录", "m 中间 文件.bin", 10);
+    let alpha_z = create_fixture_file(&root, "alpha 目录", "z 较小 文件.bin", 110);
+    let beta_a = create_fixture_file(&root, "beta 目录", "a 最大 文件.bin", 90);
+    let beta_m = create_fixture_file(&root, "beta 目录", "m 中间 文件.bin", 20);
+    let beta_z = create_fixture_file(&root, "beta 目录", "z 较小 文件.bin", 80);
+    let gamma_a = create_fixture_file(&root, "gamma 目录", "a 最大 文件.bin", 70);
+    let gamma_m = create_fixture_file(&root, "gamma 目录", "m 中间 文件.bin", 30);
+    let gamma_z = create_fixture_file(&root, "gamma 目录", "z 较小 文件.bin", 60);
+    let zeta_a = create_fixture_file(&root, "zeta 目录", "a 最大 文件.bin", 50);
+    let zeta_m = create_fixture_file(&root, "zeta 目录", "m 中间 文件.bin", 1);
+    let zeta_z = create_fixture_file(&root, "zeta 目录", "z 较小 文件.bin", 40);
 
     let terminal_limit = run_large_files(&["large-files", root.to_str().unwrap(), "--limit", "2"]);
     assert!(
@@ -78,12 +78,30 @@ fn large_files_supports_size_and_directory_ordering_with_limits_and_csv() {
         "{terminal_stdout}"
     );
     assert!(
+        terminal_stdout.contains(&format!(
+            "{:>12}  {:<14}  {}",
+            "120 B",
+            ".bin",
+            alpha_a.display()
+        )),
+        "终端应输出精确容量和含中文、空格的路径：{terminal_stdout}"
+    );
+    assert!(
+        terminal_stdout.contains(&format!(
+            "{:>12}  {:<14}  {}",
+            "110 B",
+            ".bin",
+            alpha_z.display()
+        )),
+        "终端应按大小降序显示容量及完整路径：{terminal_stdout}"
+    );
+    assert!(
         terminal_stdout.find(alpha_a.to_str().unwrap()).unwrap()
             < terminal_stdout.find(alpha_z.to_str().unwrap()).unwrap(),
         "终端结果应按文件大小从大到小排列：{terminal_stdout}"
     );
 
-    let default_csv_path = temp.0.join("默认限制.csv");
+    let default_csv_path = temp.0.join("默认 限制 清单.csv");
     let default_limit = run_large_files(&[
         "large-files",
         root.to_str().unwrap(),
@@ -109,13 +127,25 @@ fn large_files_supports_size_and_directory_ordering_with_limits_and_csv() {
     );
     assert_eq!(default_csv.lines().count(), 11, "{default_csv}");
     let size_order = [
-        &alpha_a, &alpha_z, &beta_a, &beta_z, &gamma_a, &gamma_z, &zeta_a, &zeta_z, &gamma_m,
-        &beta_m,
+        (&alpha_a, 120),
+        (&alpha_z, 110),
+        (&beta_a, 90),
+        (&beta_z, 80),
+        (&gamma_a, 70),
+        (&gamma_z, 60),
+        (&zeta_a, 50),
+        (&zeta_z, 40),
+        (&gamma_m, 30),
+        (&beta_m, 20),
     ];
-    for path in size_order {
+    for (path, size) in size_order {
         assert!(
             default_csv.contains(&format!("\"{}\"", path.display())),
             "{default_csv}"
+        );
+        assert!(
+            default_csv.contains(&format!("\"{}\",{},\".bin\"", path.display(), size)),
+            "清单应保留精确字节数及含中文、空格的路径：{default_csv}"
         );
     }
     for path in [&alpha_m, &zeta_m] {
@@ -132,7 +162,7 @@ fn large_files_supports_size_and_directory_ordering_with_limits_and_csv() {
         "CSV 清单应按文件大小从大到小排列：{default_csv}"
     );
 
-    let directory_csv_path = temp.0.join("目录排序.csv");
+    let directory_csv_path = temp.0.join("目录 排序 清单.csv");
     let directory_order = run_large_files(&[
         "large-files",
         root.to_str().unwrap(),
