@@ -31,23 +31,36 @@ git clone https://github.com/zhyzx35607/spacehound.git
 cd spacehound
 rustup toolchain install stable
 rustup override set stable
+cargo build --locked --release --bin spacehound
+```
+
+首次扫描可使用仓库自带样例，无需先选择个人目录：
+
+```sh
+cargo run --locked --release --bin spacehound -- scan ./examples/filetypes
+```
+
+扫描结果显示总占用、文件和目录数量、文件类型汇总及大文件排行。扫描只读取文件和目录，不会删除或移动内容。
+
+目录排行使用逻辑大小，不代表实际分配的磁盘空间；扫描根目录和父目录包含后代，父子目录的数值不能相加。输出会标出“最大子目录（不含扫描根目录）”，并提供可复制的续扫命令。复制“继续扫描：”后的完整命令即可继续检查，无需切换工作目录。
+
+扫描自己的目录时，将示例路径替换为一个已存在且你有权读取的目录：
+
+```sh
+cargo run --locked --release --bin spacehound -- scan "$HOME/Downloads"
+```
+
+想在任意目录直接使用 `spacehound` 命令，可选择安装：
+
+```sh
 cargo install --path . --locked
 ```
 
-不想安装全局命令时，可在仓库根目录直接构建 release 并扫描仓库自带的样例，无需使用个人文件：
+安装后运行 `spacehound --help` 查看命令。路径中含空格时请保留双引号。需要保存扫描结果时，先创建报告目录，并将输出放在扫描目录之外：
 
 ```sh
-cargo run --locked --release -- scan "./examples/filetypes"
-```
-
-首次运行会自动编译程序。扫描结果显示总占用、文件和目录数量、文件类型汇总及大文件排行；扫描只读取文件，不会删除或移动内容。
-
-目录占用排行使用逻辑大小，并非实际物理空间；扫描根目录和父目录包含后代，父子行不能累加。输出会标出“最大子目录（不含扫描根目录）”，并提供适用于 POSIX shell（含 Bash/zsh）的可复制续扫命令。命令使用当前程序的绝对路径，复制“继续扫描：”后的完整命令即可继续检查，无需安装全局命令或切换工作目录。
-
-安装后运行 `spacehound --help` 查看命令。扫描下载目录只需一条命令：
-
-```sh
-spacehound scan "$HOME/Downloads"
+mkdir -p "$HOME/spacehound-reports"
+spacehound scan "$HOME/Downloads" --output "$HOME/spacehound-reports/baseline.snapshot"
 ```
 
 扫描时可重复使用 `--exclude-dir <目录>` 排除多个目录；使用 `--preview-scope` 可在 CLI 预览扫描范围。例如：
@@ -82,26 +95,13 @@ spacehound scan "$HOME/Downloads" \
 spacehound types "$HOME/Downloads" --extension .jpg
 ```
 
-检查自己的目录时，可将样例路径替换为一个已存在且你有权读取的目录，例如：
+验证首次扫描的统计、排行、续扫流程及只读行为（需要 Python 3、Rust 和 Cargo）：
 
 ```sh
-cargo run --locked --release -- scan "$HOME/Downloads"
+python3 scripts/smoke_first_scan.py
 ```
 
-扫描只读取文件和目录，不会删除或移动内容。将 `$HOME/Downloads` 换成要检查的目录；路径中含空格时保留双引号。需要保存扫描结果时，使用扫描目录之外的输出位置：
-
-```sh
-mkdir -p "$HOME/spacehound-reports"
-spacehound scan "$HOME/Downloads" --output "$HOME/spacehound-reports/baseline.snapshot"
-```
-
-验证首次扫描的统计、排行和续扫流程（需要 Python 3）：
-
-```sh
-cargo build --locked --release && python3 scripts/smoke_first_scan.py
-```
-
-脚本通过 Cargo JSON 获取 release 产物路径，在临时目录覆盖中文、空格及单引号路径，实际执行输出的续扫命令，并核对源文件内容和元数据未被改动。
+脚本会自动构建程序，在临时目录中创建样例、执行扫描及续扫命令，并确认源文件内容和元数据未被改动。
 
 也可在临时样例目录中运行通用扫描验证，而不使用个人文件：
 
