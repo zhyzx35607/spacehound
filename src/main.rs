@@ -2818,9 +2818,8 @@ fn print_scan_report(report: &spacehound::ScanReport, show_files: bool, executab
     );
     if !report.duplicate_groups.is_empty() {
         println!(
-            "运行 `{} duplicates {}` 查看详情。",
-            shell_argument(&executable.display().to_string()),
-            shell_argument(&report.root.display().to_string())
+            "运行 `spacehound duplicates {}` 查看详情。",
+            report.root.display()
         );
     }
 }
