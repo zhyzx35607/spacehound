@@ -58,6 +58,31 @@ fn large_files_supports_size_and_directory_ordering_with_limits_and_csv() {
     let zeta_m = create_fixture_file(&root, "zeta", "m.bin", 1);
     let zeta_z = create_fixture_file(&root, "zeta", "z.bin", 40);
 
+    let terminal_limit = run_large_files(&["large-files", root.to_str().unwrap(), "--limit", "2"]);
+    assert!(
+        terminal_limit.status.success(),
+        "{}",
+        String::from_utf8_lossy(&terminal_limit.stderr)
+    );
+    let terminal_stdout = String::from_utf8_lossy(&terminal_limit.stdout);
+    assert!(
+        terminal_stdout.contains("2 个符合条件的文件（按大小从大到小；不会删除文件）："),
+        "{terminal_stdout}"
+    );
+    assert_eq!(
+        terminal_stdout
+            .lines()
+            .filter(|line| line.contains(".bin"))
+            .count(),
+        2,
+        "{terminal_stdout}"
+    );
+    assert!(
+        terminal_stdout.find(alpha_a.to_str().unwrap()).unwrap()
+            < terminal_stdout.find(alpha_z.to_str().unwrap()).unwrap(),
+        "终端结果应按文件大小从大到小排列：{terminal_stdout}"
+    );
+
     let default_csv_path = temp.0.join("默认限制.csv");
     let default_limit = run_large_files(&[
         "large-files",
