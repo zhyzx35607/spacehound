@@ -795,7 +795,7 @@ gh run view <run-id> --log
 需要核实当前源码的测试、release 构建和基本扫描行为时，在仓库根目录依次运行以下命令（需要 Rust、Cargo 和 Python 3）：
 
 ```sh
-cargo test --locked
+cargo test --all --locked
 cargo build --release --locked
 python3 scripts/smoke_scan_ci_recovery.py
 ```
