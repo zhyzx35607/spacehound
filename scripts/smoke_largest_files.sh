@@ -147,6 +147,7 @@ server_pid=$!
 
 python3 - "$web_address" "$scan_root" "${fixture_paths[@]}" <<'PY'
 import csv
+import html
 import html.parser
 import os
 import sys
@@ -194,6 +195,7 @@ if page is None:
     raise SystemExit("FAIL: web server did not start")
 
 for marker in (
+    'id="large-files"',
     'id="large-limit"',
     'id="large-sort"',
     'option value="directory"',
@@ -202,6 +204,8 @@ for marker in (
 ):
     if marker not in page:
         raise SystemExit(f"FAIL: web page is missing large-file control {marker!r}")
+if f'扫描范围：<span class="path">{html.escape(scan_root, quote=True)}</span>' not in page:
+    raise SystemExit("FAIL: web page does not identify the large-files scan scope")
 
 parser = LargeFilesParser()
 parser.feed(page)
