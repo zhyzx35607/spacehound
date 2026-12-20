@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 import argparse
 import csv
+from datetime import datetime, timezone
 import hashlib
 import io
 import json
@@ -29,6 +30,51 @@ def format_bytes(byte_count: int) -> str:
 
 def relative_path(root: Path, value: str) -> str:
     return Path(value).relative_to(root).as_posix()
+
+
+def assert_reports_equal_except_current_timestamp(
+    live_report: dict, snapshot_report: dict
+) -> dict:
+    if live_report.get("old_captured_at") != snapshot_report.get("old_captured_at"):
+        raise AssertionError(
+            "实时目录比较与已保存快照比较的基线时间戳不一致："
+            f"{live_report.get('old_captured_at')!r} != "
+            f"{snapshot_report.get('old_captured_at')!r}"
+        )
+
+    current_timestamps = {
+        "实时目录比较": live_report.get("current_captured_at"),
+        "已保存快照比较": snapshot_report.get("current_captured_at"),
+    }
+    for label, timestamp in current_timestamps.items():
+        if isinstance(timestamp, bool) or not isinstance(timestamp, int) or timestamp <= 0:
+            raise AssertionError(f"{label}的 current_captured_at 不是非零 Unix 时间戳：{timestamp!r}")
+        try:
+            datetime.fromtimestamp(timestamp, timezone.utc)
+        except (OverflowError, OSError, ValueError) as error:
+            raise AssertionError(
+                f"{label}的 current_captured_at 不是合法 Unix 时间戳：{timestamp!r}"
+            ) from error
+
+    live_without_current_timestamp = dict(live_report)
+    snapshot_without_current_timestamp = dict(snapshot_report)
+    live_without_current_timestamp.pop("current_captured_at", None)
+    snapshot_without_current_timestamp.pop("current_captured_at", None)
+    if live_without_current_timestamp != snapshot_without_current_timestamp:
+        raise AssertionError(
+            "实时目录比较与已保存快照比较除 current_captured_at 外存在差异"
+        )
+    return {
+        "comparison_reports_equal": True,
+        "equal_fields_except": ["current_captured_at"],
+        "old_captured_at": live_report["old_captured_at"],
+        "live_current_captured_at": live_report["current_captured_at"],
+        "snapshot_current_captured_at": snapshot_report["current_captured_at"],
+        "current_captured_at_difference": (
+            snapshot_report["current_captured_at"]
+            - live_report["current_captured_at"]
+        ),
+    }
 
 
 def run_checked(command: list[str], stdout_path: Path, stderr_path: Path) -> str:
@@ -430,23 +476,50 @@ def verify_web(
                         raise AssertionError("网页未为仍存在的硬链接目录提供详情链接")
                     if "别名二.bin" not in results.inner_text():
                         raise AssertionError("网页文件变化未显示已删除的硬链接路径")
-                    resized_table = results.locator("table.file-change-table").last
-                    resized_rows = resized_table.locator("tbody tr")
+                    file_change_rows = results.locator(
+                        "table.file-change-table tbody tr"
+                    )
+                    rendered_file_changes = []
+                    resized_row_indexes = []
+                    for index in range(file_change_rows.count()):
+                        row = file_change_rows.nth(index)
+                        cells = row.locator("td")
+                        kind = cells.nth(0).inner_text().strip()
+                        rendered_file_changes.append(
+                            (kind, int(row.get_attribute("data-delta")))
+                        )
+                        if kind == "大小变化":
+                            resized_row_indexes.append(index)
+                    expected_rendered_file_changes = [
+                        ("新增", 8 * MIB),
+                        ("大小变化", 4 * MIB),
+                        ("大小变化", -3 * MIB),
+                        ("删除", -2 * MIB),
+                        ("删除", -2 * MIB),
+                    ]
+                    if rendered_file_changes != expected_rendered_file_changes:
+                        raise AssertionError(
+                            "网页文件变化整表类型或字节顺序不匹配："
+                            f"预期 {expected_rendered_file_changes!r}，"
+                            f"实际 {rendered_file_changes!r}"
+                        )
                     resized_deltas = [
-                        int(resized_rows.nth(index).get_attribute("data-delta"))
-                        for index in range(resized_rows.count())
+                        int(file_change_rows.nth(index).get_attribute("data-delta"))
+                        for index in resized_row_indexes
                     ]
                     if resized_deltas != [4 * MIB, -3 * MIB]:
                         raise AssertionError(
                             "网页大小变化文件未按绝对变化字节排序："
                             f"{resized_deltas!r}"
                         )
-                    shrunk_row = resized_rows.filter(has_text="缩小.bin")
+                    shrunk_row = file_change_rows.filter(has_text="缩小.bin")
                     if (
                         shrunk_row.count() != 1
                         or int(shrunk_row.get_attribute("data-delta")) != -3 * MIB
-                        or str(4 * MIB) not in shrunk_row.locator("td").nth(0).inner_text()
-                        or str(MIB) not in shrunk_row.locator("td").nth(1).inner_text()
+                        or shrunk_row.locator("td").nth(1).inner_text().strip()
+                        != f"4.0 MiB（{4 * MIB} 字节）"
+                        or shrunk_row.locator("td").nth(2).inner_text().strip()
+                        != f"1.0 MiB（{MIB} 字节）"
                     ):
                         raise AssertionError("网页缩小文件清单未精确显示 4 MiB → 1 MiB")
 
@@ -736,11 +809,15 @@ def run_smoke(evidence: Evidence) -> None:
     (evidence.output / "comparison-snapshots.json").write_text(
         snapshot_report_stdout, encoding="utf-8"
     )
-    if snapshot_report != report:
-        raise AssertionError("实时目录比较与已保存快照比较报告不一致")
+    comparison_report_details = assert_reports_equal_except_current_timestamp(
+        report, snapshot_report
+    )
     evidence.check(
         "快照比较与实时扫描比较一致",
-        {"comparison_reports_equal": True, "named_snapshots": ["smoke-old", "smoke-new"]},
+        {
+            **comparison_report_details,
+            "named_snapshots": ["smoke-old", "smoke-new"],
+        },
     )
 
     screenshot = evidence.output / "growth-comparison.png"
