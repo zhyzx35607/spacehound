@@ -1,0 +1,6 @@
+变化类型,路径,之前大小字节,当前大小字节,变化字节
+新增,/data/factory-tmp/auto-20261220-spacehound-scan-growth-diff/spacehound-growth-fixture.X2KqJi/扫描目录/缓存/构建/新包.bin,,8388608,8388608
+大小变化,/data/factory-tmp/auto-20261220-spacehound-scan-growth-diff/spacehound-growth-fixture.X2KqJi/扫描目录/日志/应用.log,1048576,5242880,4194304
+大小变化,/data/factory-tmp/auto-20261220-spacehound-scan-growth-diff/spacehound-growth-fixture.X2KqJi/扫描目录/报告/缩小.bin,4194304,1048576,-3145728
+删除,/data/factory-tmp/auto-20261220-spacehound-scan-growth-diff/spacehound-growth-fixture.X2KqJi/扫描目录/归档/旧文件.bin,2097152,,-2097152
+删除,/data/factory-tmp/auto-20261220-spacehound-scan-growth-diff/spacehound-growth-fixture.X2KqJi/扫描目录/硬链接/别名二.bin,2097152,,-2097152
