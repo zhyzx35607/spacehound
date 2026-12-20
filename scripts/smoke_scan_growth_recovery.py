@@ -245,6 +245,39 @@ def main():
             raise AssertionError("17 字节无变化文件应保留且不出现在变化清单中")
         if sum(change[3] for change in actual_changes.values()) != 9:
             raise AssertionError("文件新增、扩容、删除的净变化应精确为 9 字节")
+
+        table_output = run_cli(
+            binary,
+            root,
+            "compare",
+            "before",
+            "after",
+            "--root",
+            root,
+        )
+        expected_summary = (
+            "扫描目录净变化：+9 B · 当前总占用 36 B · 之前总占用 27 B"
+        )
+        if not any(line.startswith(expected_summary) for line in table_output.splitlines()):
+            raise AssertionError(f"before → after 文本总量方向或净增长不匹配：{table_output!r}")
+        growth_section = table_output.split("增长最多的目录：", 1)[1].split(
+            "缩减最多的目录：", 1
+        )[0]
+        growth_rows = [
+            line
+            for line in growth_section.splitlines()
+            if "新增 目录" in line or "扩容 目录" in line
+        ]
+        if len(growth_rows) != 2:
+            raise AssertionError(f"增长目录排行缺少新增或扩容目录：{growth_rows!r}")
+        expected_growth_rows = (
+            ("+11 B", "当前 11 B", "之前 0 B", "新增 目录", "状态 新增"),
+            ("+5 B", "当前 8 B", "之前 3 B", "扩容 目录", "状态 修改"),
+        )
+        for row, expected in zip(growth_rows, expected_growth_rows, strict=True):
+            normalized_row = " ".join(row.split())
+            if not all(value in normalized_row for value in expected):
+                raise AssertionError(f"增长目录排序或前后大小不匹配：{row!r}")
         if source_manifest(root) != current_manifest:
             raise AssertionError("快照列表或比较改写了扫描目标")
 
@@ -256,9 +289,11 @@ def main():
         f"$ spacehound compare before after --root {root} --format json\n"
         f"{comparison_output.rstrip()}"
     )
+    print(f"$ spacehound compare before after --root {root}\n{table_output.rstrip()}")
     print("通过：中文及空格临时路径完成 before/after 具名快照保存与列表")
     print("通过：新增 11 B、扩容 +5 B、删除 −7 B；净变化 +9 B")
     print("通过：目录新增、扩容、删除及根目录累计字节精确匹配")
+    print("通过：before 27 B → after 36 B，增长排行按 +11 B、+5 B 降序")
     print("通过：17 B 无变化文件未列入变化，扫描目标内容未被 CLI 改写")
 
 

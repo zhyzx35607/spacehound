@@ -340,6 +340,14 @@ bash scripts/smoke_scan_diff.sh --binary target/release/spacehound
 python3 scripts/smoke_snapshot_compare.py
 ```
 
+### PR #131 失败复盘与恢复回归
+
+对照 `origin/main` 的 `f9f3d0b` 与 PR #131 提交 `24dfe4b` 可复核：PR 工作流中的失败步骤为 `具名扫描快照列表与目录变化实跑`，命令是 `bash scripts/smoke_scan_snapshot_diff.sh --binary target/debug/spacehound`。脚本断言旧摘要 `扫描目录净变化：−8 B · 当前总占用 36 B · 之前总占用 44 B`；PR 同时改了 `src/main.rs` 的默认摘要，实际输出为 `扫描目录总量（按文件逻辑大小统计）：之前 44 字节 · 当前 36 字节 · 净变化 -8 字节 · 共同可比较范围`。所以失败点是 CLI 文本格式与既有断言不一致；44 B、36 B 和 -8 B 的比较结果本身正确。已在 PR head `24dfe4b` 本地干净构建后执行同一条冒烟命令，复现退出码 1，终止于 `FAIL: 总占用变化不匹配`，其 stdout 正是上述新摘要。这是本地重放证据；GitHub CLI 未认证，原始 Actions job 日志不可读，故不把重放冒称为在线日志。
+
+该 PR 提交不在当前 `origin/main` 历史中；对比显示它修改/新增的 25 个路径均未合入。与这次失败直接相关的未合入内容是 `src/main.rs` 的摘要/目录表格输出重构，以及将 CI 的 `smoke_scan_growth_compare.py` 替换为新加的 `smoke_scan_growth_diff.py`；PR 还改动 `src/growth_compare.rs`、`tests/growth_compare_smoke.rs`、README 和 `artifacts/scan-growth/` 证据文件。当前主线仍输出旧摘要 `扫描目录净变化：−8 B · 当前总占用 36 B · 之前总占用 44 B`，并继续执行原有快照差异脚本、`smoke_scan_growth_compare.py`、`smoke_scan_growth.sh` 和证据上传步骤。主线已有的具名快照保存、列表与比较功能无需改动。
+
+新增 `scripts/smoke_scan_growth_recovery.py` 并已接入 CI，保留其余检查。它通过正式 CLI 在含中文和空格的临时路径中保存 `before`/`after` 快照并列出名称、文件数、字节数和快照路径；断言 JSON 中新增 `+11 B`、扩容 `+5 B`、删除 `−7 B`，总量由 `27 B` 到 `36 B` 且净增 `+9 B`，以及 `17 B` 无变化文件/目录不进入变化清单。默认文本格式另断言方向为 `before 27 B → after 36 B`，增长目录按 `+11 B` 后 `+5 B` 排列，并核对对应的之前/当前大小。每条 CLI 调用前后均比较扫描树的路径、类型、文件长度和 SHA-256，确保扫描、快照列表和对比都不修改扫描内容。
+
 删除不再需要的快照：
 
 ```sh
