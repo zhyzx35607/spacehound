@@ -213,6 +213,7 @@ def main():
             ("扩写", "修改", 3, 8, 5),
             ("删除", "修改", 7, 0, -7),
             ("缩小", "修改", 11, 5, -6),
+            ("保持", "修改", 17, 17, 0),
         ]
         if directories != expected_directories:
             raise AssertionError(f"目录变化或增长排行不匹配，得到 {directories}")
@@ -251,8 +252,21 @@ def main():
         )
         if unchanged_totals != (287, 287, 0):
             raise AssertionError(f"未变化快照总量或净差不匹配，得到 {unchanged_totals}")
-        if unchanged_report["file_changes"] or unchanged_report["directories"]:
-            raise AssertionError("未变化快照比较应没有文件或目录变化")
+        if unchanged_report["file_changes"]:
+            raise AssertionError("未变化快照比较不应包含文件变化")
+        unchanged_directories = relative_changes(root, unchanged_report["directories"])
+        expected_unchanged_directories = [
+            (".", "修改", 287, 287, 0),
+            ("保持", "修改", 17, 17, 0),
+            ("删除", "修改", 0, 0, 0),
+            ("扩写", "修改", 8, 8, 0),
+            ("新增", "修改", 257, 257, 0),
+            ("缩小", "修改", 5, 5, 0),
+        ]
+        if sorted(unchanged_directories) != sorted(expected_unchanged_directories):
+            raise AssertionError(
+                f"未变化快照应保留未变化目录记录，得到 {unchanged_directories}"
+            )
 
         other_root.mkdir()
         (other_root / "另一个 文件.txt").write_bytes(b"other")

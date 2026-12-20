@@ -2,7 +2,7 @@ use crate::snapshots::Snapshot;
 use crate::FileEntry;
 use std::collections::{BTreeMap, BTreeSet};
 use std::io;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct DirectoryChange {
@@ -59,11 +59,11 @@ pub fn compare(old: &Snapshot, new: &Snapshot) -> io::Result<GrowthReport> {
 
     let old_files = file_sizes(old)?;
     let new_files = file_sizes(new)?;
-    let uncertain = old
-        .incomplete_directories
-        .iter()
-        .chain(&new.incomplete_directories)
-        .cloned()
+    let old_directories = normalize_directories(old)?;
+    let new_directories = normalize_directories(new)?;
+    let uncertain = incomplete_directories(old)?
+        .into_iter()
+        .chain(incomplete_directories(new)?)
         .collect::<BTreeSet<_>>();
     let old_total_bytes = old_files
         .iter()
@@ -77,8 +77,8 @@ pub fn compare(old: &Snapshot, new: &Snapshot) -> io::Result<GrowthReport> {
         .fold(0_u64, u64::saturating_add);
     let total_delta = i128::from(current_total_bytes) - i128::from(old_total_bytes);
 
-    let previous_sizes = directory_sizes(&old.root, &old_files, &old.directories)?;
-    let current_sizes = directory_sizes(&new.root, &new_files, &new.directories)?;
+    let previous_sizes = directory_sizes(&old.root, &old_files, &old_directories)?;
+    let current_sizes = directory_sizes(&new.root, &new_files, &new_directories)?;
     let mut directories = previous_sizes
         .keys()
         .chain(current_sizes.keys())
@@ -86,7 +86,7 @@ pub fn compare(old: &Snapshot, new: &Snapshot) -> io::Result<GrowthReport> {
         .collect::<BTreeSet<_>>()
         .into_iter()
         .filter(|path| !directory_is_affected(path, &uncertain))
-        .filter_map(|path| {
+        .map(|path| {
             let previous_size = previous_sizes.get(&path).copied();
             let current_size = current_sizes.get(&path).copied();
             let status = match (previous_size, current_size) {
@@ -97,13 +97,13 @@ pub fn compare(old: &Snapshot, new: &Snapshot) -> io::Result<GrowthReport> {
             let previous_size = previous_size.unwrap_or(0);
             let current_size = current_size.unwrap_or(0);
             let delta = i128::from(current_size) - i128::from(previous_size);
-            (delta != 0 || status == "新增" || status == "删除").then_some(DirectoryChange {
+            DirectoryChange {
                 path,
                 status,
                 previous_size,
                 current_size,
                 delta,
-            })
+            }
         })
         .collect::<Vec<_>>();
     directories.sort_by(|left, right| {
@@ -258,10 +258,24 @@ fn file_sizes(snapshot: &Snapshot) -> io::Result<BTreeMap<PathBuf, u64>> {
     }
     let mut files = BTreeMap::new();
     for file in &snapshot.files {
-        if !file.path.starts_with(&snapshot.root) {
-            return Err(io::Error::new(
+        let relative = file.path.strip_prefix(&snapshot.root).map_err(|_| {
+            io::Error::new(
                 io::ErrorKind::InvalidData,
                 "快照中的文件路径不在扫描根目录内",
+            )
+        })?;
+        if relative.as_os_str().is_empty()
+            || relative.is_absolute()
+            || relative.components().any(|part| {
+                matches!(
+                    part,
+                    Component::ParentDir | Component::RootDir | Component::Prefix(_)
+                )
+            })
+        {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "快照包含不安全的文件路径",
             ));
         }
         if files.insert(file.path.clone(), file.size).is_some() {
@@ -271,19 +285,96 @@ fn file_sizes(snapshot: &Snapshot) -> io::Result<BTreeMap<PathBuf, u64>> {
             ));
         }
     }
-    for directory in snapshot
-        .directories
-        .iter()
-        .chain(&snapshot.incomplete_directories)
-    {
-        if !directory.is_absolute() || !directory.starts_with(&snapshot.root) {
-            return Err(io::Error::new(
+    Ok(files)
+}
+
+fn normalize_directories(snapshot: &Snapshot) -> io::Result<Vec<PathBuf>> {
+    let root = &snapshot.root;
+    if !root.is_absolute() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "快照扫描根目录不是绝对路径",
+        ));
+    }
+
+    let mut explicit_directories = BTreeSet::new();
+    let mut directories = BTreeSet::new();
+    for directory in &snapshot.directories {
+        let relative = directory.strip_prefix(root).map_err(|_| {
+            io::Error::new(
                 io::ErrorKind::InvalidData,
                 "快照中的目录路径不在扫描根目录内",
+            )
+        })?;
+        if relative.is_absolute()
+            || relative.components().any(|part| {
+                matches!(
+                    part,
+                    Component::ParentDir | Component::RootDir | Component::Prefix(_)
+                )
+            })
+        {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "快照包含不安全的目录路径",
             ));
         }
+        if !explicit_directories.insert(directory.clone()) {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "快照包含重复目录路径",
+            ));
+        }
+        directories.insert(directory.clone());
+
+        let mut ancestor = directory.as_path();
+        loop {
+            directories.insert(ancestor.to_path_buf());
+            if ancestor == root {
+                break;
+            }
+            ancestor = ancestor.parent().ok_or_else(|| {
+                io::Error::new(io::ErrorKind::InvalidData, "快照目录路径未到达扫描根目录")
+            })?;
+        }
     }
-    Ok(files)
+    directories.insert(root.clone());
+    Ok(directories.into_iter().collect())
+}
+
+fn incomplete_directories(snapshot: &Snapshot) -> io::Result<Vec<PathBuf>> {
+    let root = &snapshot.root;
+    if !root.is_absolute() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "快照扫描根目录不是绝对路径",
+        ));
+    }
+
+    let mut directories = BTreeSet::new();
+    for directory in &snapshot.incomplete_directories {
+        let relative = directory.strip_prefix(root).map_err(|_| {
+            io::Error::new(
+                io::ErrorKind::InvalidData,
+                "快照中的目录路径不在扫描根目录内",
+            )
+        })?;
+        if relative.is_absolute()
+            || relative.components().any(|part| {
+                matches!(
+                    part,
+                    Component::ParentDir | Component::RootDir | Component::Prefix(_)
+                )
+            })
+        {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "快照包含不安全的目录路径",
+            ));
+        }
+        directories.insert(directory.clone());
+    }
+    Ok(directories.into_iter().collect())
 }
 
 fn directory_sizes(
@@ -301,7 +392,7 @@ fn directory_sizes(
             .parent()
             .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "快照文件缺少父目录"))?;
         loop {
-            if !directory.starts_with(root) {
+            if directory.strip_prefix(root).is_err() {
                 return Err(io::Error::new(
                     io::ErrorKind::InvalidData,
                     "快照中的文件路径不在扫描根目录内",
@@ -323,13 +414,13 @@ fn directory_sizes(
 fn path_is_uncertain(path: &Path, incomplete_directories: &BTreeSet<PathBuf>) -> bool {
     incomplete_directories
         .iter()
-        .any(|incomplete| path.starts_with(incomplete))
+        .any(|incomplete| path.strip_prefix(incomplete).is_ok())
 }
 
 fn directory_is_affected(path: &Path, incomplete_directories: &BTreeSet<PathBuf>) -> bool {
-    incomplete_directories
-        .iter()
-        .any(|incomplete| path.starts_with(incomplete) || incomplete.starts_with(path))
+    incomplete_directories.iter().any(|incomplete| {
+        path.strip_prefix(incomplete).is_ok() || incomplete.strip_prefix(path).is_ok()
+    })
 }
 
 #[cfg(test)]
@@ -455,6 +546,7 @@ mod tests {
                 (Path::new("/scan/filled"), "修改", 0, 9),
                 (Path::new("/scan/deleted"), "删除", 12, 0),
                 (Path::new("/scan/emptied"), "修改", 8, 0),
+                (Path::new("/scan"), "修改", 20, 20),
             ]
         );
     }
@@ -475,10 +567,134 @@ mod tests {
                 .map(|change| (change.path.as_path(), change.status, change.delta))
                 .collect::<Vec<_>>(),
             vec![
+                (Path::new("/scan"), "修改", 0),
                 (Path::new("/scan/empty-added"), "新增", 0),
                 (Path::new("/scan/empty-removed"), "删除", 0),
             ]
         );
+    }
+
+    #[test]
+    fn reports_unchanged_common_directories_with_zero_delta() {
+        let old = snapshot(vec![entry("/scan/parent/file", 4)]);
+        let new = snapshot(vec![entry("/scan/parent/file", 4)]);
+
+        let report = compare(&old, &new).unwrap();
+
+        assert_eq!(
+            report
+                .directories
+                .iter()
+                .map(|change| (
+                    change.path.as_path(),
+                    change.status,
+                    change.previous_size,
+                    change.current_size,
+                    change.delta,
+                ))
+                .collect::<Vec<_>>(),
+            vec![
+                (Path::new("/scan"), "修改", 4, 4, 0),
+                (Path::new("/scan/parent"), "修改", 4, 4, 0),
+            ]
+        );
+    }
+
+    #[test]
+    fn synthesizes_nested_directory_ancestors_without_duplicate_error() {
+        let mut old = snapshot(Vec::new());
+        old.directories = vec![PathBuf::from("/scan/a/b"), PathBuf::from("/scan")];
+        let new = old.clone();
+
+        let report = compare(&old, &new).unwrap();
+
+        assert_eq!(
+            report
+                .directories
+                .iter()
+                .map(|change| change.path.as_path())
+                .collect::<Vec<_>>(),
+            vec![
+                Path::new("/scan"),
+                Path::new("/scan/a"),
+                Path::new("/scan/a/b"),
+            ]
+        );
+    }
+
+    #[test]
+    fn rejects_duplicate_explicit_directory_paths() {
+        let mut old = snapshot(Vec::new());
+        old.directories = vec![PathBuf::from("/scan/a"), PathBuf::from("/scan/a")];
+
+        let error = compare(&old, &snapshot(Vec::new())).unwrap_err();
+
+        assert_eq!(error.kind(), std::io::ErrorKind::InvalidData);
+        assert_eq!(error.to_string(), "快照包含重复目录路径");
+    }
+
+    #[test]
+    fn handles_root_only_snapshot_at_filesystem_root() {
+        let root = PathBuf::from("/");
+        let snapshot = Snapshot {
+            root: root.clone(),
+            captured_at: 0,
+            files: vec![entry("/file", 3)],
+            directories: vec![root],
+            incomplete_directories: Vec::new(),
+        };
+
+        let report = compare(&snapshot, &snapshot).unwrap();
+
+        assert_eq!(report.old_total_bytes, 3);
+        assert_eq!(report.current_total_bytes, 3);
+        assert_eq!(report.directories.len(), 1);
+        assert_eq!(report.directories[0].path, PathBuf::from("/"));
+        assert_eq!(report.directories[0].delta, 0);
+    }
+
+    #[test]
+    fn rejects_paths_outside_root_without_prefix_boundary_match() {
+        let old = snapshot(vec![entry("/scan-other/file", 3)]);
+        let error = compare(&old, &snapshot(Vec::new())).unwrap_err();
+
+        assert_eq!(error.kind(), std::io::ErrorKind::InvalidData);
+        assert_eq!(error.to_string(), "快照中的文件路径不在扫描根目录内");
+    }
+
+    #[test]
+    fn rejects_invalid_directory_paths() {
+        let mut old = snapshot(Vec::new());
+        old.directories.push(PathBuf::from("/scan/../outside"));
+
+        let error = compare(&old, &snapshot(Vec::new())).unwrap_err();
+
+        assert_eq!(error.kind(), std::io::ErrorKind::InvalidData);
+        assert_eq!(error.to_string(), "快照包含不安全的目录路径");
+    }
+
+    #[test]
+    fn suppresses_directory_ancestors_of_incomplete_paths() {
+        let mut old = snapshot(vec![entry("/scan/kept/file", 4)]);
+        old.directories.push(PathBuf::from("/scan/partial"));
+        old.incomplete_directories
+            .push(PathBuf::from("/scan/partial/nested"));
+        let mut new = snapshot(vec![entry("/scan/kept/file", 4)]);
+        new.directories.push(PathBuf::from("/scan/partial"));
+        new.incomplete_directories
+            .push(PathBuf::from("/scan/partial/nested"));
+
+        let report = compare(&old, &new).unwrap();
+
+        assert!(report
+            .directories
+            .iter()
+            .all(|change| !change.path.starts_with("/scan/partial")));
+        assert!(report
+            .directories
+            .iter()
+            .any(|change| change.path == Path::new("/scan/kept")));
+        assert_eq!(report.total_delta, 0);
     }
 
     #[test]

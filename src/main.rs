@@ -377,7 +377,7 @@ enum Command {
     #[command(
         disable_help_flag = true,
         help_template = "{before-help}{about-with-newline}用法：{usage}\n\n参数：\n{positionals}\n\n选项：\n{options}{after-help}",
-        after_help = "示例：\n  spacehound compare /备份/基线.snapshot /备份/新快照.snapshot"
+        after_help = "直接比较快照文件：\n  spacehound compare /备份/基线.snapshot /备份/新快照.snapshot\n\n完整流程示例：\n  # 保存基线快照\n  spacehound snapshot /数据目录 --output /备份/基线.snapshot\n  # 修改文件后比较当前目录，并导出文件变化 CSV\n  spacehound compare /备份/基线.snapshot /数据目录 --output /备份/变化.csv\n\n具名快照示例：\n  spacehound snapshot /数据目录 --name baseline\n  spacehound snapshot /数据目录 --name current\n  spacehound compare baseline current --root /数据目录 --format csv --output /备份/变化.csv"
     )]
     Compare {
         #[command(flatten)]

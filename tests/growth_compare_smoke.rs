@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::PathBuf;
 use std::process::{Command, Output};
@@ -315,6 +316,72 @@ fn snapshots_compare_exact_growth_resize_and_deletion_and_reject_different_roots
         String::from_utf8_lossy(&rejected.stderr)
     );
     assert!(!rejected_csv.exists());
+}
+
+#[test]
+fn public_growth_compare_tracks_file_categories_and_nested_directory_totals() {
+    let temp = TempDir::new();
+    let root = temp.0.join("扫描目录");
+    let parent = root.join("父目录");
+    let nested = parent.join("子目录");
+    fs::create_dir_all(&nested).unwrap();
+
+    let unchanged = root.join("保持不变.txt");
+    let expanded = nested.join("扩大的文件.bin");
+    let removed = parent.join("删除的文件.dat");
+    fs::write(&unchanged, b"same").unwrap();
+    fs::write(&expanded, b"old").unwrap();
+    fs::write(&removed, vec![b'r'; 5]).unwrap();
+
+    let old = spacehound::snapshots::Snapshot::from_report(&spacehound::scan(&root).unwrap());
+
+    let added = nested.join("新增的文件.log");
+    fs::write(&expanded, vec![b'e'; 8]).unwrap();
+    fs::remove_file(&removed).unwrap();
+    fs::write(&added, vec![b'a'; 7]).unwrap();
+
+    let new = spacehound::snapshots::Snapshot::from_report(&spacehound::scan(&root).unwrap());
+    let report = spacehound::growth_compare::compare(&old, &new).unwrap();
+
+    assert_eq!(report.old_total_bytes, 12);
+    assert_eq!(report.current_total_bytes, 19);
+    assert_eq!(report.total_delta, 7);
+
+    let file_changes: BTreeMap<_, _> = report
+        .file_changes
+        .iter()
+        .map(|change| {
+            (
+                change.path.clone(),
+                (change.previous_size, change.current_size, change.delta),
+            )
+        })
+        .collect();
+    assert_eq!(file_changes.len(), 3);
+    assert_eq!(file_changes.get(&added), Some(&(None, Some(7), 7_i128)));
+    assert_eq!(file_changes.get(&removed), Some(&(Some(5), None, -5_i128)));
+    assert_eq!(
+        file_changes.get(&expanded),
+        Some(&(Some(3), Some(8), 5_i128))
+    );
+    assert!(!file_changes.contains_key(&unchanged));
+
+    let directory_changes: BTreeMap<_, _> = report
+        .directories
+        .iter()
+        .map(|change| {
+            (
+                change.path.clone(),
+                (change.previous_size, change.current_size, change.delta),
+            )
+        })
+        .collect();
+    let scan_root = old.root.clone();
+    let parent = scan_root.join("父目录");
+    let child = parent.join("子目录");
+    assert_eq!(directory_changes.get(&child), Some(&(3, 15, 12_i128)));
+    assert_eq!(directory_changes.get(&parent), Some(&(8, 15, 7_i128)));
+    assert_eq!(directory_changes.get(&scan_root), Some(&(12, 19, 7_i128)));
 }
 
 fn json_string(value: &str) -> String {
