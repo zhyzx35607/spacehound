@@ -1,0 +1,270 @@
+#!/usr/bin/env python3
+"""Exercise named snapshot growth comparison against real temporary files."""
+
+import argparse
+import hashlib
+import json
+import os
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+
+REPOSITORY_ROOT = Path(__file__).resolve().parents[1]
+
+
+def resolve_binary(configured):
+    if configured is not None:
+        binary = configured.expanduser().resolve()
+    else:
+        target_directory = Path(os.environ.get("CARGO_TARGET_DIR", "target")).expanduser()
+        if not target_directory.is_absolute():
+            target_directory = REPOSITORY_ROOT / target_directory
+        executable = "spacehound.exe" if os.name == "nt" else "spacehound"
+        binary = (target_directory / "release" / executable).resolve()
+
+    if not binary.is_file() or (os.name != "nt" and not os.access(binary, os.X_OK)):
+        raise RuntimeError(
+            f"未找到可执行的 release Spacehound：{binary}；"
+            "请先构建 release 二进制，或通过 --binary 指定"
+        )
+    return binary
+
+
+def source_manifest(root):
+    manifest = {}
+    for path in [root, *sorted(root.rglob("*"))]:
+        relative = path.relative_to(root).as_posix() or "."
+        if path.is_dir():
+            manifest[relative] = ("directory",)
+        else:
+            contents = path.read_bytes()
+            manifest[relative] = (
+                "file",
+                len(contents),
+                hashlib.sha256(contents).digest(),
+            )
+    return manifest
+
+
+def run_cli(binary, root, *arguments):
+    command = [str(binary), *(str(argument) for argument in arguments)]
+    before = source_manifest(root)
+    result = subprocess.run(
+        command,
+        cwd=REPOSITORY_ROOT,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        check=False,
+    )
+    after = source_manifest(root)
+    if after != before:
+        changed = sorted(
+            path for path in before.keys() | after.keys()
+            if before.get(path) != after.get(path)
+        )
+        raise AssertionError(f"CLI 改写或改变了扫描目标：{changed!r}")
+    if result.returncode:
+        raise RuntimeError(
+            f"命令失败（退出码 {result.returncode}）：{command!r}\n"
+            f"标准输出：\n{result.stdout}\n标准错误：\n{result.stderr}"
+        )
+    return result.stdout
+
+
+def saved_snapshot_path(output):
+    prefix = "快照已保存："
+    first_line = output.splitlines()[0] if output.splitlines() else ""
+    if not first_line.startswith(prefix):
+        raise AssertionError(f"快照保存输出不匹配：{output!r}")
+    return Path(first_line.removeprefix(prefix)).resolve()
+
+
+def verify_snapshot_list(output, expected):
+    entries = [
+        line for line in output.splitlines()
+        if line.startswith("  ") and " · " in line
+    ]
+    names = {line.split(" · ", 1)[0].strip() for line in entries}
+    if names != set(expected) or len(entries) != len(expected):
+        raise AssertionError(f"具名快照列表不匹配：{output!r}")
+
+    for name, (file_count, total_bytes, path) in expected.items():
+        matches = [line for line in entries if line.startswith(f"  {name} · ")]
+        expected_details = (
+            f" · {file_count} 个文件 · 占用 {total_bytes} B · {path}"
+        )
+        if len(matches) != 1 or expected_details not in matches[0]:
+            raise AssertionError(
+                f"具名快照 {name!r} 的文件数、字节数或路径不匹配：{matches!r}"
+            )
+
+
+def relative_file_changes(root, changes):
+    result = {}
+    for change in changes:
+        path = Path(change["path"]).relative_to(root).as_posix()
+        if path in result:
+            raise AssertionError(f"比较结果重复列出文件：{path}")
+        result[path] = (
+            change["type"],
+            change["previous_size"],
+            change["current_size"],
+            change["delta"],
+        )
+    return result
+
+
+def relative_directory_changes(root, changes):
+    result = {}
+    for change in changes:
+        path = Path(change["path"]).relative_to(root).as_posix()
+        if path in result:
+            raise AssertionError(f"比较结果重复列出目录：{path}")
+        result[path] = (
+            change["type"],
+            change["previous_size"],
+            change["current_size"],
+            change["delta"],
+        )
+    return result
+
+
+def main():
+    parser = argparse.ArgumentParser(
+        description="实跑具名快照的新增、扩容、删除和无变化比较"
+    )
+    parser.add_argument(
+        "--binary", "--bin", dest="binary", type=Path,
+        help="已编译的 release Spacehound 路径",
+    )
+    binary = resolve_binary(parser.parse_args().binary)
+
+    with tempfile.TemporaryDirectory(prefix="spacehound scan recovery ") as directory:
+        scratch = Path(directory).resolve()
+        root = scratch / "中文 扫描 根目录"
+        expanded_file = root / "扩容 目录" / "扩容 文件.bin"
+        deleted_file = root / "删除 目录" / "删除 文件.bin"
+        unchanged_file = root / "无变化 目录" / "无变化 文件.bin"
+        added_file = root / "新增 目录" / "新增 文件.bin"
+
+        for path in (expanded_file, deleted_file, unchanged_file):
+            path.parent.mkdir(parents=True, exist_ok=True)
+        expanded_file.write_bytes(b"old")
+        deleted_file.write_bytes(b"d" * 7)
+        unchanged_file.write_bytes(b"u" * 17)
+        if " " not in str(root) or "中文" not in str(root):
+            raise AssertionError("临时扫描根路径必须同时包含中文和空格")
+
+        before_manifest = source_manifest(root)
+        before_output = run_cli(binary, root, "snapshot", root, "--name", "before")
+        before_snapshot = saved_snapshot_path(before_output)
+        if root in before_snapshot.parents or not before_snapshot.is_file():
+            raise AssertionError("具名基线快照路径或文件不正确")
+        if source_manifest(root) != before_manifest:
+            raise AssertionError("保存基线快照改写了扫描目标")
+
+        expanded_file.write_bytes(b"expanded")
+        deleted_file.unlink()
+        deleted_file.parent.rmdir()
+        added_file.parent.mkdir(parents=True)
+        added_file.write_bytes(b"a" * 11)
+        current_manifest = source_manifest(root)
+
+        current_output = run_cli(binary, root, "snapshot", root, "--name", "after")
+        current_snapshot = saved_snapshot_path(current_output)
+        if root in current_snapshot.parents or not current_snapshot.is_file():
+            raise AssertionError("当前具名快照路径或文件不正确")
+        if source_manifest(root) != current_manifest:
+            raise AssertionError("保存当前快照改写了扫描目标")
+
+        listing = run_cli(binary, root, "snapshots", root)
+        verify_snapshot_list(
+            listing,
+            {
+                "before": (3, 27, before_snapshot),
+                "after": (3, 36, current_snapshot),
+            },
+        )
+
+        comparison_output = run_cli(
+            binary,
+            root,
+            "compare",
+            "before",
+            "after",
+            "--root",
+            root,
+            "--format",
+            "json",
+        )
+        comparison = json.loads(comparison_output)
+        if Path(comparison["root"]) != root:
+            raise AssertionError(f"比较报告扫描根目录不匹配：{comparison['root']!r}")
+        if comparison["incomplete_directories"]:
+            raise AssertionError(
+                f"临时样例应完整扫描：{comparison['incomplete_directories']!r}"
+            )
+        totals = (
+            comparison["old_total_bytes"],
+            comparison["current_total_bytes"],
+            comparison["total_delta"],
+        )
+        if totals != (27, 36, 9):
+            raise AssertionError(f"总字节数不匹配，得到 {totals!r}")
+
+        expected_changes = {
+            "新增 目录/新增 文件.bin": ("新增", None, 11, 11),
+            "删除 目录/删除 文件.bin": ("删除", 7, None, -7),
+            "扩容 目录/扩容 文件.bin": ("大小变化", 3, 8, 5),
+        }
+        actual_changes = relative_file_changes(root, comparison["file_changes"])
+        if actual_changes != expected_changes:
+            raise AssertionError(f"文件变化分类或精确字节数不匹配：{actual_changes!r}")
+        expected_directory_changes = {
+            ".": ("修改", 27, 36, 9),
+            "新增 目录": ("新增", 0, 11, 11),
+            "删除 目录": ("删除", 7, 0, -7),
+            "扩容 目录": ("修改", 3, 8, 5),
+        }
+        actual_directory_changes = relative_directory_changes(
+            root, comparison["directories"]
+        )
+        if actual_directory_changes != expected_directory_changes:
+            raise AssertionError(
+                f"目录变化分类或精确字节数不匹配：{actual_directory_changes!r}"
+            )
+        if "无变化 目录" in actual_directory_changes:
+            raise AssertionError("17 字节无变化目录不应出现在目录变化清单中")
+        if unchanged_file.stat().st_size != 17 or (
+            unchanged_file.relative_to(root).as_posix() in actual_changes
+        ):
+            raise AssertionError("17 字节无变化文件应保留且不出现在变化清单中")
+        if sum(change[3] for change in actual_changes.values()) != 9:
+            raise AssertionError("文件新增、扩容、删除的净变化应精确为 9 字节")
+        if source_manifest(root) != current_manifest:
+            raise AssertionError("快照列表或比较改写了扫描目标")
+
+    print("关键真实 CLI 输出：")
+    print(f"$ spacehound snapshot {root} --name before\n{before_output.rstrip()}")
+    print(f"$ spacehound snapshot {root} --name after\n{current_output.rstrip()}")
+    print(f"$ spacehound snapshots {root}\n{listing.rstrip()}")
+    print(
+        f"$ spacehound compare before after --root {root} --format json\n"
+        f"{comparison_output.rstrip()}"
+    )
+    print("通过：中文及空格临时路径完成 before/after 具名快照保存与列表")
+    print("通过：新增 11 B、扩容 +5 B、删除 −7 B；净变化 +9 B")
+    print("通过：目录新增、扩容、删除及根目录累计字节精确匹配")
+    print("通过：17 B 无变化文件未列入变化，扫描目标内容未被 CLI 改写")
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (AssertionError, KeyError, OSError, RuntimeError, TypeError, UnicodeError, ValueError) as error:
+        print(f"失败：{error}", file=sys.stderr)
+        raise SystemExit(1)

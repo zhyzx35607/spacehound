@@ -173,20 +173,26 @@ spacehound compare "$report_dir/baseline.snapshot" "$report_dir/current.snapshot
 
 ### 日常比较目录占用变化
 
-先为同一个扫描目录保存基线，之后再保存本次快照；具名快照保存在扫描目录旁的 Spacehound 隐藏目录中。比较前可列出该目录已保存的快照，变化清单写到扫描目录之外：
+先在同一个终端运行第一段，为扫描目录保存较早的 `before` 快照。目录内容发生变化后，再运行第二段保存较新的 `after` 快照并比较。具名快照保存在扫描目录旁的 Spacehound 隐藏目录中，变化清单写到扫描目录之外：
 
 ```sh
 scan_dir="$HOME/Downloads"
 report_dir="$HOME/spacehound-reports"
-spacehound snapshot "$scan_dir" --name baseline
-# 经过一段时间后，在同一个目录保存新快照
-spacehound snapshot "$scan_dir" --name current
-spacehound snapshots "$scan_dir"
-mkdir -p "$report_dir"
-spacehound compare baseline current --root "$scan_dir" --format csv --output "$report_dir/磁盘变化.csv"
+spacehound snapshot "$scan_dir" --name before
 ```
 
-`compare` 的 `--root` 必须是保存这两个具名快照时使用的扫描目录。命令会列出新增、删除和大小变化的文件；目录增长汇总已包含其子目录，不能把父目录和子目录的占用重复相加。
+完成文件变化后，在同一个终端运行：
+
+```sh
+# 文件变化后，在同一个目录再次扫描并保存较新的快照
+spacehound snapshot "$scan_dir" --name after
+spacehound snapshots "$scan_dir"
+mkdir -p "$report_dir"
+spacehound compare before after --root "$scan_dir"
+spacehound compare before after --root "$scan_dir" --format csv --output "$report_dir/磁盘变化.csv"
+```
+
+`before` 是较早快照，`after` 是较新快照；`compare` 的 `--root` 必须是保存这两个具名快照时使用的扫描目录。默认表格会列出目录净变化字节、增长和缩减目录，以及新增、已删除和大小变化的文件路径。这里的“已删除”表示该路径在 `before` 中存在、在 `after` 中不存在；比较命令只读取快照并显示或导出差异，不会删除文件或目录。目录增长汇总已包含其子目录，不能把父目录和子目录的占用重复相加。
 
 目录即使没有文件、大小变化为 `0 B`，新增和删除状态也会分别显示在增长目录和缩减目录中。可用仓库提供的实跑脚本验证两次真实扫描、具名快照和差异结果；它会在 `$TMPDIR` 下创建隔离样例，核对空目录增删、文件增删及文件大小变化，并在结束时清理样例：
 
