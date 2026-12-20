@@ -5,6 +5,7 @@ import argparse
 import hashlib
 import json
 import os
+import shlex
 import subprocess
 import sys
 import tempfile
@@ -26,7 +27,7 @@ def resolve_binary(configured):
 
     if not binary.is_file() or (os.name != "nt" and not os.access(binary, os.X_OK)):
         raise RuntimeError(
-            f"未找到可执行的 release Spacehound：{binary}；"
+            f"未找到可执行的 Spacehound：{binary}；"
             "请先构建 release 二进制，或通过 --binary 指定"
         )
     return binary
@@ -72,6 +73,11 @@ def run_cli(binary, root, *arguments):
             f"命令失败（退出码 {result.returncode}）：{command!r}\n"
             f"标准输出：\n{result.stdout}\n标准错误：\n{result.stderr}"
         )
+    print(f"$ {shlex.join(command)}", flush=True)
+    print(result.stdout, end="", flush=True)
+    if result.stderr:
+        print(result.stderr, end="", file=sys.stderr, flush=True)
+    print("退出码：0", flush=True)
     return result.stdout
 
 
@@ -139,7 +145,7 @@ def main():
     )
     parser.add_argument(
         "--binary", "--bin", dest="binary", type=Path,
-        help="已编译的 release Spacehound 路径",
+        help="已编译的 Spacehound 路径（默认使用 release 构建产物）",
     )
     binary = resolve_binary(parser.parse_args().binary)
 
@@ -278,22 +284,59 @@ def main():
             normalized_row = " ".join(row.split())
             if not all(value in normalized_row for value in expected):
                 raise AssertionError(f"增长目录排序或前后大小不匹配：{row!r}")
+
+        reverse = json.loads(run_cli(
+            binary, root, "compare", "after", "before", "--root", root,
+            "--format", "json",
+        ))
+        reverse_totals = (
+            reverse["old_total_bytes"],
+            reverse["current_total_bytes"],
+            reverse["total_delta"],
+        )
+        if reverse_totals != (36, 27, -9):
+            raise AssertionError(f"after → before 总量方向不匹配：{reverse_totals!r}")
+        reverse_files = relative_file_changes(root, reverse["file_changes"])
+        if reverse_files != {
+            "新增 目录/新增 文件.bin": ("删除", 11, None, -11),
+            "删除 目录/删除 文件.bin": ("新增", None, 7, 7),
+            "扩容 目录/扩容 文件.bin": ("大小变化", 8, 3, -5),
+        }:
+            raise AssertionError(f"反向文件变化分类或符号不匹配：{reverse_files!r}")
+        reverse_directories = relative_directory_changes(root, reverse["directories"])
+        if reverse_directories != {
+            ".": ("修改", 36, 27, -9),
+            "新增 目录": ("删除", 11, 0, -11),
+            "删除 目录": ("新增", 0, 7, 7),
+            "扩容 目录": ("修改", 8, 3, -5),
+        }:
+            raise AssertionError(f"反向目录变化分类或符号不匹配：{reverse_directories!r}")
+
+        unchanged = json.loads(run_cli(
+            binary, root, "compare", "after", "after", "--root", root,
+            "--format", "json",
+        ))
+        unchanged_totals = (
+            unchanged["old_total_bytes"],
+            unchanged["current_total_bytes"],
+            unchanged["total_delta"],
+        )
+        if unchanged_totals != (36, 36, 0):
+            raise AssertionError(f"相同具名快照的总量不匹配：{unchanged_totals!r}")
+        if unchanged["file_changes"] or unchanged["directories"]:
+            raise AssertionError("相同具名快照不应列出文件或目录变化")
+        for report in (reverse, unchanged):
+            if Path(report["root"]) != root or report["incomplete_directories"]:
+                raise AssertionError("反向或无变化比较的根目录或完整性不匹配")
         if source_manifest(root) != current_manifest:
             raise AssertionError("快照列表或比较改写了扫描目标")
 
-    print("关键真实 CLI 输出：")
-    print(f"$ spacehound snapshot {root} --name before\n{before_output.rstrip()}")
-    print(f"$ spacehound snapshot {root} --name after\n{current_output.rstrip()}")
-    print(f"$ spacehound snapshots {root}\n{listing.rstrip()}")
-    print(
-        f"$ spacehound compare before after --root {root} --format json\n"
-        f"{comparison_output.rstrip()}"
-    )
-    print(f"$ spacehound compare before after --root {root}\n{table_output.rstrip()}")
     print("通过：中文及空格临时路径完成 before/after 具名快照保存与列表")
     print("通过：新增 11 B、扩容 +5 B、删除 −7 B；净变化 +9 B")
     print("通过：目录新增、扩容、删除及根目录累计字节精确匹配")
     print("通过：before 27 B → after 36 B，增长排行按 +11 B、+5 B 降序")
+    print("通过：反向 after 36 B → before 27 B，净变化 −9 B，分类和符号互换")
+    print("通过：after → after 为 36 B → 36 B，净变化 0，文件及目录变化均为空")
     print("通过：17 B 无变化文件未列入变化，扫描目标内容未被 CLI 改写")
 
 
