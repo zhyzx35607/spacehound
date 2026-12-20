@@ -99,6 +99,8 @@ class FileChangeTableParser(HTMLParser):
         super().__init__()
         self.tables = []
         self.current_table = None
+        self.current_row = None
+        self.current_cell = None
 
     def handle_starttag(self, tag, attributes):
         attributes = dict(attributes)
@@ -107,10 +109,22 @@ class FileChangeTableParser(HTMLParser):
         elif tag == "tr" and self.current_table is not None:
             delta = attributes.get("data-delta")
             if delta is not None:
-                self.current_table.append(int(delta))
+                self.current_row = {"delta": int(delta), "cells": []}
+        elif tag == "td" and self.current_row is not None:
+            self.current_cell = []
+
+    def handle_data(self, data):
+        if self.current_cell is not None:
+            self.current_cell.append(data)
 
     def handle_endtag(self, tag):
-        if tag == "table" and self.current_table is not None:
+        if tag == "td" and self.current_cell is not None:
+            self.current_row["cells"].append("".join(self.current_cell).strip())
+            self.current_cell = None
+        elif tag == "tr" and self.current_row is not None:
+            self.current_table.append(self.current_row)
+            self.current_row = None
+        elif tag == "table" and self.current_table is not None:
             self.tables.append(self.current_table)
             self.current_table = None
 
@@ -130,16 +144,36 @@ else:
     raise SystemExit(f"FAIL: web server did not respond: {last_error}")
 
 page = html.unescape(page)
-for expected in ["<h2>增长与缩减</h2>", "新增大文件", "已删除文件", "大小发生变化的文件", *expected_content]:
+for expected in [
+    "<h2>增长与缩减</h2>",
+    "文件变化：增长项优先",
+    "<th>变化类型</th>",
+    "<th>之前大小</th>",
+    "<th>当前大小</th>",
+    "<th>完整路径</th>",
+    *expected_content,
+]:
     if expected not in page:
         raise SystemExit(f"FAIL: web comparison omitted {expected!r}")
 
 file_change_tables = FileChangeTableParser()
 file_change_tables.feed(page)
-if file_change_tables.tables != [[257], [-13], [-7, 5]]:
+expected_rows = [
+    (257, "新增", "—", "257 B（257 字节）", "+257 字节（+257 B）", str(expected_content[0])),
+    (5, "大小变化", "3 B（3 字节）", "8 B（8 字节）", "+5 字节（+5 B）", str(expected_content[2])),
+    (-13, "删除", "13 B（13 字节）", "—", "−13 字节（−13 B）", str(expected_content[1])),
+    (-7, "大小变化", "11 B（11 字节）", "4 B（4 字节）", "−7 字节（−7 B）", str(expected_content[3])),
+]
+if len(file_change_tables.tables) != 1:
+    raise SystemExit(f"FAIL: expected one merged file-change table: {file_change_tables.tables!r}")
+rendered_rows = file_change_tables.tables[0]
+if any(len(row["cells"]) != 6 for row in rendered_rows):
+    raise SystemExit(f"FAIL: merged file-change table has malformed rows: {rendered_rows!r}")
+actual_rows = [(row["delta"], *row["cells"][:5]) for row in rendered_rows]
+if actual_rows != expected_rows:
     raise SystemExit(
-        "FAIL: file-change tables are not sorted by descending change magnitude: "
-        f"{file_change_tables.tables!r}"
+        "FAIL: merged file-change table rows, exact sizes, or ordering differ: "
+        f"{actual_rows!r}"
     )
 PY
 then

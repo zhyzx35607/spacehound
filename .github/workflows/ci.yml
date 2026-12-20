@@ -135,7 +135,7 @@ jobs:
         run: python3 scripts/smoke_largest_files.py
       - name: 磁盘快照差异 CLI 实跑
         run: bash scripts/smoke_scan_diff.sh --binary target/debug/spacehound
-      - name: 扫描快照对比实跑
+      - name: 扫描快照 CLI 与合并网页实跑
         run: bash scripts/smoke_scan_comparison.sh
       - name: 具名扫描快照列表与目录变化实跑
         run: bash scripts/smoke_scan_snapshot_diff.sh --binary target/debug/spacehound
