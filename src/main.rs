@@ -377,7 +377,7 @@ enum Command {
     #[command(
         disable_help_flag = true,
         help_template = "{before-help}{about-with-newline}用法：{usage}\n\n参数：\n{positionals}\n\n选项：\n{options}{after-help}",
-        after_help = "示例：\n  spacehound compare /备份/基线.snapshot /备份/新快照.snapshot"
+        after_help = "示例：\n  spacehound compare /备份/基线.snapshot /备份/新快照.snapshot\n  spacehound compare /备份/基线.snapshot /数据目录 --output /备份/变化.csv"
     )]
     Compare {
         #[command(flatten)]
@@ -2205,7 +2205,19 @@ fn print_growth_comparison(report: &spacehound::growth_compare::GrowthReport) {
 
 fn growth_comparison_table(report: &spacehound::growth_compare::GrowthReport) -> String {
     let mut output = String::new();
-    let _ = writeln!(output, "磁盘变化比较：{}", report.root.display());
+    let _ = writeln!(output, "扫描根目录：{}", report.root.display());
+    let _ = writeln!(
+        output,
+        "比较时间：基线 {} · 当前 {}",
+        format_timestamp(report.old_captured_at),
+        format_timestamp(report.current_captured_at)
+    );
+    let _ = writeln!(
+        output,
+        "新增文件占用：{}（{} 字节）",
+        format_bytes(report.added_file_bytes),
+        report.added_file_bytes
+    );
     let _ = writeln!(
         output,
         "扫描目录净变化：{} · 当前总占用 {} · 之前总占用 {} · 共同可比较范围",
@@ -2318,6 +2330,12 @@ fn growth_comparison_json(report: &spacehound::growth_compare::GrowthReport) -> 
         "  \"root\": {},",
         json_string(&report.root.display().to_string())
     );
+    let _ = writeln!(output, "  \"old_captured_at\": {},", report.old_captured_at);
+    let _ = writeln!(
+        output,
+        "  \"current_captured_at\": {},",
+        report.current_captured_at
+    );
     let _ = writeln!(output, "  \"old_total_bytes\": {},", report.old_total_bytes);
     let _ = writeln!(
         output,
@@ -2325,6 +2343,11 @@ fn growth_comparison_json(report: &spacehound::growth_compare::GrowthReport) -> 
         report.current_total_bytes
     );
     let _ = writeln!(output, "  \"total_delta\": {},", report.total_delta);
+    let _ = writeln!(
+        output,
+        "  \"added_file_bytes\": {},",
+        report.added_file_bytes
+    );
     let _ = writeln!(output, "  \"directories\": [");
     for (index, change) in report.directories.iter().enumerate() {
         let comma = if index + 1 == report.directories.len() {

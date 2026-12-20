@@ -156,20 +156,21 @@ bash scripts/smoke_scan.sh
 
 ### 保存快照文件并比较
 
-以下示例以下载目录为例，请按需替换 `scan_dir`。快照输出目录由 `mktemp` 新建在下载目录之外，两个快照使用不同文件名，因此不会覆盖已有文件。先在同一个终端中运行第一段，修改扫描目录中的文件后，再运行第二段：
+以下示例以下载目录为例，请按需替换 `scan_dir`。先在同一个终端中运行第一段保存基线；过一段时间、目录内容发生变化后，再运行第二段。比较时会重新扫描当前目录，变化清单写入扫描目录之外的 CSV 文件：
 
 ```sh
 scan_dir="$HOME/Downloads"
-report_dir=$(mktemp -d "$HOME/spacehound-snapshots.XXXXXX")
+report_dir="$HOME/spacehound-reports"
+mkdir -p "$report_dir"
 spacehound snapshot "$scan_dir" --output "$report_dir/baseline.snapshot"
 ```
 
 ```sh
-spacehound snapshot "$scan_dir" --output "$report_dir/current.snapshot"
-spacehound compare "$report_dir/baseline.snapshot" "$report_dir/current.snapshot"
+spacehound compare "$report_dir/baseline.snapshot" "$scan_dir" \
+  --output "$report_dir/磁盘变化.csv"
 ```
 
-比较结果会显示增长最多和缩减最多的目录，以及新增、删除、变大或变小的文件；大小变化项用正负变化量表示。将输出文件保存在扫描目录外，可避免快照被计入后续扫描。
+比较结果会显示增长最多和缩减最多的目录，以及新增、删除或大小变化的文件；大小变化项用正负变化量表示。若要保留两个时间点的快照文件，也可将第二条命令改为先用 `spacehound snapshot "$scan_dir" --output "$report_dir/current.snapshot"` 保存，再用 `spacehound compare "$report_dir/baseline.snapshot" "$report_dir/current.snapshot"` 比较。
 
 ### 日常比较目录占用变化
 

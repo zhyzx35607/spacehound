@@ -593,7 +593,7 @@ fn real_web_server_renders_duplicate_paths_and_downloads_csv() {
     );
     assert!(page.contains("复制路径"), "{page}");
     assert!(page.contains("<h2>增长与缩减</h2>"), "{page}");
-    assert!(page.contains("新增大文件"), "{page}");
+    assert!(page.contains("文件变化：增长项优先"), "{page}");
     assert!(page.contains(new_file.to_str().unwrap()), "{page}");
     let duplicate_bytes = content.len() as u64 * 3 + another_content.len() as u64 * 2;
     let reclaimable_bytes = content.len() as u64 + another_content.len() as u64;
@@ -1444,7 +1444,8 @@ fn named_snapshot_added_file_in_removed_directory_has_no_treemap_link() {
     }
     let page = page.expect("内嵌网页服务未能启动");
     assert!(page.starts_with("HTTP/1.1 200 OK"), "{page}");
-    let missing_directory_message = "<span class=\"muted\">（当前目录已不存在，无法展开）</span>";
+    let missing_directory_message =
+        "<span class=\"muted\">（当前扫描中目录已不存在，无法展开）</span>";
     assert!(page.contains(added_file.to_str().unwrap()), "{page}");
     assert!(page.contains(missing_directory_message), "{page}");
     assert!(

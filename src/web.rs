@@ -3192,74 +3192,51 @@ fn render_growth(
         options.selected_new,
         options.filters,
     );
-    html.push_str("</section></div><h3 style=\"margin-top:16px\">新增大文件</h3>");
-    if growth.new_files.is_empty() {
-        html.push_str("<p class=\"muted\">没有新增文件。</p>");
-    } else {
-        html.push_str("<table class=\"file-change-table\" data-order=\"desc\"><thead><tr><th><button class=\"sort-by-delta\" type=\"button\">变化字节 ↓</button></th><th>完整路径</th><th>当前位置</th></tr></thead><tbody>");
-        for file in &growth.new_files {
-            let parent = file.path.parent().unwrap_or(&growth.root);
-            html.push_str(&format!(
-                "<tr data-delta=\"{}\"><td>{}（{} 字节）</td><td class=\"path\">{}</td><td>",
-                file.size,
-                human_bytes(file.size),
-                file.size,
-                escape(&file.path.display().to_string())
-            ));
-            if report.directories.iter().any(|path| path == parent) {
-                let target = directory_anchor(parent, report);
-                html.push_str(&format!(
-                    "<a class=\"location-link\" href=\"#{}\" data-target=\"{}\">展开目录</a>",
-                    target, target
-                ));
-            } else {
-                html.push_str("<span class=\"muted\">（当前目录已不存在，无法展开）</span>");
-            }
-            html.push_str("</td></tr>");
-        }
-        html.push_str("</tbody></table>");
-    }
-
-    let deleted_files = growth
-        .file_changes
-        .iter()
-        .filter(|change| change.previous_size.is_some() && change.current_size.is_none())
-        .collect::<Vec<_>>();
-    html.push_str("<h3 style=\"margin-top:16px\">已删除文件</h3>");
-    render_file_changes(html, &deleted_files, "删除");
-
-    let resized_files = growth
-        .file_changes
-        .iter()
-        .filter(|change| change.previous_size.is_some() && change.current_size.is_some())
-        .collect::<Vec<_>>();
-    html.push_str("<h3 style=\"margin-top:16px\">大小发生变化的文件</h3>");
-    render_file_changes(html, &resized_files, "大小变化");
+    html.push_str("</section></div><h3 style=\"margin-top:16px\">文件变化：增长项优先</h3><p class=\"muted\">按实际比较的单文件差值排列，增长最多的文件在前；新增和删除按路径记录，不推断文件改名。每个文件只列一次。目录占用包含其后代，请勿把目录汇总与文件明细相加。</p>");
+    let mut file_changes = growth.file_changes.iter().collect::<Vec<_>>();
+    file_changes.sort_by(file_change_order);
+    render_file_changes(html, &file_changes, report);
     html.push_str("</section>");
+}
+
+fn file_change_order(
+    left: &&growth_compare::FileChange,
+    right: &&growth_compare::FileChange,
+) -> std::cmp::Ordering {
+    right
+        .delta
+        .signum()
+        .cmp(&left.delta.signum())
+        .then_with(|| match left.delta.signum() {
+            1 => right.delta.cmp(&left.delta),
+            -1 => left.delta.cmp(&right.delta),
+            _ => std::cmp::Ordering::Equal,
+        })
+        .then_with(|| left.path.cmp(&right.path))
 }
 
 fn render_file_changes(
     html: &mut String,
     changes: &[&growth_compare::FileChange],
-    empty_label: &str,
+    report: &ScanReport,
 ) {
     if changes.is_empty() {
-        html.push_str(&format!("<p class=\"muted\">没有{empty_label}文件。</p>"));
+        html.push_str("<p class=\"muted\">没有文件变化。</p>");
         return;
     }
-    html.push_str("<table class=\"file-change-table\" data-order=\"desc\"><thead><tr><th>之前大小</th><th>当前大小</th><th><button class=\"sort-by-delta\" type=\"button\">变化字节 ↓</button></th><th>完整路径</th></tr></thead><tbody>");
+    html.push_str("<table class=\"file-change-table\" data-order=\"desc\"><thead><tr><th>变化类型</th><th>之前大小</th><th>当前大小</th><th><button class=\"sort-by-delta\" type=\"button\">变化幅度 ↓</button></th><th>完整路径</th><th>当前位置</th></tr></thead><tbody>");
     for change in changes {
+        let kind = match (change.previous_size, change.current_size) {
+            (None, Some(_)) => "新增",
+            (Some(_), None) => "删除",
+            (Some(_), Some(_)) => "大小变化",
+            (None, None) => continue,
+        };
         html.push_str(&format!(
-            "<tr data-delta=\"{}\"><td>{}</td><td>{}</td><td class=\"{}\">{}</td><td class=\"path\">{}</td></tr>",
+            "<tr data-delta=\"{}\"><td>{kind}</td><td>{}</td><td>{}</td><td class=\"{}\">{}</td><td class=\"path\">{}</td><td>",
             change.delta,
-            change
-                .previous_size
-                .map(|size| format!("{}（{size} 字节）", human_bytes(size)))
-                .unwrap_or_else(|| "—".to_owned()),
-            change
-                .current_size
-                .map(|size| format!("{}（{size} 字节）", human_bytes(size)))
-                .unwrap_or_else(|| "—".to_owned()),
+            display_optional_size(change.previous_size),
+            display_optional_size(change.current_size),
             if change.delta >= 0 {
                 "delta-up"
             } else {
@@ -3268,6 +3245,17 @@ fn render_file_changes(
             format_delta(change.delta),
             escape(&change.path.display().to_string())
         ));
+        let parent = change.path.parent().unwrap_or(&report.root);
+        if report.directories.iter().any(|path| path == parent) {
+            let target = directory_anchor(parent, report);
+            html.push_str(&format!(
+                "<a class=\"location-link\" href=\"#{}\" data-target=\"{}\">展开目录</a>",
+                target, target
+            ));
+        } else {
+            html.push_str("<span class=\"muted\">（当前扫描中目录已不存在，无法展开）</span>");
+        }
+        html.push_str("</td></tr>");
     }
     html.push_str("</tbody></table>");
 }
@@ -3724,9 +3712,11 @@ fn human_bytes(bytes: u64) -> String {
 #[cfg(test)]
 mod tests {
     use super::{
-        compare_snapshot_directories, escape, json_string, render_directory_changes,
-        DirectoryComparison, GrowthDirection, GrowthFilters,
+        compare_snapshot_directories, escape, file_change_order, json_string,
+        render_directory_changes, render_file_changes, DirectoryComparison, GrowthDirection,
+        GrowthFilters,
     };
+    use crate::growth_compare::FileChange;
     use crate::snapshots::Snapshot;
     use crate::{FileEntry, ScanReport};
     use std::collections::BTreeMap;
@@ -3926,5 +3916,66 @@ mod tests {
         assert!(html.contains("当前扫描中目录已不存在，无法展开"));
         assert!(html.contains("之前占用"));
         assert!(html.contains("当前占用"));
+    }
+
+    #[test]
+    fn file_change_table_puts_largest_growth_first_and_shows_additions_and_deletions() {
+        let changes = [
+            FileChange {
+                path: PathBuf::from("scan-root/grow.txt"),
+                previous_size: Some(10),
+                current_size: Some(100),
+                delta: 90,
+            },
+            FileChange {
+                path: PathBuf::from("scan-root/added.txt"),
+                previous_size: None,
+                current_size: Some(50),
+                delta: 50,
+            },
+            FileChange {
+                path: PathBuf::from("scan-root/deleted.txt"),
+                previous_size: Some(30),
+                current_size: None,
+                delta: -30,
+            },
+            FileChange {
+                path: PathBuf::from("scan-root/shrunk.txt"),
+                previous_size: Some(80),
+                current_size: Some(70),
+                delta: -10,
+            },
+        ];
+        let mut ordered = changes.iter().collect::<Vec<_>>();
+        ordered.sort_by(file_change_order);
+        let mut html = String::new();
+        let report = ScanReport {
+            root: PathBuf::from("scan-root"),
+            excluded_directories: Vec::new(),
+            files: Vec::new(),
+            directories: vec![PathBuf::from("scan-root")],
+            incomplete_directories: Vec::new(),
+            dir_sizes: BTreeMap::new(),
+            allocated_dir_sizes: BTreeMap::new(),
+            total_bytes: 0,
+            type_stats: BTreeMap::new(),
+            largest_files: Vec::new(),
+            duplicate_groups: Vec::new(),
+        };
+
+        render_file_changes(&mut html, &ordered, &report);
+
+        let largest_growth = html.find("data-delta=\"90\"").unwrap();
+        let added = html.find("data-delta=\"50\"").unwrap();
+        let largest_shrink = html.find("data-delta=\"-30\"").unwrap();
+        let smaller_shrink = html.find("data-delta=\"-10\"").unwrap();
+        assert!(largest_growth < added);
+        assert!(added < largest_shrink);
+        assert!(largest_shrink < smaller_shrink);
+        assert!(html.contains("<td>新增</td><td>—</td><td>50 B（50 字节）</td>"));
+        assert!(html.contains("<td>删除</td><td>30 B（30 字节）</td><td>—</td>"));
+        assert!(html.contains("变化幅度 ↓"));
+        assert_eq!(html.matches("scan-root/added.txt").count(), 1);
+        assert_eq!(html.matches("scan-root/deleted.txt").count(), 1);
     }
 }

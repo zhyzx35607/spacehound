@@ -33,9 +33,12 @@ pub struct FileChange {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct GrowthReport {
     pub root: PathBuf,
+    pub old_captured_at: u64,
+    pub current_captured_at: u64,
     pub old_total_bytes: u64,
     pub current_total_bytes: u64,
     pub total_delta: i128,
+    pub added_file_bytes: u64,
     pub directories: Vec<DirectoryChange>,
     /// Added files, retained for callers using the original report API.
     pub new_files: Vec<FileEntry>,
@@ -200,12 +203,19 @@ pub fn compare(old: &Snapshot, new: &Snapshot) -> io::Result<GrowthReport> {
             .cmp(&left.delta.unsigned_abs())
             .then_with(|| left.path.cmp(&right.path))
     });
+    let added_file_bytes = added_files
+        .iter()
+        .map(|file| file.size)
+        .fold(0_u64, u64::saturating_add);
 
     Ok(GrowthReport {
         root: new.root.clone(),
+        old_captured_at: old.captured_at,
+        current_captured_at: new.captured_at,
         old_total_bytes,
         current_total_bytes,
         total_delta,
+        added_file_bytes,
         directories,
         new_files: added_files.clone(),
         added_files,
@@ -360,23 +370,28 @@ mod tests {
 
     #[test]
     fn reports_sorted_growth_new_removed_and_resized_files() {
-        let old = snapshot(vec![
+        let mut old = snapshot(vec![
             entry("/scan/a/changed.bin", 10),
             entry("/scan/a/shrunk.bin", 16),
             entry("/scan/b/removed.bin", 20),
         ]);
-        let new = snapshot(vec![
+        old.captured_at = 100;
+        let mut new = snapshot(vec![
             entry("/scan/a/changed.bin", 15),
             entry("/scan/a/shrunk.bin", 4),
             entry("/scan/a/new-large.bin", 8),
             entry("/scan/a/new-small.bin", 2),
         ]);
+        new.captured_at = 200;
 
         let report = compare(&old, &new).unwrap();
 
+        assert_eq!(report.old_captured_at, 100);
+        assert_eq!(report.current_captured_at, 200);
         assert_eq!(report.old_total_bytes, 46);
         assert_eq!(report.current_total_bytes, 29);
         assert_eq!(report.total_delta, -17);
+        assert_eq!(report.added_file_bytes, 10);
         assert_eq!(
             report.new_files,
             vec![

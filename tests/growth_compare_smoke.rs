@@ -227,7 +227,12 @@ fn snapshots_compare_exact_growth_resize_and_deletion_and_reject_different_roots
         String::from_utf8_lossy(&table.stderr)
     );
     let table = fs::read_to_string(table_output).unwrap();
-    assert!(table.starts_with("磁盘变化比较："), "{table}");
+    assert!(
+        table.starts_with(&format!("扫描根目录：{}\n", root.display())),
+        "{table}"
+    );
+    assert!(table.contains("比较时间：基线 Unix 时间 "), "{table}");
+    assert!(table.contains("新增文件占用：257 B（257 字节）"), "{table}");
     assert!(
         table.contains("扫描目录净变化：+251 B · 当前总占用 282 B"),
         "{table}"
