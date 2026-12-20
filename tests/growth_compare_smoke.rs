@@ -129,12 +129,14 @@ fn named_snapshot_comparison_reports_empty_directory_additions_and_deletions() {
     );
     let output = String::from_utf8(compared.stdout).unwrap();
     for (status, path) in [("新增", empty_added), ("删除", empty_removed)] {
+        let relative_path = path.strip_prefix(&root).unwrap();
         assert!(
             output
                 .lines()
-                .any(|line| line.contains(status) && line.contains(&path.display().to_string())),
+                .any(|line| line.contains(status)
+                    && line.contains(&relative_path.display().to_string())),
             "CLI 输出未报告{status}空目录 {}：\n{output}",
-            path.display()
+            relative_path.display()
         );
     }
 }
@@ -198,11 +200,21 @@ fn snapshots_compare_exact_growth_resize_and_deletion_and_reject_different_roots
     );
     let stdout = String::from_utf8(compared.stdout).unwrap();
     assert!(
-        stdout.contains("扫描目录净变化：+251 B · 当前总占用 282 B"),
+        stdout.contains("之前 31 字节 · 当前 282 字节 · 净变化 +251 字节"),
         "{stdout}"
     );
-    assert!(stdout.contains("+262 B  当前      265 B"), "{stdout}");
-    assert!(stdout.contains("−11 B  当前        0 B"), "{stdout}");
+    assert!(
+        stdout.contains("+262             3           265  修改      增长"),
+        "{stdout}"
+    );
+    assert!(
+        stdout.contains("-11            11             0  修改      缩减"),
+        "{stdout}"
+    );
+    assert!(
+        stdout.contains("+0            17            17  未变化     保持"),
+        "{stdout}"
+    );
 
     let expected_csv = format!(
         "变化类型,路径,之前大小字节,当前大小字节,变化字节\n新增,{},,257,257\n删除,{},11,,-11\n大小变化,{},3,8,5\n",
@@ -230,7 +242,7 @@ fn snapshots_compare_exact_growth_resize_and_deletion_and_reject_different_roots
     let table = fs::read_to_string(table_output).unwrap();
     assert!(table.starts_with("磁盘变化比较："), "{table}");
     assert!(
-        table.contains("扫描目录净变化：+251 B · 当前总占用 282 B"),
+        table.contains("之前 31 字节 · 当前 282 字节 · 净变化 +251 字节"),
         "{table}"
     );
     assert!(table.contains(&added.display().to_string()), "{table}");

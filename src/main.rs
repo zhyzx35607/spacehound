@@ -2208,13 +2208,16 @@ fn growth_comparison_table(report: &spacehound::growth_compare::GrowthReport) ->
     let _ = writeln!(output, "磁盘变化比较：{}", report.root.display());
     let _ = writeln!(
         output,
-        "扫描目录净变化：{} · 当前总占用 {} · 之前总占用 {} · 共同可比较范围",
-        signed_bytes(report.total_delta),
-        format_bytes(report.current_total_bytes),
-        format_bytes(report.old_total_bytes)
+        "扫描目录总量（按文件逻辑大小统计）：之前 {} 字节 · 当前 {} 字节 · 净变化 {:+} 字节 · 共同可比较范围",
+        report.old_total_bytes,
+        report.current_total_bytes,
+        report.total_delta
     );
 
-    let _ = writeln!(output, "\n目录大小包含全部后代，父目录和子目录不可相加。");
+    let _ = writeln!(
+        output,
+        "\n目录大小按目录内文件逻辑大小统计，并包含全部后代；父目录和子目录不可相加。"
+    );
     let _ = writeln!(output, "\n增长最多的目录：");
     let growth = report
         .directories
@@ -2226,16 +2229,9 @@ fn growth_comparison_table(report: &spacehound::growth_compare::GrowthReport) ->
     if growth.is_empty() {
         let _ = writeln!(output, "  （没有增长的子目录）");
     } else {
+        write_directory_change_header(&mut output);
         for change in growth {
-            let _ = writeln!(
-                output,
-                "  {:>10}  当前 {:>10}  {}  之前 {:>10}  状态 {}",
-                signed_bytes(change.delta),
-                format_bytes(change.current_size),
-                change.path.display(),
-                format_bytes(change.previous_size),
-                change.status
-            );
+            write_directory_change(&mut output, &report.root, change);
         }
     }
 
@@ -2250,16 +2246,24 @@ fn growth_comparison_table(report: &spacehound::growth_compare::GrowthReport) ->
     if shrink.is_empty() {
         let _ = writeln!(output, "  （没有缩减的子目录）");
     } else {
+        write_directory_change_header(&mut output);
         for change in shrink {
-            let _ = writeln!(
-                output,
-                "  {:>10}  当前 {:>10}  {}  之前 {:>10}  状态 {}",
-                signed_bytes(change.delta),
-                format_bytes(change.current_size),
-                change.path.display(),
-                format_bytes(change.previous_size),
-                change.status
-            );
+            write_directory_change(&mut output, &report.root, change);
+        }
+    }
+
+    let _ = writeln!(output, "\n未变化的目录：");
+    let unchanged = report
+        .directories
+        .iter()
+        .filter(|change| change.path != report.root && change.status == "未变化")
+        .collect::<Vec<_>>();
+    if unchanged.is_empty() {
+        let _ = writeln!(output, "  （没有未变化的子目录）");
+    } else {
+        write_directory_change_header(&mut output);
+        for change in unchanged {
+            write_directory_change(&mut output, &report.root, change);
         }
     }
 
@@ -2308,6 +2312,40 @@ fn growth_comparison_table(report: &spacehound::growth_compare::GrowthReport) ->
     }
 
     output
+}
+
+fn write_directory_change_header(output: &mut String) {
+    let _ = writeln!(
+        output,
+        "  变化（字节）  之前（字节）  当前（字节）  状态    相对路径"
+    );
+}
+
+fn write_directory_change(
+    output: &mut String,
+    root: &Path,
+    change: &spacehound::growth_compare::DirectoryChange,
+) {
+    let relative_path = change
+        .path
+        .strip_prefix(root)
+        .map(|path| {
+            if path.as_os_str().is_empty() {
+                ".".to_owned()
+            } else {
+                path.display().to_string()
+            }
+        })
+        .unwrap_or_else(|_| change.path.display().to_string());
+    let _ = writeln!(
+        output,
+        "  {:>12}  {:>12}  {:>12}  {:<6}  {}",
+        format!("{:+}", change.delta),
+        change.previous_size,
+        change.current_size,
+        change.status,
+        relative_path
+    );
 }
 
 fn growth_comparison_json(report: &spacehound::growth_compare::GrowthReport) -> String {
@@ -2666,11 +2704,6 @@ fn confirm_empty_folder_removal(folder: &Path) -> io::Result<bool> {
     let mut response = String::new();
     io::stdin().read_line(&mut response)?;
     Ok(response.trim().eq_ignore_ascii_case("y") || response.trim().eq_ignore_ascii_case("yes"))
-}
-
-fn signed_bytes(bytes: i128) -> String {
-    let sign = if bytes >= 0 { "+" } else { "−" };
-    format!("{sign}{}", format_bytes(bytes.unsigned_abs() as u64))
 }
 
 fn print_scan_report(report: &spacehound::ScanReport, show_files: bool) {
@@ -3375,7 +3408,11 @@ fn format_bytes(bytes: u64) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{parse_snapshot_json, snapshot_json, sort_large_files_by_allocated_size};
+    use super::{
+        growth_comparison_table, parse_snapshot_json, snapshot_json,
+        sort_large_files_by_allocated_size,
+    };
+    use spacehound::growth_compare::{DirectoryChange, GrowthReport};
     use spacehound::snapshots::Snapshot;
     use spacehound::FileEntry;
     use std::path::{Path, PathBuf};
@@ -3446,5 +3483,42 @@ mod tests {
             parse_snapshot_json(&legacy).unwrap().files[0].allocated_size,
             None
         );
+    }
+
+    #[test]
+    fn growth_comparison_table_renders_unchanged_directory_status() {
+        let root = PathBuf::from("/scan");
+        let report = GrowthReport {
+            root: root.clone(),
+            old_total_bytes: 4,
+            current_total_bytes: 4,
+            total_delta: 0,
+            directories: vec![DirectoryChange {
+                path: root.join("stable"),
+                status: "未变化",
+                previous_size: 4,
+                current_size: 4,
+                delta: 0,
+            }],
+            new_files: Vec::new(),
+            added_files: Vec::new(),
+            removed_files: Vec::new(),
+            resized_files: Vec::new(),
+            file_changes: Vec::new(),
+            incomplete_directories: Vec::new(),
+        };
+
+        let table = growth_comparison_table(&report);
+
+        assert!(table.contains("未变化的目录："));
+        assert!(table.contains("之前 4 字节 · 当前 4 字节 · 净变化 +0 字节"));
+        assert!(table.contains("相对路径"));
+        let directory_line = table
+            .lines()
+            .find(|line| line.contains("未变化") && line.contains("stable"))
+            .expect("未变化目录应使用相对路径展示");
+        assert!(directory_line.contains("+0"));
+        assert!(directory_line.contains("4"));
+        assert!(!directory_line.contains("/scan/stable"));
     }
 }

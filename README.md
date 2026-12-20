@@ -171,6 +171,32 @@ spacehound compare "$report_dir/baseline.snapshot" "$report_dir/current.snapshot
 
 比较结果会显示增长最多和缩减最多的目录，以及新增、删除、变大或变小的文件；大小变化项用正负变化量表示。将输出文件保存在扫描目录外，可避免快照被计入后续扫描。
 
+### 将基线与当前目录比较
+
+如果只想保留基线，不必为比较结果再保存一份快照：第二个参数直接传扫描目录，`compare` 会实时扫描它。下面的完整示例会创建隔离样例，保存基线，扩展一个文件、删除一个目录并新增文件，再比较当前目录：
+
+```sh
+set -eu
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+scan_dir="$tmp/扫描目录"
+report_dir="$tmp/报告"
+mkdir -p "$scan_dir/待删除" "$scan_dir/保持" "$scan_dir/增长" "$report_dir"
+printf 'abc' > "$scan_dir/增长/扩容.txt"
+printf 'removed' > "$scan_dir/待删除/旧文件.txt"
+printf 'stable' > "$scan_dir/保持/不变.txt"
+
+spacehound snapshot "$scan_dir" --output "$report_dir/baseline.snapshot"
+printf 'expanded' > "$scan_dir/增长/扩容.txt"
+rm "$scan_dir/待删除/旧文件.txt"
+rmdir "$scan_dir/待删除"
+mkdir -p "$scan_dir/新增"
+printf 'new-data' > "$scan_dir/新增/新文件.txt"
+spacehound compare "$report_dir/baseline.snapshot" "$scan_dir"
+```
+
+默认比较结果以表格显示在终端，目录按增长字节数从高到低排列，并显示相对路径、基线占用、当前占用、变化量及新增、消失或未变化状态。示例中的增长、删除和新增目录会分别显示为“修改”“删除”和“新增”。表格标明扫描根目录及按文件逻辑大小统计的口径；目录大小包含全部后代，因此父子目录不可相加。只加 `--output` 时，终端仍显示表格，文件中写入 CSV；若要将指定格式写入文件，可同时加 `--output` 和 `--format csv`、`--format json` 或 `--format table`。目录扫描不完整时，未读到的路径不会直接判定为已删除。基线和当前目录必须是同一个扫描根目录，快照文件保存在扫描目录之外，扫描过程只读源文件。
+
 ### 日常比较目录占用变化
 
 先为同一个扫描目录保存基线，之后再保存本次快照；具名快照保存在扫描目录旁的 Spacehound 隐藏目录中。比较前可列出该目录已保存的快照，变化清单写到扫描目录之外：

@@ -7,7 +7,7 @@ use std::path::{Component, Path, PathBuf};
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct DirectoryChange {
     pub path: PathBuf,
-    /// Based on whether the directory exists in each snapshot.
+    /// Based on whether the directory exists and its aggregate logical file size.
     pub status: &'static str,
     pub previous_size: u64,
     pub current_size: u64,
@@ -92,6 +92,7 @@ pub fn compare(old: &Snapshot, new: &Snapshot) -> io::Result<GrowthReport> {
             let status = match (previous_size, current_size) {
                 (None, Some(_)) => "新增",
                 (Some(_), None) => "删除",
+                (Some(previous), Some(current)) if previous == current => "未变化",
                 _ => "修改",
             };
             let previous_size = previous_size.unwrap_or(0);
@@ -546,7 +547,7 @@ mod tests {
                 (Path::new("/scan/filled"), "修改", 0, 9),
                 (Path::new("/scan/deleted"), "删除", 12, 0),
                 (Path::new("/scan/emptied"), "修改", 8, 0),
-                (Path::new("/scan"), "修改", 20, 20),
+                (Path::new("/scan"), "未变化", 20, 20),
             ]
         );
     }
@@ -567,7 +568,7 @@ mod tests {
                 .map(|change| (change.path.as_path(), change.status, change.delta))
                 .collect::<Vec<_>>(),
             vec![
-                (Path::new("/scan"), "修改", 0),
+                (Path::new("/scan"), "未变化", 0),
                 (Path::new("/scan/empty-added"), "新增", 0),
                 (Path::new("/scan/empty-removed"), "删除", 0),
             ]
@@ -576,8 +577,10 @@ mod tests {
 
     #[test]
     fn reports_unchanged_common_directories_with_zero_delta() {
-        let old = snapshot(vec![entry("/scan/parent/file", 4)]);
-        let new = snapshot(vec![entry("/scan/parent/file", 4)]);
+        let mut old = snapshot(vec![entry("/scan/parent/file", 4)]);
+        old.directories.push(PathBuf::from("/scan/empty"));
+        let mut new = snapshot(vec![entry("/scan/parent/file", 4)]);
+        new.directories.push(PathBuf::from("/scan/empty"));
 
         let report = compare(&old, &new).unwrap();
 
@@ -594,8 +597,9 @@ mod tests {
                 ))
                 .collect::<Vec<_>>(),
             vec![
-                (Path::new("/scan"), "修改", 4, 4, 0),
-                (Path::new("/scan/parent"), "修改", 4, 4, 0),
+                (Path::new("/scan"), "未变化", 4, 4, 0),
+                (Path::new("/scan/empty"), "未变化", 0, 0, 0),
+                (Path::new("/scan/parent"), "未变化", 4, 4, 0),
             ]
         );
     }

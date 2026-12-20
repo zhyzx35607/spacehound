@@ -28,39 +28,7 @@ def source_manifest(roots):
 
 
 def clean_text(text, scratch):
-    return text.replace(str(scratch), "<临时目录>").strip()
-
-
-def report_stdout_summary(stdout, scratch):
-    cleaned = clean_text(stdout, scratch)
-    try:
-        report = json.loads(cleaned)
-    except json.JSONDecodeError:
-        lines = [line.strip() for line in cleaned.splitlines() if line.strip()]
-        return " | ".join(lines[:2])[:320] if lines else "<空>"
-
-    if not isinstance(report, dict) or "total_delta" not in report:
-        lines = [line.strip() for line in cleaned.splitlines() if line.strip()]
-        return " | ".join(lines[:2])[:320] if lines else "<空>"
-
-    root = Path(report["root"])
-
-    def relative(path):
-        return Path(path).relative_to(root).as_posix() or "."
-
-    directories = ", ".join(
-        f"{relative(change['path'])}({change['delta']:+})"
-        for change in report["directories"]
-    ) or "无"
-    files = ", ".join(
-        f"{change['type']} {relative(change['path'])}({change['delta']:+})"
-        for change in report["file_changes"]
-    ) or "无"
-    return (
-        f"JSON 根目录={root.name}；总量 {report['old_total_bytes']}→"
-        f"{report['current_total_bytes']} 字节，净变化 {report['total_delta']:+}；"
-        f"目录排行 [{directories}]；文件变化 [{files}]"
-    )
+    return text.replace(str(scratch), "<临时目录>")
 
 
 def run_cli(binary, scratch, args, roots, expect_success=True):
@@ -73,11 +41,12 @@ def run_cli(binary, scratch, args, roots, expect_success=True):
     )
     after = source_manifest(roots)
 
+    stdout = clean_text(result.stdout, scratch)
+    stderr = clean_text(result.stderr, scratch)
     print(f"命令：{shlex.join(command)}")
     print(f"退出码：{result.returncode}")
-    print(f"stdout：{report_stdout_summary(result.stdout, scratch)}")
-    stderr = clean_text(result.stderr, scratch)
-    print(f"stderr：{stderr[:500] if stderr else '<空>'}")
+    print(f"stdout：\n{stdout if stdout else '<空>'}")
+    print(f"stderr：\n{stderr if stderr else '<空>'}")
 
     if (result.returncode == 0) != expect_success:
         expectation = "成功" if expect_success else "失败"
@@ -158,6 +127,7 @@ def main():
         growth_file.write_bytes(b"expanded")
         shrink_file.write_bytes(b"small")
         removed_file.unlink()
+        removed_file.parent.rmdir()
         added_file.parent.mkdir(parents=True)
         added_file.write_bytes(b"n" * 257)
 
@@ -185,12 +155,17 @@ def main():
         if old_snapshot.read_bytes() != baseline_contents:
             raise AssertionError("CLI 覆盖了已有快照文件")
 
+        if root in old_snapshot.parents:
+            raise AssertionError("基线快照必须保存在扫描根目录之外")
+        baseline_contents = old_snapshot.read_bytes()
         growth_result = run_cli(
             binary,
             scratch,
-            ("compare", old_snapshot, current_snapshot, "--format", "json"),
+            ("compare", old_snapshot, root, "--format", "json"),
             roots,
         )
+        if old_snapshot.read_bytes() != baseline_contents:
+            raise AssertionError("当前目录比较修改了扫描根目录之外的基线快照")
         growth_report = json.loads(growth_result.stdout)
         if Path(growth_report["root"]) != root:
             raise AssertionError("增长比较报告中的扫描根目录不匹配")
@@ -211,12 +186,47 @@ def main():
             ("新增", "新增", 0, 257, 257),
             (".", "修改", 38, 287, 249),
             ("扩写", "修改", 3, 8, 5),
-            ("删除", "修改", 7, 0, -7),
+            ("删除", "删除", 7, 0, -7),
             ("缩小", "修改", 11, 5, -6),
-            ("保持", "修改", 17, 17, 0),
+            ("保持", "未变化", 17, 17, 0),
         ]
         if directories != expected_directories:
             raise AssertionError(f"目录变化或增长排行不匹配，得到 {directories}")
+
+        table_result = run_cli(
+            binary,
+            scratch,
+            ("compare", old_snapshot, root),
+            roots,
+        )
+        table = table_result.stdout
+        if "按文件逻辑大小统计" not in table or "父目录和子目录不可相加" not in table:
+            raise AssertionError("终端表格未说明目录统计口径和父子目录不可相加")
+        if "之前 38 字节 · 当前 287 字节 · 净变化 +249 字节" not in table:
+            raise AssertionError("终端表格未展示精确总量和净变化")
+        growth_start = table.index("增长最多的目录：")
+        shrink_start = table.index("缩减最多的目录：")
+        growth_rows = []
+        for line in table[growth_start:shrink_start].splitlines():
+            columns = line.split(maxsplit=4)
+            if len(columns) == 5 and columns[3] in {"新增", "修改", "删除", "未变化"}:
+                growth_rows.append(tuple(columns))
+        if growth_rows != [
+            ("+257", "0", "257", "新增", "新增"),
+            ("+5", "3", "8", "修改", "扩写"),
+        ]:
+            raise AssertionError(f"终端表格增长目录排序、相对路径或字节数不匹配：{growth_rows}")
+        if "删除" not in table[shrink_start:table.index("未变化的目录：")]:
+            raise AssertionError("终端表格未显示已消失目录")
+        unchanged_start = table.index("未变化的目录：")
+        file_changes_start = table.index("文件变化：", unchanged_start)
+        unchanged_rows = []
+        for line in table[unchanged_start:file_changes_start].splitlines():
+            columns = line.split(maxsplit=4)
+            if len(columns) == 5 and columns[3] in {"新增", "修改", "删除", "未变化"}:
+                unchanged_rows.append(tuple(columns))
+        if unchanged_rows != [("+0", "17", "17", "未变化", "保持")]:
+            raise AssertionError(f"终端表格未正确显示未变化目录：{unchanged_rows}")
 
         files = relative_changes(root, growth_report["file_changes"])
         expected_files = [
@@ -256,12 +266,11 @@ def main():
             raise AssertionError("未变化快照比较不应包含文件变化")
         unchanged_directories = relative_changes(root, unchanged_report["directories"])
         expected_unchanged_directories = [
-            (".", "修改", 287, 287, 0),
-            ("保持", "修改", 17, 17, 0),
-            ("删除", "修改", 0, 0, 0),
-            ("扩写", "修改", 8, 8, 0),
-            ("新增", "修改", 257, 257, 0),
-            ("缩小", "修改", 5, 5, 0),
+            (".", "未变化", 287, 287, 0),
+            ("保持", "未变化", 17, 17, 0),
+            ("扩写", "未变化", 8, 8, 0),
+            ("新增", "未变化", 257, 257, 0),
+            ("缩小", "未变化", 5, 5, 0),
         ]
         if sorted(unchanged_directories) != sorted(expected_unchanged_directories):
             raise AssertionError(
