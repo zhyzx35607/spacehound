@@ -74,10 +74,25 @@ else
   target_directory=$repository_root/target
 fi
 
+sanitize_build_log() {
+  local log_contents
+  log_contents=$(<"$output_directory/cargo-build.log")
+  log_contents=${log_contents//"$target_directory"/"<TARGET_ROOT>"}
+  log_contents=${log_contents//"$fixture_temporary_root"/"<FIXTURE_ROOT>"}
+  log_contents=${log_contents//"$output_directory"/"<EVIDENCE_ROOT>"}
+  log_contents=${log_contents//"$repository_root"/"<REPOSITORY_ROOT>"}
+  if [[ -n "${TMPDIR:-}" ]]; then
+    log_contents=${log_contents//"$TMPDIR"/"<TEMP_ROOT>"}
+  fi
+  log_contents=${log_contents//"${TMPDIR:-/tmp}"/"<TEMP_ROOT>"}
+  printf '%s\n' "$log_contents" > "$output_directory/cargo-build.log"
+}
+
 if ! (
   cd -- "$repository_root"
   CARGO_TARGET_DIR="$target_directory" cargo build --release --locked --bin spacehound
 ) > "$output_directory/cargo-build.log" 2>&1; then
+  sanitize_build_log
   cat "$output_directory/cargo-build.log" >&2
   exit 1
 fi

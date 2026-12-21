@@ -68,7 +68,7 @@ with open(sys.argv[1], encoding="utf-8", newline="") as changes_file:
     rows = list(csv.DictReader(changes_file))
 expected = {
     ("新增", sys.argv[2], "", "257", "257"),
-    ("删除", sys.argv[3], "13", "", "-13"),
+    ("消失", sys.argv[3], "13", "", "-13"),
     ("大小变化", sys.argv[4], "11", "4", "-7"),
     ("大小变化", sys.argv[5], "3", "8", "5"),
 }
@@ -130,7 +130,14 @@ else:
     raise SystemExit(f"FAIL: web server did not respond: {last_error}")
 
 page = html.unescape(page)
-for expected in ["<h2>增长与缩减</h2>", "新增大文件", "已删除文件", "大小发生变化的文件", *expected_content]:
+for expected in [
+    "<h2>增长与缩减</h2>",
+    "新增大文件",
+    "消失文件（相对基线当前未发现）",
+    "不代表物理空间已释放",
+    "大小发生变化的文件",
+    *expected_content,
+]:
     if expected not in page:
         raise SystemExit(f"FAIL: web comparison omitted {expected!r}")
 

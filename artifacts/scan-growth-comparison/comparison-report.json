@@ -1,0 +1,81 @@
+{
+  "root": "<scan-root>",
+  "old_total_bytes": 38,
+  "current_total_bytes": 287,
+  "total_delta": 249,
+  "directories": [
+    {
+      "type": "新增",
+      "path": "<scan-root>/added",
+      "previous_size": 0,
+      "current_size": 257,
+      "delta": 257
+    },
+    {
+      "type": "新增",
+      "path": "<scan-root>/added/nested",
+      "previous_size": 0,
+      "current_size": 257,
+      "delta": 257
+    },
+    {
+      "type": "修改",
+      "path": "<scan-root>",
+      "previous_size": 38,
+      "current_size": 287,
+      "delta": 249
+    },
+    {
+      "type": "修改",
+      "path": "<scan-root>/expanded",
+      "previous_size": 3,
+      "current_size": 8,
+      "delta": 5
+    },
+    {
+      "type": "消失",
+      "path": "<scan-root>/removed",
+      "previous_size": 7,
+      "current_size": 0,
+      "delta": -7
+    },
+    {
+      "type": "修改",
+      "path": "<scan-root>/shrunk",
+      "previous_size": 11,
+      "current_size": 5,
+      "delta": -6
+    }
+  ],
+  "file_changes": [
+    {
+      "type": "新增",
+      "path": "<scan-root>/added/nested/item.bin",
+      "previous_size": null,
+      "current_size": 257,
+      "delta": 257
+    },
+    {
+      "type": "消失",
+      "path": "<scan-root>/removed/item.bin",
+      "previous_size": 7,
+      "current_size": null,
+      "delta": -7
+    },
+    {
+      "type": "大小变化",
+      "path": "<scan-root>/shrunk/item.bin",
+      "previous_size": 11,
+      "current_size": 5,
+      "delta": -6
+    },
+    {
+      "type": "大小变化",
+      "path": "<scan-root>/expanded/item.bin",
+      "previous_size": 3,
+      "current_size": 8,
+      "delta": 5
+    }
+  ],
+  "incomplete_directories": []
+}

@@ -127,7 +127,7 @@ fn named_snapshot_comparison_reports_empty_directory_additions_and_deletions() {
         String::from_utf8_lossy(&compared.stderr)
     );
     let output = String::from_utf8(compared.stdout).unwrap();
-    for (status, path) in [("新增", empty_added), ("删除", empty_removed)] {
+    for (status, path) in [("新增", empty_added), ("消失", empty_removed)] {
         assert!(
             output
                 .lines()
@@ -204,7 +204,7 @@ fn snapshots_compare_exact_growth_resize_and_deletion_and_reject_different_roots
     assert!(stdout.contains("−11 B  当前        0 B"), "{stdout}");
 
     let expected_csv = format!(
-        "变化类型,路径,之前大小字节,当前大小字节,变化字节\n新增,{},,257,257\n删除,{},11,,-11\n大小变化,{},3,8,5\n",
+        "变化类型,路径,之前大小字节,当前大小字节,变化字节\n新增,{},,257,257\n消失,{},11,,-11\n大小变化,{},3,8,5\n",
         added.display(),
         removed.display(),
         resized.display()
@@ -261,6 +261,18 @@ fn snapshots_compare_exact_growth_resize_and_deletion_and_reject_different_roots
         )),
         "{json}"
     );
+    let report: serde_json::Value = serde_json::from_str(&json).unwrap();
+    let removed_path = removed.display().to_string();
+    let removed_change = report["file_changes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|change| change["path"].as_str() == Some(removed_path.as_str()))
+        .unwrap();
+    assert_eq!(removed_change["type"], "消失");
+    assert_eq!(removed_change["previous_size"], 11);
+    assert!(removed_change["current_size"].is_null());
+    assert_eq!(removed_change["delta"], -11);
 
     let explicit_csv_output = temp.0.join("比较结果-explicit.csv");
     let explicit_csv = cli(&[
@@ -309,7 +321,7 @@ fn snapshots_compare_exact_growth_resize_and_deletion_and_reject_different_roots
     assert!(!rejected.status.success());
     assert!(
         String::from_utf8_lossy(&rejected.stderr).contains(
-            "两个快照对应的扫描根目录范围不同，无法可靠比较；新增、删除和大小变化均不可判定"
+            "两个快照对应的扫描根目录范围不同，无法可靠比较；新增、消失和大小变化均不可判定"
         ),
         "{}",
         String::from_utf8_lossy(&rejected.stderr)

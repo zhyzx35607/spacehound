@@ -97,6 +97,11 @@ expected_summary = "扫描目录净变化：−8 B · 当前总占用 36 B · �
 if not any(line.startswith(expected_summary) for line in comparison):
     raise SystemExit(f"FAIL: 总占用变化不匹配：{comparison!r}")
 
+missing_path = root / "缩减" / "删除.bin"
+missing_rows = [line for line in comparison if line.endswith(str(missing_path))]
+if len(missing_rows) != 1 or missing_rows[0].split()[0] != "消失":
+    raise SystemExit(f"FAIL: 缺失文件应标记为相对基线消失：{comparison!r}")
+
 for directory, delta, current, previous in (
     (root / "增长", "+12 B", "15 B", "3 B"),
     (root / "缩减", "−20 B", "4 B", "24 B"),

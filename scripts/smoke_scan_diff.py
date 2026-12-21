@@ -88,13 +88,13 @@ def main():
             ("缓存", "新增", 0, 8 * MIB, 8 * MIB),
             ("缓存/构建", "新增", 0, 8 * MIB, 8 * MIB),
             ("日志", "修改", MIB, 5 * MIB, 4 * MIB),
-            ("归档", "删除", 2 * MIB, 0, -2 * MIB),
+            ("归档", "消失", 2 * MIB, 0, -2 * MIB),
         ], f"目录变化及排序不匹配，得到 {directories}"
         files = relative_changes(root, report["file_changes"])
         assert files == [
             ("缓存/构建/新包.bin", "新增", None, 8 * MIB, 8 * MIB),
             ("日志/应用.log", "大小变化", MIB, 5 * MIB, 4 * MIB),
-            ("归档/旧文件.bin", "删除", 2 * MIB, None, -2 * MIB),
+            ("归档/旧文件.bin", "消失", 2 * MIB, None, -2 * MIB),
         ], f"文件变化及排序不匹配，得到 {files}"
         file_delta_sum = sum(change[-1] for change in files)
         directory_rollup_delta_sum = sum(change[-1] for change in directories)
@@ -116,6 +116,18 @@ def main():
         )
         saved_report = json.loads(cli("compare", baseline, current, "--format", "json"))
         assert saved_report == report, "实时比较与两份快照的比较结果有差异"
+        reverse_report = json.loads(cli("compare", current, baseline, "--format", "json"))
+        assert (
+            reverse_report["old_total_bytes"],
+            reverse_report["current_total_bytes"],
+            reverse_report["total_delta"],
+        ) == (13 * MIB, 3 * MIB, -10 * MIB), "交换基线后总量与净变化应反向"
+        reverse_files = relative_changes(root, reverse_report["file_changes"])
+        assert reverse_files == [
+            ("缓存/构建/新包.bin", "消失", 8 * MIB, None, -8 * MIB),
+            ("日志/应用.log", "大小变化", 5 * MIB, MIB, -4 * MIB),
+            ("归档/旧文件.bin", "新增", None, 2 * MIB, 2 * MIB),
+        ], f"新增与消失应相对于所选基线判定，得到 {reverse_files}"
 
         incomplete_root = scratch / "不完整扫描目录"
         unreadable_directory = incomplete_root / "无权访问"
@@ -152,14 +164,14 @@ def main():
             f"不可读目录应标记为扫描不完整：{incomplete_report['incomplete_directories']}"
         )
         assert incomplete_report["file_changes"] == [], (
-            f"不完整扫描不应将不可读位置误判为删除：{incomplete_report['file_changes']}"
+            f"不完整扫描不应将不可读位置误判为消失：{incomplete_report['file_changes']}"
         )
         assert (
             incomplete_report["old_total_bytes"],
             incomplete_report["current_total_bytes"],
             incomplete_report["total_delta"],
         ) == (len(b"visible"), len(b"visible"), 0), (
-            "不可读目录不应贡献虚假删除净增，且可读文件应保留计量："
+            "不可读目录不应贡献虚假消失净减，且可读文件应保留计量："
             f"{incomplete_report['old_total_bytes']}, "
             f"{incomplete_report['current_total_bytes']}, "
             f"{incomplete_report['total_delta']}"
@@ -181,7 +193,7 @@ def main():
         )
         print("具名历史快照：smoke-old、smoke-new；列表与两快照比较均通过。")
         print("实时比较与两份快照的比较结果一致。")
-        print("不可读目录被标记为不完整；其中旧文件未被误报删除。")
+        print("不可读目录被标记为不完整；其中旧文件未被误报消失。")
 
 
 if __name__ == "__main__":

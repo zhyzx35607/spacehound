@@ -189,6 +189,17 @@ def run_browser_test() -> None:
             str(deleted_shrink),
             str(nested_growth_file),
         }
+        missing_change = next(
+            change
+            for change in cli_json["file_changes"]
+            if change["path"] == str(deleted_shrink)
+        )
+        assert (
+            missing_change["type"],
+            missing_change["previous_size"],
+            missing_change["current_size"],
+            missing_change["delta"],
+        ) == ("消失", 19, None, -19)
         assert "+37" in cli_table
         assert "-19" in cli_table
 
@@ -421,6 +432,17 @@ def run_browser_test() -> None:
                         and "−19 字节" in row
                         for row in all_file_change_rows
                     )
+
+                    missing_table = growth_section.get_by_role(
+                        "heading", name="消失文件（相对基线当前未发现）"
+                    ).locator("xpath=following-sibling::table[1]")
+                    assert [
+                        int(value)
+                        for value in missing_table.locator("tbody tr").evaluate_all(
+                            "rows => rows.map(row => row.dataset.delta)"
+                        )
+                    ] == [-19]
+                    assert str(deleted_shrink) in missing_table.inner_text()
 
                     added_table = growth_section.get_by_role(
                         "heading", name="新增大文件"

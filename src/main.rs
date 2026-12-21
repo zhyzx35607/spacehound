@@ -377,7 +377,7 @@ enum Command {
     #[command(
         disable_help_flag = true,
         help_template = "{before-help}{about-with-newline}用法：{usage}\n\n参数：\n{positionals}\n\n选项：\n{options}{after-help}",
-        after_help = "示例：\n  spacehound compare /备份/基线.snapshot /备份/新快照.snapshot"
+        after_help = "示例：\n  spacehound snapshot /资料 --name baseline\n  spacehound snapshot /资料 --name current\n  spacehound compare baseline current --root /资料\n  spacehound compare /备份/基线.snapshot /资料\n\n仅比较同一扫描根目录，按文件逻辑大小统计；目录按增长量排序。\n“消失”表示相对基线，当前扫描未发现该路径，不代表物理空间已释放。"
     )]
     Compare {
         #[command(flatten)]
@@ -2214,7 +2214,14 @@ fn growth_comparison_table(report: &spacehound::growth_compare::GrowthReport) ->
         format_bytes(report.old_total_bytes)
     );
 
-    let _ = writeln!(output, "\n目录大小包含全部后代，父目录和子目录不可相加。");
+    let _ = writeln!(
+        output,
+        "\n按文件逻辑大小统计，不等同于物理磁盘分配空间；目录包含全部后代，父目录和子目录不可相加。"
+    );
+    let _ = writeln!(
+        output,
+        "“消失”表示相对基线，当前扫描未发现该路径，不代表物理空间已释放。"
+    );
     let _ = writeln!(output, "\n增长最多的目录：");
     let growth = report
         .directories
@@ -2244,7 +2251,7 @@ fn growth_comparison_table(report: &spacehound::growth_compare::GrowthReport) ->
         .directories
         .iter()
         .filter(|change| {
-            change.path != report.root && (change.delta < 0 || change.status == "删除")
+            change.path != report.root && (change.delta < 0 || change.status == "消失")
         })
         .collect::<Vec<_>>();
     if shrink.is_empty() {
@@ -2265,7 +2272,7 @@ fn growth_comparison_table(report: &spacehound::growth_compare::GrowthReport) ->
 
     let _ = writeln!(output, "\n文件变化：");
     if report.file_changes.is_empty() {
-        let _ = writeln!(output, "  （没有文件新增、删除或大小变化）");
+        let _ = writeln!(output, "  （没有文件新增、消失或大小变化）");
     } else {
         let _ = writeln!(
             output,
@@ -2275,7 +2282,7 @@ fn growth_comparison_table(report: &spacehound::growth_compare::GrowthReport) ->
         for change in &report.file_changes {
             let kind = match (change.previous_size, change.current_size) {
                 (None, Some(_)) => "新增",
-                (Some(_), None) => "删除",
+                (Some(_), None) => "消失",
                 (Some(_), Some(_)) => "大小变化",
                 (None, None) => continue,
             };
@@ -2348,7 +2355,7 @@ fn growth_comparison_json(report: &spacehound::growth_compare::GrowthReport) -> 
     for (index, change) in report.file_changes.iter().enumerate() {
         let kind = match (change.previous_size, change.current_size) {
             (None, Some(_)) => "新增",
-            (Some(_), None) => "删除",
+            (Some(_), None) => "消失",
             (Some(_), Some(_)) => "大小变化",
             (None, None) => continue,
         };

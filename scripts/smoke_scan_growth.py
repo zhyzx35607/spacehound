@@ -64,6 +64,26 @@ class Evidence:
     def check(self, name: str, details: dict) -> None:
         self.checks.append({"name": name, **details})
 
+    def sanitize_text(self, text: str) -> str:
+        paths = [
+            (str(self.fixture_root.resolve()), "<FIXTURE_ROOT>"),
+            (str(self.binary.resolve()), "<SPACEHOUND_BINARY>"),
+            (str(self.output.resolve()), "<EVIDENCE_ROOT>"),
+            (str(Path(__file__).resolve().parent.parent), "<REPOSITORY_ROOT>"),
+            (str(Path(tempfile.gettempdir()).resolve()), "<TEMP_ROOT>"),
+        ]
+        for path, placeholder in sorted(paths, key=lambda item: len(item[0]), reverse=True):
+            if path and path != ".":
+                text = text.replace(path, placeholder)
+        return text
+
+    def sanitize_artifacts(self) -> None:
+        text_suffixes = {".csv", ".json", ".log", ".txt"}
+        for artifact in self.output.rglob("*"):
+            if artifact.is_file() and artifact.suffix.lower() in text_suffixes:
+                contents = artifact.read_text(encoding="utf-8", errors="replace")
+                artifact.write_text(self.sanitize_text(contents), encoding="utf-8")
+
     def write(self, status: str, error: str | None = None) -> None:
         (self.cli_directory / "commands.json").write_text(
             json.dumps(self.commands, ensure_ascii=False, indent=2) + "\n",
@@ -90,6 +110,7 @@ class Evidence:
             json.dumps(document, ensure_ascii=False, indent=2) + "\n",
             encoding="utf-8",
         )
+        self.sanitize_artifacts()
 
 
 def saved_snapshot_path(output: str) -> Path:
@@ -296,11 +317,32 @@ def verify_web(
             wait_for_server(process, port, web_log_path)
             with sync_playwright() as playwright:
                 browser_path = Path(playwright.chromium.executable_path)
+                launch_options = {"headless": True}
                 if not browser_path.is_file():
-                    raise RuntimeError(
-                        "Playwright Chromium 未安装；请先安装与 Playwright 匹配的浏览器"
+                    browser_cache = Path(
+                        os.environ.get(
+                            "PLAYWRIGHT_BROWSERS_PATH",
+                            Path.home() / ".cache" / "ms-playwright",
+                        )
                     )
-                browser = playwright.chromium.launch(headless=True)
+                    cached_browsers = [
+                        executable
+                        for pattern in (
+                            "chromium-*/chrome-linux64/chrome",
+                            "chromium-*/chrome-linux/chrome",
+                            "chromium-*/chrome-mac/Chromium.app/Contents/MacOS/Chromium",
+                            "chromium-*/chrome-win/chrome.exe",
+                        )
+                        for executable in browser_cache.glob(pattern)
+                        if executable.is_file()
+                    ]
+                    if not cached_browsers:
+                        raise RuntimeError(
+                            "Playwright Chromium 未安装；未尝试下载浏览器"
+                        )
+                    browser_path = max(cached_browsers, key=lambda path: str(path))
+                    launch_options["executable_path"] = str(browser_path)
+                browser = playwright.chromium.launch(**launch_options)
                 page = browser.new_page(viewport={"width": 1440, "height": 1000})
                 page_errors: list[str] = []
                 console_errors: list[str] = []
@@ -451,7 +493,10 @@ def verify_web(
                         raise AssertionError("网页缩小文件清单未精确显示 4 MiB → 1 MiB")
 
                     screenshot_path.parent.mkdir(parents=True, exist_ok=True)
-                    results.screenshot(path=str(screenshot_path))
+                    growth_table.screenshot(
+                        path=str(screenshot_path),
+                        mask=[growth_table.locator("a.location-link")],
+                    )
                     if not screenshot_path.is_file() or screenshot_path.stat().st_size == 0:
                         raise AssertionError("Playwright 未生成有效网页截图")
                     log_row = growth_rows.filter(has_text="日志").first
@@ -825,16 +870,17 @@ def main() -> int:
             raise RuntimeError(f"未找到 Spacehound 可执行文件：{binary}")
         run_smoke(evidence)
     except Exception as error:
-        evidence.write("failed", str(error))
-        print(f"FAIL: {error}", file=sys.stderr)
+        error_text = evidence.sanitize_text(str(error))
+        evidence.write("failed", error_text)
+        print(f"FAIL: {error_text}", file=sys.stderr)
         return 1
     evidence.write("passed")
     print("PASS: CLI 扫描、快照、比较及增长排序断言通过。")
     print("PASS: 硬链接按唯一 inode 统计；删除仅记录为路径变化。")
-    print(f"PASS: Playwright 截图：{output / 'growth-comparison.png'}")
-    print(f"PASS: 网页 CSV：{output / 'web-comparison.csv'}")
-    print(f"PASS: 比较报告：{output / 'comparison-report.json'}")
-    print(f"PASS: 断言结果：{output / 'assertions.json'}")
+    print("PASS: Playwright 相对目录结果表截图：growth-comparison.png")
+    print("PASS: 网页 CSV：web-comparison.csv")
+    print("PASS: 比较报告：comparison-report.json")
+    print("PASS: 断言结果：assertions.json")
     return 0
 
 

@@ -594,6 +594,8 @@ fn real_web_server_renders_duplicate_paths_and_downloads_csv() {
     assert!(page.contains("复制路径"), "{page}");
     assert!(page.contains("<h2>增长与缩减</h2>"), "{page}");
     assert!(page.contains("新增大文件"), "{page}");
+    assert!(page.contains("消失文件（相对基线当前未发现）"), "{page}");
+    assert!(page.contains("不代表物理空间已释放"), "{page}");
     assert!(page.contains(new_file.to_str().unwrap()), "{page}");
     let duplicate_bytes = content.len() as u64 * 3 + another_content.len() as u64 * 2;
     let reclaimable_bytes = content.len() as u64 + another_content.len() as u64;

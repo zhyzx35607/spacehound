@@ -53,7 +53,7 @@ pub fn compare(old: &Snapshot, new: &Snapshot) -> io::Result<GrowthReport> {
     if old.root != new.root {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
-            "两个快照对应的扫描根目录范围不同，无法可靠比较；新增、删除和大小变化均不可判定",
+            "两个快照对应的扫描根目录范围不同，无法可靠比较；新增、消失和大小变化均不可判定",
         ));
     }
 
@@ -91,13 +91,13 @@ pub fn compare(old: &Snapshot, new: &Snapshot) -> io::Result<GrowthReport> {
             let current_size = current_sizes.get(&path).copied();
             let status = match (previous_size, current_size) {
                 (None, Some(_)) => "新增",
-                (Some(_), None) => "删除",
+                (Some(_), None) => "消失",
                 _ => "修改",
             };
             let previous_size = previous_size.unwrap_or(0);
             let current_size = current_size.unwrap_or(0);
             let delta = i128::from(current_size) - i128::from(previous_size);
-            (delta != 0 || status == "新增" || status == "删除").then_some(DirectoryChange {
+            (delta != 0 || status == "新增" || status == "消失").then_some(DirectoryChange {
                 path,
                 status,
                 previous_size,
@@ -222,7 +222,7 @@ pub fn changes_csv(report: &GrowthReport) -> String {
     for change in &report.file_changes {
         let kind = match (change.previous_size, change.current_size) {
             (None, Some(_)) => "新增",
-            (Some(_), None) => "删除",
+            (Some(_), None) => "消失",
             (Some(_), Some(_)) => "大小变化",
             (None, None) => continue,
         };
@@ -334,7 +334,7 @@ fn directory_is_affected(path: &Path, incomplete_directories: &BTreeSet<PathBuf>
 
 #[cfg(test)]
 mod tests {
-    use super::compare;
+    use super::{changes_csv, compare};
     use crate::snapshots::Snapshot;
     use crate::FileEntry;
     use std::path::{Path, PathBuf};
@@ -425,6 +425,85 @@ mod tests {
     }
 
     #[test]
+    fn totals_use_each_logical_file_path_once_and_separate_directory_summaries() {
+        let mut old_retained = entry("/scan/a/retained.bin", 100);
+        old_retained.allocated_size = Some(10);
+        let mut old_missing = entry("/scan/a/missing.bin", 40);
+        old_missing.allocated_size = Some(400);
+        let old = snapshot(vec![old_retained, old_missing]);
+
+        let mut new_retained = entry("/scan/a/retained.bin", 120);
+        new_retained.allocated_size = Some(12);
+        let mut new_added = entry("/scan/b/added.bin", 10);
+        new_added.allocated_size = Some(1000);
+        let new = snapshot(vec![new_retained, new_added]);
+
+        let report = compare(&old, &new).unwrap();
+
+        assert_eq!(report.old_total_bytes, 140);
+        assert_eq!(report.current_total_bytes, 130);
+        assert_eq!(report.total_delta, -10);
+        assert_eq!(report.removed_files, vec![entry("/scan/a/missing.bin", 40)]);
+        assert_eq!(
+            report
+                .file_changes
+                .iter()
+                .find(|change| change.path == Path::new("/scan/a/missing.bin"))
+                .map(|change| change.delta),
+            Some(-40)
+        );
+        assert_eq!(
+            report
+                .directories
+                .iter()
+                .find(|change| change.path == Path::new("/scan"))
+                .map(|change| change.delta),
+            Some(report.total_delta)
+        );
+    }
+
+    #[test]
+    fn missing_and_added_paths_are_relative_to_the_selected_baseline() {
+        let old = snapshot(vec![entry("/scan/before/file.bin", 40)]);
+        let new = snapshot(vec![entry("/scan/after/file.bin", 40)]);
+
+        for (baseline, current, missing_path, added_path) in [
+            (&old, &new, "/scan/before/file.bin", "/scan/after/file.bin"),
+            (&new, &old, "/scan/after/file.bin", "/scan/before/file.bin"),
+        ] {
+            let report = compare(baseline, current).unwrap();
+
+            assert_eq!(report.old_total_bytes, 40);
+            assert_eq!(report.current_total_bytes, 40);
+            assert_eq!(report.total_delta, 0);
+            assert_eq!(report.removed_files, vec![entry(missing_path, 40)]);
+            assert_eq!(report.added_files, vec![entry(added_path, 40)]);
+            assert_eq!(report.file_changes.len(), 2);
+            for (path, previous_size, current_size, delta) in [
+                (missing_path, Some(40), None, -40),
+                (added_path, None, Some(40), 40),
+            ] {
+                let change = report
+                    .file_changes
+                    .iter()
+                    .find(|change| change.path == Path::new(path))
+                    .unwrap();
+                assert_eq!(change.previous_size, previous_size);
+                assert_eq!(change.current_size, current_size);
+                assert_eq!(change.delta, delta);
+            }
+            let csv = changes_csv(&report);
+            assert_eq!(csv.lines().count(), 3);
+            assert!(csv
+                .lines()
+                .any(|row| row == format!("消失,{missing_path},40,,-40")));
+            assert!(csv
+                .lines()
+                .any(|row| row == format!("新增,{added_path},,40,40")));
+        }
+    }
+
+    #[test]
     fn directory_status_uses_presence_even_when_size_is_zero() {
         let mut old = snapshot(vec![
             entry("/scan/emptied/file", 8),
@@ -453,7 +532,7 @@ mod tests {
             vec![
                 (Path::new("/scan/added"), "新增", 0, 11),
                 (Path::new("/scan/filled"), "修改", 0, 9),
-                (Path::new("/scan/deleted"), "删除", 12, 0),
+                (Path::new("/scan/deleted"), "消失", 12, 0),
                 (Path::new("/scan/emptied"), "修改", 8, 0),
             ]
         );
@@ -476,7 +555,7 @@ mod tests {
                 .collect::<Vec<_>>(),
             vec![
                 (Path::new("/scan/empty-added"), "新增", 0),
-                (Path::new("/scan/empty-removed"), "删除", 0),
+                (Path::new("/scan/empty-removed"), "消失", 0),
             ]
         );
     }
@@ -512,7 +591,7 @@ mod tests {
         assert_eq!(error.kind(), std::io::ErrorKind::InvalidInput);
         assert_eq!(
             error.to_string(),
-            "两个快照对应的扫描根目录范围不同，无法可靠比较；新增、删除和大小变化均不可判定"
+            "两个快照对应的扫描根目录范围不同，无法可靠比较；新增、消失和大小变化均不可判定"
         );
     }
 }

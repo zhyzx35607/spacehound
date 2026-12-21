@@ -1,0 +1,7 @@
+/data/factory-workspaces/auto-20261221-spacehound-growth-snapshot-comparison/.smoke-tmp.p8EMFm/spacehound-growth-comparison-t9_fn0uh/cargo-target/release/build/is_terminal_polyfill/721749d44ecbcdce/out/is_terminal_polyfill-721749d44ecbcdce.d: /data/factory-tmp/auto-20261221-spacehound-growth-snapshot-comparison/cargo-home/registry/src/index.crates.io-1949cf8c6b5b557f/is_terminal_polyfill-1.70.2/src/lib.rs
+
+/data/factory-workspaces/auto-20261221-spacehound-growth-snapshot-comparison/.smoke-tmp.p8EMFm/spacehound-growth-comparison-t9_fn0uh/cargo-target/release/build/is_terminal_polyfill/721749d44ecbcdce/out/libis_terminal_polyfill-721749d44ecbcdce.rlib: /data/factory-tmp/auto-20261221-spacehound-growth-snapshot-comparison/cargo-home/registry/src/index.crates.io-1949cf8c6b5b557f/is_terminal_polyfill-1.70.2/src/lib.rs
+
+/data/factory-workspaces/auto-20261221-spacehound-growth-snapshot-comparison/.smoke-tmp.p8EMFm/spacehound-growth-comparison-t9_fn0uh/cargo-target/release/build/is_terminal_polyfill/721749d44ecbcdce/out/libis_terminal_polyfill-721749d44ecbcdce.rmeta: /data/factory-tmp/auto-20261221-spacehound-growth-snapshot-comparison/cargo-home/registry/src/index.crates.io-1949cf8c6b5b557f/is_terminal_polyfill-1.70.2/src/lib.rs
+
+/data/factory-tmp/auto-20261221-spacehound-growth-snapshot-comparison/cargo-home/registry/src/index.crates.io-1949cf8c6b5b557f/is_terminal_polyfill-1.70.2/src/lib.rs:

@@ -1,0 +1,5 @@
+变化类型,路径,之前大小字节,当前大小字节,变化字节
+新增,<scan-root>/added/nested/item.bin,,257,257
+消失,<scan-root>/removed/item.bin,7,,-7
+大小变化,<scan-root>/shrunk/item.bin,11,5,-6
+大小变化,<scan-root>/expanded/item.bin,3,8,5

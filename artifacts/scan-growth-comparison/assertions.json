@@ -1,0 +1,18 @@
+{
+  "status": "failed",
+  "fixture": {
+    "before_bytes": 38,
+    "after_bytes": 287,
+    "delta_bytes": 249
+  },
+  "checks": [
+    "real Spacehound executable",
+    "named snapshots from the real CLI",
+    "table totals, logical-size disclaimers, and file changes",
+    "JSON totals and added, missing, expanded, shrunk, and unchanged files",
+    "CSV totals and file classifications agree with JSON",
+    "different scan roots are rejected"
+  ],
+  "binary": "isolated release build from current source",
+  "failure": "发生未预期的错误（TargetClosedError）"
+}
