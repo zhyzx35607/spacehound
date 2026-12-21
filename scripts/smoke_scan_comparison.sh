@@ -133,7 +133,7 @@ page = html.unescape(page)
 for expected in [
     "<h2>增长与缩减</h2>",
     "新增大文件",
-    "消失文件（相对基线当前未发现）",
+    "相对基线消失的文件",
     "不代表物理空间已释放",
     "大小发生变化的文件",
     *expected_content,

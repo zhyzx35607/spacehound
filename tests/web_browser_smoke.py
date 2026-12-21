@@ -434,7 +434,7 @@ def run_browser_test() -> None:
                     )
 
                     missing_table = growth_section.get_by_role(
-                        "heading", name="消失文件（相对基线当前未发现）"
+                        "heading", name="相对基线消失的文件"
                     ).locator("xpath=following-sibling::table[1]")
                     assert [
                         int(value)

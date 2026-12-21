@@ -118,7 +118,7 @@ changes = [
 ]
 expected_changes = [
     ("缓存/新文件.bin", "新增", None, 12, 12),
-    ("归档/旧文件.bin", "删除", 7, None, -7),
+    ("归档/旧文件.bin", "消失", 7, None, -7),
     ("日志/应用.log", "大小变化", 10, 16, 6),
 ]
 if changes != expected_changes:

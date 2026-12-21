@@ -1,4 +1,6 @@
 /target/
+/cargo-target/
+/.smoke-tmp.*/
 *.tmp
 __pycache__/
 *.py[cod]

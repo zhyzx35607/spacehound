@@ -260,9 +260,9 @@ def expected_changes_csv_rows(root: Path) -> list[list[str]]:
             str(MIB),
             str(-3 * MIB),
         ],
-        ["删除", str(root / "归档/旧文件.bin"), str(2 * MIB), "", str(-2 * MIB)],
+        ["消失", str(root / "归档/旧文件.bin"), str(2 * MIB), "", str(-2 * MIB)],
         [
-            "删除",
+            "消失",
             str(root / "硬链接/别名二.bin"),
             str(2 * MIB),
             "",
@@ -691,7 +691,7 @@ def run_smoke(evidence: Evidence) -> None:
         (".", "修改", 5 * MIB),
         ("日志", "修改", 4 * MIB),
         ("报告", "修改", -3 * MIB),
-        ("归档", "删除", -2 * MIB),
+        ("归档", "消失", -2 * MIB),
         ("硬链接", "修改", -2 * MIB),
     ]
     if directories != expected_directories:
@@ -703,8 +703,8 @@ def run_smoke(evidence: Evidence) -> None:
         ("缓存/构建/新包.bin", "新增", 8 * MIB),
         ("日志/应用.log", "大小变化", 4 * MIB),
         ("报告/缩小.bin", "大小变化", -3 * MIB),
-        ("归档/旧文件.bin", "删除", -2 * MIB),
-        ("硬链接/别名二.bin", "删除", -2 * MIB),
+        ("归档/旧文件.bin", "消失", -2 * MIB),
+        ("硬链接/别名二.bin", "消失", -2 * MIB),
     ]
     if file_changes != expected_file_changes:
         raise AssertionError(f"文件变化清单不匹配：{file_changes!r}")
