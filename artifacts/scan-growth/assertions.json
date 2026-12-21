@@ -1,120 +1,34 @@
 {
-  "status": "passed",
-  "fixture_root": "/data/factory-tmp/auto-20261218-spacehound-scan-growth-comparison/spacehound-growth-fixture.tpyWKP/扫描目录",
-  "binary": "/data/factory-tmp/auto-20261218-spacehound-scan-growth-comparison/spacehound-growth-target.wavvwp/release/spacehound",
+  "status": "failed",
+  "fixture_root": "/data/factory-tmp/auto-20261222-spacehound-disk-growth-compare/spacehound-growth-fixture.GdZbX0/扫描目录",
+  "binary": "/data/factory-workspaces/auto-20261222-spacehound-disk-growth-compare/target/release/spacehound",
   "checks": [
     {
       "name": "基线扫描及硬链接分配空间去重",
-      "logical_total_bytes": 9437184,
-      "file_paths": 5,
-      "gnu_stat_unique_inode_allocated_bytes": 5242880,
-      "gnu_stat_per_path_allocated_bytes": 9437184,
+      "logical_total_bytes": 13631488,
+      "file_paths": 6,
+      "gnu_stat_unique_inode_allocated_bytes": 9437184,
+      "gnu_stat_per_path_allocated_bytes": 13631488,
       "hardlink_path_count": 3
     },
     {
       "name": "修改后扫描及硬链接路径变化",
-      "logical_total_bytes": 17825792,
-      "file_paths": 4,
-      "gnu_stat_unique_inode_allocated_bytes": 15728640,
-      "gnu_stat_per_path_allocated_bytes": 17825792,
+      "logical_total_bytes": 18874368,
+      "file_paths": 5,
+      "gnu_stat_unique_inode_allocated_bytes": 16777216,
+      "gnu_stat_per_path_allocated_bytes": 18874368,
       "remaining_hardlink_path_count": 2,
       "interpretation": "删除一个别名是路径变化；另两个路径仍指向同一 inode，不据此声称数据块已释放。"
-    },
-    {
-      "name": "CLI 比较报告增长排序、已删除目录与硬链接路径变化",
-      "old_total_bytes": 9437184,
-      "current_total_bytes": 17825792,
-      "total_delta": 8388608,
-      "directory_changes": [
-        {
-          "path": ".",
-          "type": "修改",
-          "delta": 8388608
-        },
-        {
-          "path": "缓存",
-          "type": "新增",
-          "delta": 8388608
-        },
-        {
-          "path": "缓存/构建",
-          "type": "新增",
-          "delta": 8388608
-        },
-        {
-          "path": "日志",
-          "type": "修改",
-          "delta": 4194304
-        },
-        {
-          "path": "归档",
-          "type": "删除",
-          "delta": -2097152
-        },
-        {
-          "path": "硬链接",
-          "type": "修改",
-          "delta": -2097152
-        }
-      ],
-      "file_changes": [
-        {
-          "path": "缓存/构建/新包.bin",
-          "type": "新增",
-          "delta": 8388608
-        },
-        {
-          "path": "日志/应用.log",
-          "type": "大小变化",
-          "delta": 4194304
-        },
-        {
-          "path": "归档/旧文件.bin",
-          "type": "删除",
-          "delta": -2097152
-        },
-        {
-          "path": "硬链接/别名二.bin",
-          "type": "删除",
-          "delta": -2097152
-        }
-      ],
-      "hardlink_interpretation": "别名二.bin 路径已删除；数据.bin 和别名一.bin 仍共享原 inode，不表示共享数据块已释放。"
-    },
-    {
-      "name": "快照比较与实时扫描比较一致",
-      "comparison_reports_equal": true,
-      "named_snapshots": [
-        "smoke-old",
-        "smoke-new"
-      ]
-    },
-    {
-      "name": "Playwright 网页比较及真实截图",
-      "selected_old_snapshot": "smoke-old",
-      "selected_new_snapshot": "@current",
-      "growth_directory_order": [
-        {
-          "path": "缓存",
-          "delta": 8388608
-        },
-        {
-          "path": "缓存/构建",
-          "delta": 8388608
-        },
-        {
-          "path": "日志",
-          "delta": 4194304
-        }
-      ],
-      "screenshot": "growth-comparison.png"
     }
   ],
   "artifacts": {
     "comparison_report": "comparison-report.json",
+    "comparison_csv": "comparison.csv",
     "snapshot_comparison_report": "comparison-snapshots.json",
     "playwright_screenshot": "growth-comparison.png",
+    "web_comparison_csv": "web-comparison.csv",
     "cli_logs": "cli/",
     "web_server_log": "web-server.log"
-  }
+  },
+  "error": "文件变化清单不匹配：[('缓存/构建/新包.bin', '新增', 8388608), ('归档/旧文件.bin', '删除', -2097152), ('硬链接/别名二.bin', '删除', -2097152), ('报告/缩小.bin', '大小变化', -3145728), ('日志/应用.log', '大小变化', 4194304)]"
 }

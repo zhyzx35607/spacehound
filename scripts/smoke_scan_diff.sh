@@ -77,7 +77,7 @@ printf 'new-content!' > "$added_file"
 "$binary" snapshot "$scan_root" --name after > /dev/null
 
 comparison_json=$temporary_root/comparison.json
-"$binary" compare before after --root "$scan_root" --format json \
+"$binary" compare before after --root "$scan_root" --format json --json-sort-by absolute-change \
   --output "$comparison_json" > /dev/null
 
 python3 - "$comparison_json" "$scan_root" <<'PY'

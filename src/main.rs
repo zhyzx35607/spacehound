@@ -21,6 +21,13 @@ enum CompareFormat {
 }
 
 #[derive(Clone, Copy, Debug, Default, ValueEnum)]
+enum CompareFileSortBy {
+    #[default]
+    NetChange,
+    AbsoluteChange,
+}
+
+#[derive(Clone, Copy, Debug, Default, ValueEnum)]
 enum ScanFormat {
     #[default]
     Table,
@@ -394,6 +401,9 @@ enum Command {
         /// 比较结果格式
         #[arg(long, value_enum, value_name = "格式")]
         format: Option<CompareFormat>,
+        /// JSON 文件变化排序（默认 net-change）；平局按路径升序，不影响目录排序
+        #[arg(long, value_enum, requires = "format", value_name = "排序")]
+        json_sort_by: Option<CompareFileSortBy>,
         /// 将比较结果写入文件；未指定格式时同时导出文件变化 CSV
         #[arg(short, long, value_name = "文件")]
         output: Option<PathBuf>,
@@ -1069,9 +1079,17 @@ fn main() -> Result<(), Box<dyn Error>> {
             new_snapshot,
             root,
             format,
+            json_sort_by,
             output,
             ..
         } => {
+            if json_sort_by.is_some() && !matches!(format, Some(CompareFormat::Json)) {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    "--json-sort-by 仅可与 --format json 同时使用",
+                )
+                .into());
+            }
             let (old, new, scanning_current_directory) = if let Some(root) = root {
                 let old_name = old_snapshot.to_str().ok_or_else(|| {
                     io::Error::new(io::ErrorKind::InvalidInput, "具名快照名称必须是有效文本")
@@ -1107,7 +1125,11 @@ fn main() -> Result<(), Box<dyn Error>> {
             if let Some(format) = format {
                 let rendered = match format {
                     CompareFormat::Table => growth_comparison_table_with_paths(&comparison, true),
-                    CompareFormat::Json => growth_comparison_json_with_paths(&comparison, true),
+                    CompareFormat::Json => growth_comparison_json_with_paths(
+                        &comparison,
+                        true,
+                        json_sort_by.unwrap_or_default(),
+                    ),
                     CompareFormat::Csv => {
                         spacehound::growth_compare::changes_csv_with_absolute_paths(&comparison)
                     }
@@ -2222,15 +2244,19 @@ fn growth_report_path_with_paths(root: &Path, path: &Path, absolute_paths: bool)
     }
 }
 
-fn growth_file_changes_in_net_change_order(
+fn growth_file_changes_in_order(
     report: &spacehound::growth_compare::GrowthReport,
+    sort_by: CompareFileSortBy,
 ) -> Vec<&spacehound::growth_compare::FileChange> {
     let mut changes = report.file_changes.iter().collect::<Vec<_>>();
     changes.sort_by(|left, right| {
-        right
-            .delta
-            .cmp(&left.delta)
-            .then_with(|| left.path.cmp(&right.path))
+        let order = match sort_by {
+            CompareFileSortBy::NetChange => right.delta.cmp(&left.delta),
+            CompareFileSortBy::AbsoluteChange => {
+                right.delta.unsigned_abs().cmp(&left.delta.unsigned_abs())
+            }
+        };
+        order.then_with(|| left.path.cmp(&right.path))
     });
     changes
 }
@@ -2316,7 +2342,7 @@ fn growth_comparison_table_with_paths(
             "  {:<8}  {:>16}  {:>16}  {:>14}  路径",
             "变化类型", "之前大小（字节）", "当前大小（字节）", "变化（字节）"
         );
-        for change in growth_file_changes_in_net_change_order(report) {
+        for change in growth_file_changes_in_order(report, CompareFileSortBy::NetChange) {
             let kind = match (change.previous_size, change.current_size) {
                 (None, Some(_)) => "新增",
                 (Some(_), None) => "删除",
@@ -2360,12 +2386,13 @@ fn growth_comparison_table_with_paths(
 
 #[cfg(test)]
 fn growth_comparison_json(report: &spacehound::growth_compare::GrowthReport) -> String {
-    growth_comparison_json_with_paths(report, false)
+    growth_comparison_json_with_paths(report, false, CompareFileSortBy::NetChange)
 }
 
 fn growth_comparison_json_with_paths(
     report: &spacehound::growth_compare::GrowthReport,
     absolute_paths: bool,
+    sort_by: CompareFileSortBy,
 ) -> String {
     let mut output = String::new();
     let _ = writeln!(output, "{{");
@@ -2413,7 +2440,7 @@ fn growth_comparison_json_with_paths(
     }
     let _ = writeln!(output, "  ],");
     let _ = writeln!(output, "  \"file_changes\": [");
-    let file_changes = growth_file_changes_in_net_change_order(report);
+    let file_changes = growth_file_changes_in_order(report, sort_by);
     for (index, change) in file_changes.iter().enumerate() {
         let kind = match (change.previous_size, change.current_size) {
             (None, Some(_)) => "新增",

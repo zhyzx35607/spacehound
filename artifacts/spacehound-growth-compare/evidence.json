@@ -1,106 +1,12 @@
 {
-  "status": "passed",
+  "status": "failed",
   "checks": [
     "locked Cargo metadata and release build",
     "CLI snapshot comparison totals, classifications, and ordering",
     "web-selected named snapshots, root totals, and file details"
   ],
   "browser": {
-    "status": "passed",
-    "screenshot": "growth-comparison.png"
+    "status": "not_run"
   },
-  "comparison": {
-    "old_total_bytes": 38,
-    "current_total_bytes": 287,
-    "total_delta": 249,
-    "root_file_manifest": [
-      {
-        "path": "保持/不变 文件.dat",
-        "size": 17,
-        "sha256": "9cf3ececec770bd36bc1cda91cb7d9cfeeb932bfc6a856e711a006510e005138"
-      },
-      {
-        "path": "扩写/可变 文件.txt",
-        "size": 8,
-        "sha256": "691661b386fd34d08d9e14f20e3a4dffa5d74f03492e3a7ce8a6e648d25a28a3"
-      },
-      {
-        "path": "新增/新 文件.bin",
-        "size": 257,
-        "sha256": "ff57cc7c1ef69864a7b7577a81f630d9f368c966d7a1905e1b933c5c7ff296f0"
-      },
-      {
-        "path": "缩小/缩小 文件.bin",
-        "size": 5,
-        "sha256": "81db8ebbbbc69c6c6ad4a6aa92b76e0c08af547da236b9e2c9dbe1d8285a8130"
-      }
-    ],
-    "directories": [
-      {
-        "path": "新增",
-        "type": "新增",
-        "previous_size": 0,
-        "current_size": 257,
-        "delta": 257
-      },
-      {
-        "path": ".",
-        "type": "修改",
-        "previous_size": 38,
-        "current_size": 287,
-        "delta": 249
-      },
-      {
-        "path": "扩写",
-        "type": "修改",
-        "previous_size": 3,
-        "current_size": 8,
-        "delta": 5
-      },
-      {
-        "path": "删除",
-        "type": "修改",
-        "previous_size": 7,
-        "current_size": 0,
-        "delta": -7
-      },
-      {
-        "path": "缩小",
-        "type": "修改",
-        "previous_size": 11,
-        "current_size": 5,
-        "delta": -6
-      }
-    ],
-    "file_changes": [
-      {
-        "path": "新增/新 文件.bin",
-        "type": "新增",
-        "previous_size": null,
-        "current_size": 257,
-        "delta": 257
-      },
-      {
-        "path": "扩写/可变 文件.txt",
-        "type": "大小变化",
-        "previous_size": 3,
-        "current_size": 8,
-        "delta": 5
-      },
-      {
-        "path": "缩小/缩小 文件.bin",
-        "type": "大小变化",
-        "previous_size": 11,
-        "current_size": 5,
-        "delta": -6
-      },
-      {
-        "path": "删除/旧 文件.dat",
-        "type": "删除",
-        "previous_size": 7,
-        "current_size": null,
-        "delta": -7
-      }
-    ]
-  }
+  "error": "unexpected file classifications or order: [('新增/新 文件.bin', '新增', None, 257, 257), ('删除/旧 文件.dat', '删除', 7, None, -7), ('扩写/可变 文件.txt', '大小变化', 3, 8, 5), ('缩小/缩小 文件.bin', '大小变化', 11, 5, -6)]"
 }

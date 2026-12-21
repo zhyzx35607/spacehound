@@ -622,6 +622,8 @@ def run_smoke(evidence: Evidence) -> None:
         root,
         "--format",
         "json",
+        "--json-sort-by",
+        "absolute-change",
     )
     report = json.loads(report_stdout)
     source_checks.append(
@@ -728,6 +730,8 @@ def run_smoke(evidence: Evidence) -> None:
         current_snapshot,
         "--format",
         "json",
+        "--json-sort-by",
+        "absolute-change",
     )
     source_checks.append(
         verify_source_files_unchanged(root, current_manifest, "CLI 快照比较")

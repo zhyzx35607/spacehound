@@ -317,6 +317,117 @@ fn snapshots_compare_exact_growth_resize_and_deletion_and_reject_different_roots
     assert!(!rejected_csv.exists());
 }
 
+#[test]
+fn json_file_sort_is_explicit_stable_and_independent_of_input_and_output() {
+    let temp = TempDir::new();
+    let root = temp.0.join("排序样例");
+    fs::create_dir(&root).unwrap();
+    fs::write(root.join("a-deleted.bin"), [b'd'; 12]).unwrap();
+    fs::write(root.join("b-shrunk.bin"), [b's'; 8]).unwrap();
+    fs::write(root.join("c-grown.bin"), [b'g'; 3]).unwrap();
+    let old =
+        spacehound::snapshots::save_named(&spacehound::scan(&root).unwrap(), "before").unwrap();
+    fs::remove_file(root.join("a-deleted.bin")).unwrap();
+    fs::write(root.join("b-shrunk.bin"), [b's'; 2]).unwrap();
+    fs::write(root.join("c-grown.bin"), [b'g'; 9]).unwrap();
+    fs::write(root.join("z-added.bin"), [b'a'; 12]).unwrap();
+    let new =
+        spacehound::snapshots::save_named(&spacehound::scan(&root).unwrap(), "after").unwrap();
+
+    let output = temp.0.join("比较.json");
+    let mut reference = None;
+    for selection in [
+        vec!["before", "after", "--root", path_arg(&root)],
+        vec![path_arg(&old), path_arg(&new)],
+        vec![path_arg(&old), path_arg(&root)],
+    ] {
+        for sort in [None, Some("net-change"), Some("absolute-change")] {
+            let mut args = vec!["compare"];
+            args.extend_from_slice(&selection);
+            args.extend_from_slice(&["--format", "json"]);
+            if let Some(sort) = sort {
+                args.extend_from_slice(&["--json-sort-by", sort]);
+            }
+            let compared = cli(&args);
+            assert!(
+                compared.status.success(),
+                "{}",
+                String::from_utf8_lossy(&compared.stderr)
+            );
+            let mut report: serde_json::Value = serde_json::from_slice(&compared.stdout).unwrap();
+            assert_eq!(report["old_total_bytes"], 23);
+            assert_eq!(report["current_total_bytes"], 23);
+            assert_eq!(report["total_delta"], 0);
+            let changes = report["file_changes"].as_array_mut().unwrap();
+            let actual = changes
+                .iter()
+                .map(|change| {
+                    (
+                        PathBuf::from(change["path"].as_str().unwrap())
+                            .strip_prefix(&root)
+                            .unwrap()
+                            .to_owned(),
+                        change["delta"].as_i64().unwrap(),
+                    )
+                })
+                .collect::<Vec<_>>();
+            let expected = if sort == Some("absolute-change") {
+                [
+                    ("a-deleted.bin", -12),
+                    ("z-added.bin", 12),
+                    ("b-shrunk.bin", -6),
+                    ("c-grown.bin", 6),
+                ]
+            } else {
+                [
+                    ("z-added.bin", 12),
+                    ("c-grown.bin", 6),
+                    ("b-shrunk.bin", -6),
+                    ("a-deleted.bin", -12),
+                ]
+            };
+            assert_eq!(
+                actual,
+                expected.map(|(path, delta)| (PathBuf::from(path), delta))
+            );
+            changes.sort_by(|left, right| left["path"].as_str().cmp(&right["path"].as_str()));
+            if let Some(reference) = &reference {
+                assert_eq!(&report, reference);
+            } else {
+                reference = Some(report);
+            }
+            args.extend_from_slice(&["--output", path_arg(&output)]);
+            let saved = cli(&args);
+            assert!(
+                saved.status.success(),
+                "{}",
+                String::from_utf8_lossy(&saved.stderr)
+            );
+            assert_eq!(fs::read(&output).unwrap(), compared.stdout);
+        }
+    }
+}
+
+#[test]
+fn json_file_sort_rejects_non_json_formats_before_reading_snapshots() {
+    for format in [None, Some("table"), Some("csv")] {
+        let mut args = vec![
+            "compare",
+            "missing-before.snapshot",
+            "missing-after.snapshot",
+            "--json-sort-by",
+            "absolute-change",
+        ];
+        if let Some(format) = format {
+            args.extend_from_slice(&["--format", format]);
+        }
+        let rejected = cli(&args);
+        assert!(!rejected.status.success());
+        assert!(String::from_utf8_lossy(&rejected.stderr).contains("--format"));
+        assert!(String::from_utf8_lossy(&rejected.stderr).contains("--json-sort-by"));
+    }
+}
+
 fn json_string(value: &str) -> String {
     let mut encoded = String::from("\"");
     for character in value.chars() {

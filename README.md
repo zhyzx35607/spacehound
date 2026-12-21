@@ -200,7 +200,7 @@ bash scripts/smoke_current_head_ci_recovery.sh
 
 ### 快速演示
 
-在仓库根目录运行以下命令。示例先扫描并保存基线，再修改现有文件、删除旧文件并新增文件，随后再次扫描同一目录。最后先查看按增长量排列的目录比较结果，再导出按有符号文件变化量从大到小排列的 CSV 清单：
+在仓库根目录运行以下命令。示例先扫描并保存基线，再修改现有文件、删除旧文件并新增文件，随后再次扫描同一目录。最后先查看按增长量排列的目录比较结果，再导出按文件变化量绝对值从大到小排列的 CSV 清单：
 
 ```sh
 cargo install --path . --locked
@@ -221,11 +221,14 @@ spacehound compare before current --root "$demo_dir/data"
 spacehound compare before current --root "$demo_dir/data" --format csv --output "$demo_dir/changes.csv"
 ```
 
-`dd` 命令创建 1 MiB 和 2 MiB 的基线文件；第二次扫描前，日志增加 4 MiB，旧文件被删除，并新增 8 MiB 文件。因此总占用从 3 MiB 增至 13 MiB，净增 10 MiB。`snapshot --name` 会扫描指定目录并保存具名快照，两个快照都对应同一个扫描根目录。比较表先列出增长最多的目录，再列出缩减目录；CSV 则列出新增、删除和大小变化的文件，并按有符号变化量从大到小排列。CSV 写在扫描目录之外，不会被计入扫描结果。
+`dd` 命令创建 1 MiB 和 2 MiB 的基线文件；第二次扫描前，日志增加 4 MiB，旧文件被删除，并新增 8 MiB 文件。因此总占用从 3 MiB 增至 13 MiB，净增 10 MiB。`snapshot --name` 会扫描指定目录并保存具名快照，两个快照都对应同一个扫描根目录。比较表先列出增长最多的目录，再列出缩减目录；CSV 则列出新增、删除和大小变化的文件，并按变化量绝对值从大到小排列。CSV 写在扫描目录之外，不会被计入扫描结果。
 
 ```sh
 spacehound compare before current --root "$demo_dir/data" --format json
+spacehound compare before current --root "$demo_dir/data" --format json --json-sort-by absolute-change
 ```
+
+JSON 的 `file_changes` 默认按有符号净变化降序排列（`--json-sort-by net-change`）；若要优先查看变化最大的文件（包括删除和缩小），可显式指定 `--json-sort-by absolute-change`。两种排序平局时均按完整路径升序，不改变目录排序、总量及变化内容，也不受快照选择方式或输出到终端/文件的影响。该选项仅适用于 `--format json`；表格文件明细保持净变化降序，CLI 的 CSV 文件明细保持变化量绝对值降序。
 
 `--root` 指定保存具名快照的扫描目录；此时 `compare` 的前两个参数分别是较早和较新的快照名称。完成演示后，可删除临时目录：
 

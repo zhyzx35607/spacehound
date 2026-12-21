@@ -188,7 +188,10 @@ def main():
         growth_result = run_cli(
             binary,
             scratch,
-            ("compare", old_snapshot, current_snapshot, "--format", "json"),
+            (
+                "compare", old_snapshot, current_snapshot, "--format", "json",
+                "--json-sort-by", "absolute-change",
+            ),
             roots,
         )
         growth_report = json.loads(growth_result.stdout)
