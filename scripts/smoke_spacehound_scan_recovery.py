@@ -2,6 +2,7 @@
 """实跑 Spacehound 扫描并记录可复核的恢复证据。"""
 
 import argparse
+import hashlib
 import json
 import os
 import re
@@ -162,19 +163,39 @@ def resolve_binary(configured: Path) -> Path:
     return candidates[0].resolve()
 
 
-def source_manifest(root: Path) -> dict[str, tuple[str, bytes | None, int, int]]:
-    manifest: dict[str, tuple[str, bytes | None, int, int]] = {}
+def source_manifest(
+    root: Path,
+) -> dict[str, tuple[str, bytes | None, int, int, str | None]]:
+    manifest: dict[str, tuple[str, bytes | None, int, int, str | None]] = {}
     paths = [root, *sorted(root.rglob("*"), key=lambda path: path.as_posix())]
     for path in paths:
         metadata = path.stat()
         relative = "." if path == root else path.relative_to(root).as_posix()
         if path.is_dir():
-            manifest[relative] = ("directory", None, metadata.st_size, metadata.st_mtime_ns)
+            manifest[relative] = (
+                "directory",
+                None,
+                metadata.st_size,
+                metadata.st_mtime_ns,
+                None,
+            )
         elif path.is_file():
             contents = path.read_bytes()
-            manifest[relative] = ("file", contents, metadata.st_size, metadata.st_mtime_ns)
+            manifest[relative] = (
+                "file",
+                contents,
+                metadata.st_size,
+                metadata.st_mtime_ns,
+                hashlib.sha256(contents).hexdigest(),
+            )
         else:
-            manifest[relative] = ("other", None, metadata.st_size, metadata.st_mtime_ns)
+            manifest[relative] = (
+                "other",
+                None,
+                metadata.st_size,
+                metadata.st_mtime_ns,
+                None,
+            )
     return manifest
 
 
@@ -184,8 +205,8 @@ def paths_text(paths: set[str]) -> str:
 
 def check_source_unchanged(
     evidence: Evidence,
-    before: dict[str, tuple[str, bytes | None, int, int]],
-    after: dict[str, tuple[str, bytes | None, int, int]],
+    before: dict[str, tuple[str, bytes | None, int, int, str | None]],
+    after: dict[str, tuple[str, bytes | None, int, int, str | None]],
     scan_name: str,
 ) -> None:
     before_paths = set(before)
@@ -221,6 +242,20 @@ def check_source_unchanged(
         "所有文件内容保持不变"
         if not changed_contents
         else f"内容变化：{paths_text(set(changed_contents))}",
+    )
+
+    file_paths = sorted(
+        path for path in common_paths if before[path][0] == "file" and after[path][0] == "file"
+    )
+    hash_details = "; ".join(
+        f"{path}: {before[path][4]} -> {after[path][4]}"
+        for path in file_paths
+    )
+    changed_hashes = [path for path in file_paths if before[path][4] != after[path][4]]
+    evidence.check(
+        f"{scan_name} 后源文件 SHA-256 未变化",
+        not changed_hashes,
+        hash_details or "无普通文件",
     )
 
     changed_sizes = sorted(
@@ -401,7 +436,8 @@ def main() -> int:
             evidence.check(
                 "测试样例已创建",
                 len(before) == 7,
-                f"源目录项={len(before)}，文件=3，目录=4",
+                "文件大小=根 文件.txt 7 B、中文 数据.bin 31 B、"
+                "深层 文件.bin 257 B；总量=295 B、文件=3、目录=4",
             )
 
             snapshot_result = evidence.run(
