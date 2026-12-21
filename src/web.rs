@@ -3428,8 +3428,13 @@ fn render_directory_changes(
             ));
         }
         html.push_str(&format!(
-            " <a href=\"{}\">变化详情</a>",
-            escape(&details_url)
+            " <a href=\"{}\">{}</a>",
+            escape(&details_url),
+            if change.status == "消失" {
+                "历史详情"
+            } else {
+                "变化详情"
+            }
         ));
         html.push_str("</td></tr>");
     }
@@ -3859,6 +3864,21 @@ mod tests {
     }
 
     #[test]
+    fn comparison_page_explains_mismatched_snapshot_roots() {
+        let directory = TestDirectory::new();
+        let previous_root = directory.0.join("previous-root");
+        let previous = snapshot(&previous_root, &[], Vec::new(), &[]);
+
+        let response = get_response(&directory.0, &previous, "/");
+
+        assert!(response.starts_with("HTTP/1.1 200 OK"), "{response}");
+        assert!(response.contains("扫描根目录范围不同，无法可靠比较"));
+        assert!(response.contains(&previous_root.display().to_string()));
+        assert!(response.contains(&directory.0.display().to_string()));
+        assert!(response.contains("请确保两个快照对应同一扫描目录范围"));
+    }
+
+    #[test]
     fn growth_rendering_clarifies_incomplete_scans_and_disappeared_paths() {
         let root = PathBuf::from("scan-root");
         let growth = GrowthReport {
@@ -4077,6 +4097,7 @@ mod tests {
         assert!(html.contains("当前扫描未发现"));
         assert!(html.contains("之前占用"));
         assert!(html.contains("当前占用"));
+        assert!(html.contains("历史详情"));
     }
 
     #[test]

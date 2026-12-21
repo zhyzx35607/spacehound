@@ -367,6 +367,115 @@ fn scan_command_output_remains_a_snapshot_without_report_options() {
     assert!(binary_snapshot.starts_with(b"SPACEHOUND-SNAPSHOT\0"));
 }
 
+#[test]
+fn snapshot_help_describes_the_save_select_compare_workflow() {
+    for (arguments, expected) in [
+        (
+            ["snapshot", "--help"].as_slice(),
+            [
+                "spacehound snapshot /资料 --name baseline",
+                "spacehound snapshots /资料",
+                "spacehound compare baseline current --root /资料",
+                "也可将快照文件路径与当前目录直接比较",
+            ]
+            .as_slice(),
+        ),
+        (
+            ["snapshots", "--help"].as_slice(),
+            [
+                "spacehound snapshots /资料",
+                "spacehound compare baseline current --root /资料",
+            ]
+            .as_slice(),
+        ),
+        (
+            ["compare", "--help"].as_slice(),
+            [
+                "增长目录按净增长量从大到小排列",
+                "缩减目录按缩减量从大到小单独排列",
+            ]
+            .as_slice(),
+        ),
+    ] {
+        let output = Command::new(env!("CARGO_BIN_EXE_spacehound"))
+            .args(arguments)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let help = String::from_utf8(output.stdout).unwrap();
+        for snippet in expected {
+            assert!(help.contains(snippet), "missing {snippet:?} in:\n{help}");
+        }
+    }
+}
+
+#[test]
+fn snapshot_comparison_lists_directories_by_growth_amount() {
+    let temp = TempDir::new();
+    let root = temp.0.join("scan");
+    let small_directory = root.join("small-growth");
+    let large_directory = root.join("large-growth");
+    fs::create_dir_all(&small_directory).unwrap();
+    fs::create_dir_all(&large_directory).unwrap();
+    let root_argument = root.to_str().unwrap();
+
+    let baseline = Command::new(env!("CARGO_BIN_EXE_spacehound"))
+        .args(["snapshot", root_argument, "--name", "baseline"])
+        .output()
+        .unwrap();
+    assert!(
+        baseline.status.success(),
+        "{}",
+        String::from_utf8_lossy(&baseline.stderr)
+    );
+
+    fs::write(small_directory.join("small.txt"), b"small!!").unwrap();
+    fs::write(large_directory.join("large.txt"), vec![b'l'; 31]).unwrap();
+    let current = Command::new(env!("CARGO_BIN_EXE_spacehound"))
+        .args(["snapshot", root_argument, "--name", "current"])
+        .output()
+        .unwrap();
+    assert!(
+        current.status.success(),
+        "{}",
+        String::from_utf8_lossy(&current.stderr)
+    );
+
+    let compared = Command::new(env!("CARGO_BIN_EXE_spacehound"))
+        .args(["compare", "baseline", "current", "--root", root_argument])
+        .output()
+        .unwrap();
+    assert!(
+        compared.status.success(),
+        "{}",
+        String::from_utf8_lossy(&compared.stderr)
+    );
+    let report = String::from_utf8(compared.stdout).unwrap();
+    let large_position = report
+        .find(
+            &large_directory
+                .canonicalize()
+                .unwrap()
+                .display()
+                .to_string(),
+        )
+        .unwrap();
+    let small_position = report
+        .find(
+            &small_directory
+                .canonicalize()
+                .unwrap()
+                .display()
+                .to_string(),
+        )
+        .unwrap();
+    assert!(large_position < small_position, "{report}");
+}
+
 fn set_modified(path: &Path, modified: SystemTime) {
     File::open(path)
         .unwrap()

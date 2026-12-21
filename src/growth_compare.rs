@@ -9,16 +9,22 @@ pub struct DirectoryChange {
     pub path: PathBuf,
     /// Based on whether the directory exists in each snapshot.
     pub status: &'static str,
+    /// Logical bytes represented by files under this directory.
     pub previous_size: u64,
+    /// Logical bytes represented by files under this directory.
     pub current_size: u64,
+    /// Change in logical bytes represented by files under this directory.
     pub delta: i128,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct FileSizeChange {
     pub path: PathBuf,
+    /// Previous logical file size.
     pub previous_size: u64,
+    /// Current logical file size.
     pub current_size: u64,
+    /// Change in logical file size.
     pub delta: i128,
 }
 
@@ -33,8 +39,11 @@ pub struct FileChange {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct GrowthReport {
     pub root: PathBuf,
+    /// Logical bytes represented by files in the previous snapshot.
     pub old_total_bytes: u64,
+    /// Logical bytes represented by files in the current snapshot.
     pub current_total_bytes: u64,
+    /// Change in logical bytes represented by files.
     pub total_delta: i128,
     pub directories: Vec<DirectoryChange>,
     /// Added files, retained for callers using the original report API.
@@ -122,36 +131,26 @@ pub fn compare(old: &Snapshot, new: &Snapshot) -> io::Result<GrowthReport> {
     let mut added_files = Vec::new();
     let mut removed_files = Vec::new();
     let mut resized_files = Vec::new();
-    for (path, current_size) in &new_files {
-        if path_is_uncertain(path, &uncertain) {
+    for file in &new.files {
+        if path_is_uncertain(&file.path, &uncertain) {
             continue;
         }
-        match old_files.get(path) {
-            None => added_files.push(FileEntry {
-                path: path.clone(),
-                size: *current_size,
-                allocated_size: None,
-                modified: std::time::UNIX_EPOCH,
-            }),
-            Some(previous_size) if previous_size != current_size => {
+        match old_files.get(&file.path) {
+            None => added_files.push(file.clone()),
+            Some(previous_size) if previous_size != &file.size => {
                 resized_files.push(FileSizeChange {
-                    path: path.clone(),
+                    path: file.path.clone(),
                     previous_size: *previous_size,
-                    current_size: *current_size,
-                    delta: i128::from(*current_size) - i128::from(*previous_size),
+                    current_size: file.size,
+                    delta: i128::from(file.size) - i128::from(*previous_size),
                 });
             }
             Some(_) => {}
         }
     }
-    for (path, previous_size) in &old_files {
-        if !new_files.contains_key(path) && !path_is_uncertain(path, &uncertain) {
-            removed_files.push(FileEntry {
-                path: path.clone(),
-                size: *previous_size,
-                allocated_size: None,
-                modified: std::time::UNIX_EPOCH,
-            });
+    for file in &old.files {
+        if !new_files.contains_key(&file.path) && !path_is_uncertain(&file.path, &uncertain) {
+            removed_files.push(file.clone());
         }
     }
     added_files.sort_by(|left, right| {
@@ -430,7 +429,7 @@ mod tests {
         old_retained.allocated_size = Some(10);
         let mut old_missing = entry("/scan/a/missing.bin", 40);
         old_missing.allocated_size = Some(400);
-        let old = snapshot(vec![old_retained, old_missing]);
+        let old = snapshot(vec![old_retained, old_missing.clone()]);
 
         let mut new_retained = entry("/scan/a/retained.bin", 120);
         new_retained.allocated_size = Some(12);
@@ -443,7 +442,7 @@ mod tests {
         assert_eq!(report.old_total_bytes, 140);
         assert_eq!(report.current_total_bytes, 130);
         assert_eq!(report.total_delta, -10);
-        assert_eq!(report.removed_files, vec![entry("/scan/a/missing.bin", 40)]);
+        assert_eq!(report.removed_files, vec![old_missing]);
         assert_eq!(
             report
                 .file_changes
@@ -460,6 +459,28 @@ mod tests {
                 .map(|change| change.delta),
             Some(report.total_delta)
         );
+    }
+
+    #[test]
+    fn added_and_removed_files_preserve_metadata_while_totals_use_logical_sizes() {
+        let mut removed = entry("/scan/removed.bin", 40);
+        removed.allocated_size = Some(400);
+        removed.modified = std::time::UNIX_EPOCH + std::time::Duration::from_secs(10);
+        let mut added = entry("/scan/added.bin", 10);
+        added.allocated_size = Some(100);
+        added.modified = std::time::UNIX_EPOCH + std::time::Duration::from_secs(20);
+
+        let report = compare(
+            &snapshot(vec![removed.clone()]),
+            &snapshot(vec![added.clone()]),
+        )
+        .unwrap();
+
+        assert_eq!(report.old_total_bytes, 40);
+        assert_eq!(report.current_total_bytes, 10);
+        assert_eq!(report.total_delta, -30);
+        assert_eq!(report.removed_files, vec![removed]);
+        assert_eq!(report.added_files, vec![added]);
     }
 
     #[test]

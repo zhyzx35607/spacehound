@@ -154,39 +154,37 @@ bash scripts/smoke_scan.sh
 
 ## 保存与比较扫描快照
 
-### 保存快照文件并比较
-
-以下示例以下载目录为例，请按需替换 `scan_dir`。快照输出目录由 `mktemp` 新建在下载目录之外，两个快照使用不同文件名，因此不会覆盖已有文件。先在同一个终端中运行第一段，修改扫描目录中的文件后，再运行第二段：
-
-```sh
-scan_dir="$HOME/Downloads"
-report_dir=$(mktemp -d "$HOME/spacehound-snapshots.XXXXXX")
-spacehound snapshot "$scan_dir" --output "$report_dir/baseline.snapshot"
-```
-
-```sh
-spacehound snapshot "$scan_dir" --output "$report_dir/current.snapshot"
-spacehound compare "$report_dir/baseline.snapshot" "$report_dir/current.snapshot"
-```
-
-比较结果会显示增长最多和缩减最多的目录，以及新增、消失、变大或变小的文件；大小变化项用正负变化量表示。“消失”仅表示后一次扫描未发现该路径，不证明文件已删除或空间已释放；如果任一快照未能完整读取某个区域，不会仅凭该区域中缺少路径就判定文件消失。快照比较基于文件逻辑大小，不是文件系统实际分配空间。将输出文件保存在扫描目录外，可避免快照被计入后续扫描。
-
 ### 日常比较目录占用变化
 
-先为同一个扫描目录保存基线，之后再保存本次快照；具名快照保存在扫描目录旁的 Spacehound 隐藏目录中。比较前可列出该目录已保存的快照，变化清单写到扫描目录之外：
+先在扫描目录保存具名基线。稍后在**同一个目录、同一个终端会话**中保存当前快照并比较；如果改用新终端，先重新设置 `scan_dir` 和 `report_dir`。具名快照保存在扫描目录旁的 Spacehound 隐藏目录中，报告目录应放在扫描目录之外：
 
 ```sh
 scan_dir="$HOME/Downloads"
 report_dir="$HOME/spacehound-reports"
+mkdir -p "$report_dir"
 spacehound snapshot "$scan_dir" --name baseline
-# 经过一段时间后，在同一个目录保存新快照
+```
+
+经过一段时间并发生文件变化后，再运行：
+
+```sh
 spacehound snapshot "$scan_dir" --name current
 spacehound snapshots "$scan_dir"
-mkdir -p "$report_dir"
+spacehound compare baseline current --root "$scan_dir"
 spacehound compare baseline current --root "$scan_dir" --format csv --output "$report_dir/磁盘变化.csv"
 ```
 
-`compare` 的 `--root` 必须是保存这两个具名快照时使用的扫描目录。命令会列出新增、消失和大小变化的文件；“消失”表示后一次扫描未发现路径，不代表文件已删除或空间已释放。比较按文件逻辑大小计算，扫描根目录总量对每个文件只计一次；各级目录汇总包含其子目录，因此不能将父目录和子目录的数字相加。
+`compare --root` 必须指向保存这两个快照时使用的扫描目录。比较按文件逻辑大小统计，不代表文件系统实际分配空间；扫描根目录总量对每个文件只计一次，各级目录汇总包含其子目录，因此不能把父目录和子目录的数字相加。“消失”仅表示后一次扫描未发现该路径，不证明文件已删除或空间已释放；任一快照未完整读取的位置，不会仅因路径缺失就判定文件消失。扫描、比较和导出只读取信息，不会删除或移动文件。
+
+也可以运行 `spacehound web "$scan_dir"`，在网页快照选择器中比较两份具名快照，或将当前项设为“本次扫描”；网页还可筛选路径和变化方向、查看目录变化详情，并下载 CSV 或 JSON 变化清单。完整操作说明见[本地网页工作台](#本地网页工作台)。
+
+若希望快照保存为扫描目录之外的独立文件而非具名快照，可用 `--output`；两份文件应对应同一扫描目录：
+
+```sh
+spacehound snapshot "$scan_dir" --output "$report_dir/baseline.snapshot"
+spacehound snapshot "$scan_dir" --output "$report_dir/current.snapshot"
+spacehound compare "$report_dir/baseline.snapshot" "$report_dir/current.snapshot"
+```
 
 目录即使没有文件、大小变化为 `0 B`，新增和删除状态也会分别显示在增长目录和缩减目录中。可用仓库提供的实跑脚本验证两次真实扫描、具名快照和差异结果；它会在 `$TMPDIR` 下创建隔离样例，核对空目录增删、文件增删及文件大小变化，并在结束时清理样例：
 

@@ -331,7 +331,7 @@ enum Command {
     #[command(
         disable_help_flag = true,
         help_template = "{before-help}{about-with-newline}用法：{usage}\n\n参数：\n{positionals}\n\n选项：\n{options}{after-help}",
-        after_help = "示例：\n  spacehound snapshot /数据目录 --output /备份/基线.snapshot"
+        after_help = "示例：\n  spacehound snapshot /资料 --name baseline\n  spacehound snapshots /资料\n  spacehound snapshot /资料 --name current\n  spacehound compare baseline current --root /资料\n\n具名快照保存在扫描目录旁；先用 snapshots 查看可比较的名称。也可将快照文件路径与当前目录直接比较。"
     )]
     Snapshot {
         #[command(flatten)]
@@ -349,7 +349,8 @@ enum Command {
     /// 列出指定扫描目录已保存的具名快照
     #[command(
         disable_help_flag = true,
-        help_template = "{before-help}{about-with-newline}用法：{usage}\n\n参数：\n{positionals}\n\n选项：\n{options}{after-help}"
+        help_template = "{before-help}{about-with-newline}用法：{usage}\n\n参数：\n{positionals}\n\n选项：\n{options}{after-help}",
+        after_help = "示例：\n  spacehound snapshots /资料\n  spacehound compare baseline current --root /资料"
     )]
     Snapshots {
         #[command(flatten)]
@@ -377,7 +378,7 @@ enum Command {
     #[command(
         disable_help_flag = true,
         help_template = "{before-help}{about-with-newline}用法：{usage}\n\n参数：\n{positionals}\n\n选项：\n{options}{after-help}",
-        after_help = "示例：\n  spacehound snapshot /资料 --name baseline\n  spacehound snapshot /资料 --name current\n  spacehound compare baseline current --root /资料\n  spacehound compare /备份/基线.snapshot /资料\n\n仅比较同一扫描根目录，按文件逻辑大小统计；目录按增长量排序。\n“消失”表示相对基线，当前扫描未发现该路径，不代表物理空间已释放。"
+        after_help = "示例：\n  spacehound snapshot /资料 --name baseline\n  spacehound snapshots /资料\n  spacehound snapshot /资料 --name current\n  spacehound compare baseline current --root /资料\n  spacehound compare /备份/基线.snapshot /资料\n\n仅比较同一扫描根目录，按文件逻辑大小统计；增长目录按净增长量从大到小排列，缩减目录按缩减量从大到小单独排列。\n“消失”表示相对基线，当前扫描未发现该路径，不代表物理空间已释放。"
     )]
     Compare {
         #[command(flatten)]

@@ -11,8 +11,13 @@
     "table totals, logical-size disclaimers, and file changes",
     "JSON totals and added, missing, expanded, shrunk, and unchanged files",
     "CSV totals and file classifications agree with JSON",
-    "different scan roots are rejected"
+    "different scan roots are rejected",
+    "Chromium snapshot selection and growth directory results",
+    "Chromium added, disappeared, expanded, and shrunk file results",
+    "Chromium ascending and descending delta sorting",
+    "Chromium path links expand the target and every ancestor",
+    "Chromium directory details and nested change navigation"
   ],
-  "binary": "isolated release build from current source",
-  "failure": "发生未预期的错误（TargetClosedError）"
+  "binary": "supplied binary",
+  "failure": "消失目录历史详情链接缺失：{\"页面地址\": \"http://127.0.0.1:39165/?old=before&new=after&change_path=&change_direction=all#growth-results\", \"缩减目录行\": [{\"内容\": \"消失\\t−7 字节（−7 B）\\t7 B（7 字节）\\t—\\t<SCAN_ROOT>/removed （当前扫描未发现） 变化详情\", \"链接\": [{\"text\": \"变化详情\", \"href\": \"/?old=before&new=after&change_path=&change_direction=all&change_dir=%2Fdata%2Ffactory-tmp%2Fauto-20261221-spacehound-growth-snapshot-comparison%2Fspacehound-growth-comparison-f93_cz5d%2Ffixture%2Fremoved#growth-results\"}]}, {\"内容\": \"仍存在\\t−6 字节（−6 B）\\t11 B（11 字节）\\t5 B（5 字节）\\t<SCAN_ROOT>/shrunk 变化详情\", \"链接\": [{\"text\": \"<SCAN_ROOT>/shrunk\", \"href\": \"#treemap-directory-4\"}, {\"text\": \"变化详情\", \"href\": \"/?old=before&new=after&change_path=&change_direction=all&change_dir=%2Fdata%2Ffactory-tmp%2Fauto-20261221-spacehound-growth-snapshot-comparison%2Fspacehound-growth-comparison-f93_cz5d%2Ffixture%2Fshrunk#growth-results\"}]}]}"
 }

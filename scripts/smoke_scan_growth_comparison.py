@@ -4,6 +4,7 @@ import csv
 import io
 import json
 import os
+import re
 import shutil
 import socket
 import subprocess
@@ -262,13 +263,21 @@ def wait_for_server(process: subprocess.Popen, port: int) -> None:
 
 
 @contextmanager
-def temporary_process_environment(environment: dict[str, str]):
+def temporary_browser_environment(environment: dict[str, str]):
     keys = ("TMPDIR", "TMP", "TEMP")
     previous = {key: os.environ.get(key) for key in keys}
-    os.environ.update({key: environment[key] for key in keys})
+    previous_directory = Path.cwd()
+    previous_tempdir = tempfile.tempdir
+    browser_environment = environment.copy()
+    browser_environment.update({key: "." for key in keys})
     try:
-        yield
+        os.chdir(environment["TMPDIR"])
+        os.environ.update({key: "." for key in keys})
+        tempfile.tempdir = "."
+        yield browser_environment
     finally:
+        tempfile.tempdir = previous_tempdir
+        os.chdir(previous_directory)
         for key, value in previous.items():
             if value is None:
                 os.environ.pop(key, None)
@@ -373,22 +382,22 @@ def verify_browser(
     try:
         stage = "等待网页服务就绪"
         wait_for_server(process, port)
-        with temporary_process_environment(environment), sync_playwright() as playwright:
+        with temporary_browser_environment(environment) as browser_environment, sync_playwright() as playwright:
             stage = "启动 Chromium"
             browser = playwright.chromium.launch(
                 headless=True,
                 executable_path=str(chromium_executable(playwright)),
-                env=environment,
+                env=browser_environment,
             )
             try:
                 page = browser.new_page(viewport={"width": 1440, "height": 1000})
                 page_errors = []
                 console_errors = []
                 http_errors = []
-                page.on("pageerror", lambda _: page_errors.append(True))
+                page.on("pageerror", lambda error: page_errors.append(str(error)))
                 page.on(
                     "console",
-                    lambda message: console_errors.append(True)
+                    lambda message: console_errors.append(message.text)
                     if message.type == "error"
                     else None,
                 )
@@ -421,6 +430,47 @@ def verify_browser(
                 ]
                 require(deltas == [257, 5], "浏览器增长结果不符")
                 checks.append("Chromium snapshot selection and growth directory results")
+
+                added_files = results.locator("h3").filter(has_text="新增大文件").locator(
+                    "xpath=following-sibling::table[1]"
+                )
+                disappeared_files = results.locator("h3").filter(
+                    has_text="相对基线消失的文件"
+                ).locator("xpath=following-sibling::table[1]")
+                resized_files = results.locator("h3").filter(
+                    has_text="大小发生变化的文件"
+                ).locator("xpath=following-sibling::table[1]")
+                require(
+                    added_files.locator("tbody tr").count() == 1
+                    and "added/nested/item.bin" in added_files.inner_text()
+                    and "257 B" in added_files.inner_text(),
+                    "浏览器新增文件结果不符",
+                )
+                require(
+                    disappeared_files.locator("tbody tr").count() == 1
+                    and "removed/item.bin" in disappeared_files.inner_text()
+                    and "7 B" in disappeared_files.inner_text()
+                    and "—" in disappeared_files.inner_text(),
+                    "浏览器消失文件结果不符",
+                )
+                resized_rows = resized_files.locator("tbody tr")
+                resized_text = [
+                    resized_rows.nth(index).inner_text()
+                    for index in range(resized_rows.count())
+                ]
+                require(
+                    len(resized_text) == 2
+                    and any(
+                        "expanded/item.bin" in row and "3 B" in row and "8 B" in row
+                        for row in resized_text
+                    )
+                    and any(
+                        "shrunk/item.bin" in row and "11 B" in row and "5 B" in row
+                        for row in resized_text
+                    ),
+                    "浏览器文件大小变化结果不符",
+                )
+                checks.append("Chromium added, disappeared, expanded, and shrunk file results")
 
                 sort_button = growth_table.locator("button.sort-by-delta")
                 sort_button.click()
@@ -475,10 +525,31 @@ def verify_browser(
                 stage = "返回增长结果并打开消失目录历史详情"
                 with page.expect_navigation(wait_until="domcontentloaded"):
                     page.get_by_role("link", name="返回增长结果").click()
-                removed_row = growth_table.locator("tbody tr").filter(has_text="removed")
+                shrinking_table = page.locator(
+                    "#growth-results .change-grid > section:nth-child(2) "
+                    ".growth-directory-table"
+                )
+                removed_row = shrinking_table.locator("tbody tr").filter(has_text="removed")
                 require(removed_row.count() == 1, "消失目录结果行缺失")
                 historical_detail = removed_row.get_by_role("link").filter(has_text="历史详情")
-                require(historical_detail.count() == 1, "消失目录历史详情链接缺失")
+                if historical_detail.count() != 1:
+                    diagnostic = {
+                        "页面地址": page.url,
+                        "缩减目录行": [
+                            {
+                                "内容": row.inner_text(),
+                                "链接": row.locator("a").evaluate_all(
+                                    "links => links.map(link => ({text: link.innerText, href: link.getAttribute('href')}))"
+                                ),
+                            }
+                            for row in shrinking_table.locator("tbody tr").all()
+                        ],
+                    }
+                    details = redact_text(
+                        json.dumps(diagnostic, ensure_ascii=False),
+                        [(root, "<SCAN_ROOT>"), (Path.home(), "<HOME>")],
+                    )
+                    raise SmokeFailure(f"消失目录历史详情链接缺失：{details}")
                 with page.expect_navigation(wait_until="domcontentloaded"):
                     historical_detail.click()
                 history_detail = page.locator("details.contribution-detail")
@@ -495,10 +566,20 @@ def verify_browser(
                 )
                 checks.append("Chromium historical details for a disappeared directory")
                 stage = "检查浏览器运行时错误"
-                require(
-                    not page_errors and not console_errors and not http_errors,
-                    "浏览器报告运行时错误",
-                )
+                if page_errors or console_errors or http_errors:
+                    details = json.dumps(
+                        {
+                            "页面异常": page_errors,
+                            "控制台错误": console_errors,
+                            "HTTP 5xx": http_errors,
+                        },
+                        ensure_ascii=False,
+                    )
+                    details = redact_text(
+                        details,
+                        [(root, "<SCAN_ROOT>"), (Path.home(), "<HOME>")],
+                    )
+                    raise SmokeFailure(f"浏览器报告运行时错误：{details}")
                 checks.append("no page errors, console errors, or HTTP server errors")
             finally:
                 browser.close()
@@ -571,6 +652,9 @@ def run_smoke(workspace: Path, binary: Path | None, output: Path, evidence: dict
                         (binary.resolve(), "<SPACEHOUND_BINARY>"),
                         (Path.home(), "<HOME>"),
                     ],
+                )
+                sanitized_log = re.sub(
+                    r"http://127\.0\.0\.1:\d+", "http://<local-address>", sanitized_log
                 )
                 (output / "web-server.log").write_text(sanitized_log, encoding="utf-8")
             for screenshot in sorted(screenshots.glob("*.png")):
