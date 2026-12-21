@@ -1106,9 +1106,11 @@ fn main() -> Result<(), Box<dyn Error>> {
             };
             if let Some(format) = format {
                 let rendered = match format {
-                    CompareFormat::Table => growth_comparison_table(&comparison),
-                    CompareFormat::Json => growth_comparison_json(&comparison),
-                    CompareFormat::Csv => spacehound::growth_compare::changes_csv(&comparison),
+                    CompareFormat::Table => growth_comparison_table_with_paths(&comparison, true),
+                    CompareFormat::Json => growth_comparison_json_with_paths(&comparison, true),
+                    CompareFormat::Csv => {
+                        spacehound::growth_compare::changes_csv_with_absolute_paths(&comparison)
+                    }
                 };
                 if let Some(output) = output {
                     fs::write(&output, rendered)?;
@@ -1121,7 +1123,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                 if let Some(output) = output {
                     fs::write(
                         &output,
-                        spacehound::growth_compare::changes_csv(&comparison),
+                        spacehound::growth_compare::changes_csv_with_absolute_paths(&comparison),
                     )?;
                     println!("\n变化清单已导出：{}", output.display());
                 }
@@ -2200,10 +2202,18 @@ fn default_snapshot_path(root: &Path) -> PathBuf {
 }
 
 fn print_growth_comparison(report: &spacehound::growth_compare::GrowthReport) {
-    print!("{}", growth_comparison_table(report));
+    print!("{}", growth_comparison_table_with_paths(report, true));
 }
 
+#[cfg(test)]
 fn growth_report_path(root: &Path, path: &Path) -> String {
+    growth_report_path_with_paths(root, path, false)
+}
+
+fn growth_report_path_with_paths(root: &Path, path: &Path, absolute_paths: bool) -> String {
+    if absolute_paths {
+        return path.display().to_string();
+    }
     let relative = path.strip_prefix(root).unwrap_or(path);
     if relative.as_os_str().is_empty() {
         ".".to_owned()
@@ -2225,12 +2235,20 @@ fn growth_file_changes_in_net_change_order(
     changes
 }
 
+#[cfg(test)]
 fn growth_comparison_table(report: &spacehound::growth_compare::GrowthReport) -> String {
+    growth_comparison_table_with_paths(report, false)
+}
+
+fn growth_comparison_table_with_paths(
+    report: &spacehound::growth_compare::GrowthReport,
+    absolute_paths: bool,
+) -> String {
     let mut output = String::new();
     let _ = writeln!(output, "磁盘变化比较：{}", report.root.display());
     let _ = writeln!(
         output,
-        "扫描目录逻辑大小净变化：{} · 当前总占用 {} · 之前总占用 {} · 共同可比较范围",
+        "扫描目录净变化：{} · 当前总占用 {} · 之前总占用 {} · 共同可比较范围",
         signed_bytes(report.total_delta),
         format_bytes(report.current_total_bytes),
         format_bytes(report.old_total_bytes)
@@ -2238,7 +2256,7 @@ fn growth_comparison_table(report: &spacehound::growth_compare::GrowthReport) ->
 
     let _ = writeln!(
         output,
-        "比较方向：之前（较早快照）→ 当前（较晚快照）。缩减或删除仅表示逻辑大小变化，不代表实际释放磁盘块。"
+        "比较方向：之前（较早快照）→ 当前（较晚快照）。净变化按逻辑文件大小计算；缩减或删除仅表示逻辑大小变化，不代表实际释放磁盘块。"
     );
     let _ = writeln!(output, "目录大小包含全部后代，父目录和子目录不可相加。");
     let _ = writeln!(output, "\n增长最多的目录：");
@@ -2258,7 +2276,7 @@ fn growth_comparison_table(report: &spacehound::growth_compare::GrowthReport) ->
                 "  {:>10}  当前 {:>10}  {}  之前 {:>10}  状态 {}",
                 signed_bytes(change.delta),
                 format_bytes(change.current_size),
-                growth_report_path(&report.root, &change.path),
+                growth_report_path_with_paths(&report.root, &change.path, absolute_paths),
                 format_bytes(change.previous_size),
                 change.status
             );
@@ -2282,7 +2300,7 @@ fn growth_comparison_table(report: &spacehound::growth_compare::GrowthReport) ->
                 "  {:>10}  当前 {:>10}  {}  之前 {:>10}  状态 {}",
                 signed_bytes(change.delta),
                 format_bytes(change.current_size),
-                growth_report_path(&report.root, &change.path),
+                growth_report_path_with_paths(&report.root, &change.path, absolute_paths),
                 format_bytes(change.previous_size),
                 change.status
             );
@@ -2318,7 +2336,7 @@ fn growth_comparison_table(report: &spacehound::growth_compare::GrowthReport) ->
                 previous_size,
                 current_size,
                 change.delta,
-                growth_report_path(&report.root, &change.path)
+                growth_report_path_with_paths(&report.root, &change.path, absolute_paths)
             );
         }
     }
@@ -2329,14 +2347,26 @@ fn growth_comparison_table(report: &spacehound::growth_compare::GrowthReport) ->
             "\n未完整扫描的目录（相关文件和目录变化未纳入净变化）："
         );
         for path in &report.incomplete_directories {
-            let _ = writeln!(output, "  {}", growth_report_path(&report.root, path));
+            let _ = writeln!(
+                output,
+                "  {}",
+                growth_report_path_with_paths(&report.root, path, absolute_paths)
+            );
         }
     }
 
     output
 }
 
+#[cfg(test)]
 fn growth_comparison_json(report: &spacehound::growth_compare::GrowthReport) -> String {
+    growth_comparison_json_with_paths(report, false)
+}
+
+fn growth_comparison_json_with_paths(
+    report: &spacehound::growth_compare::GrowthReport,
+    absolute_paths: bool,
+) -> String {
     let mut output = String::new();
     let _ = writeln!(output, "{{");
     let _ = writeln!(
@@ -2370,7 +2400,11 @@ fn growth_comparison_json(report: &spacehound::growth_compare::GrowthReport) -> 
             output,
             "    {{\"type\": {}, \"path\": {}, \"previous_size\": {}, \"current_size\": {}, \"delta\": {}}}{}",
             json_string(change.status),
-            json_string(&growth_report_path(&report.root, &change.path)),
+            json_string(&growth_report_path_with_paths(
+                &report.root,
+                &change.path,
+                absolute_paths
+            )),
             change.previous_size,
             change.current_size,
             change.delta,
@@ -2396,7 +2430,11 @@ fn growth_comparison_json(report: &spacehound::growth_compare::GrowthReport) -> 
             output,
             "    {{\"type\": {}, \"path\": {}, \"previous_size\": {}, \"current_size\": {}, \"delta\": {}}}{}",
             json_string(kind),
-            json_string(&growth_report_path(&report.root, &change.path)),
+            json_string(&growth_report_path_with_paths(
+                &report.root,
+                &change.path,
+                absolute_paths
+            )),
             json_optional_u64(change.previous_size),
             json_optional_u64(change.current_size),
             change.delta,
@@ -2414,7 +2452,11 @@ fn growth_comparison_json(report: &spacehound::growth_compare::GrowthReport) -> 
         let _ = writeln!(
             output,
             "    {}{}",
-            json_string(&growth_report_path(&report.root, path)),
+            json_string(&growth_report_path_with_paths(
+                &report.root,
+                path,
+                absolute_paths
+            )),
             comma
         );
     }

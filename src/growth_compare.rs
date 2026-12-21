@@ -217,18 +217,40 @@ pub fn compare(old: &Snapshot, new: &Snapshot) -> io::Result<GrowthReport> {
 
 /// Exports every definite file change as a UTF-8 CSV document.
 pub fn changes_csv(report: &GrowthReport) -> String {
+    changes_csv_with_paths(report, false)
+}
+
+pub fn changes_csv_with_absolute_paths(report: &GrowthReport) -> String {
+    changes_csv_with_paths(report, true)
+}
+
+fn changes_csv_with_paths(report: &GrowthReport, absolute_paths: bool) -> String {
     let mut csv = String::from("变化类型,路径,之前大小字节,当前大小字节,变化字节\n");
-    for change in &report.file_changes {
+    let mut changes = report.file_changes.iter().collect::<Vec<_>>();
+    if absolute_paths {
+        changes.sort_by(|left, right| {
+            right
+                .delta
+                .unsigned_abs()
+                .cmp(&left.delta.unsigned_abs())
+                .then_with(|| left.path.cmp(&right.path))
+        });
+    }
+    for change in changes {
         let kind = match (change.previous_size, change.current_size) {
             (None, Some(_)) => "新增",
             (Some(_), None) => "删除",
             (Some(_), Some(_)) => "大小变化",
             (None, None) => continue,
         };
-        let path = change
-            .path
-            .strip_prefix(&report.root)
-            .unwrap_or(&change.path);
+        let path = if absolute_paths {
+            &change.path
+        } else {
+            change
+                .path
+                .strip_prefix(&report.root)
+                .unwrap_or(&change.path)
+        };
         csv.push_str(&format!(
             "{kind},{},{},{},{}\n",
             csv_field(&path.display().to_string()),

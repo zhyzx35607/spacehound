@@ -3194,29 +3194,50 @@ fn render_growth(
         options.filters,
     );
     html.push_str("</section></div>");
-    render_file_change_ranking(html, &growth.file_changes, &growth.root);
+    render_file_change_tables(html, &growth.file_changes, &growth.root);
     html.push_str("</section>");
 }
 
-fn render_file_change_ranking(
+fn render_file_change_tables(
     html: &mut String,
     changes: &[growth_compare::FileChange],
     root: &Path,
 ) {
-    if changes.is_empty() {
-        html.push_str(
-            "<h3 style=\"margin-top:16px\">文件变化排行</h3><p class=\"muted\">没有文件变化。</p>",
-        );
-        return;
-    }
-    let mut changes = changes.iter().collect::<Vec<_>>();
+    let additions = changes
+        .iter()
+        .filter(|change| change.previous_size.is_none() && change.current_size.is_some())
+        .collect::<Vec<_>>();
+    let removals = changes
+        .iter()
+        .filter(|change| change.previous_size.is_some() && change.current_size.is_none())
+        .collect::<Vec<_>>();
+    let resizes = changes
+        .iter()
+        .filter(|change| change.previous_size.is_some() && change.current_size.is_some())
+        .collect::<Vec<_>>();
+
+    render_file_change_table(html, "新增大文件", &additions, root);
+    render_file_change_table(html, "已删除文件", &removals, root);
+    render_file_change_table(html, "大小发生变化的文件", &resizes, root);
+}
+
+fn render_file_change_table(
+    html: &mut String,
+    heading: &str,
+    changes: &[&growth_compare::FileChange],
+    root: &Path,
+) {
+    let mut changes = changes.to_vec();
     changes.sort_by(|left, right| {
         right
             .delta
-            .cmp(&left.delta)
+            .unsigned_abs()
+            .cmp(&left.delta.unsigned_abs())
             .then_with(|| relative_change_path(left, root).cmp(relative_change_path(right, root)))
     });
-    html.push_str("<h3 style=\"margin-top:16px\">文件变化排行</h3><p class=\"muted\">按有符号变化量从大到小排列；前后大小均为逻辑大小。删除项列出之前观测到的大小，不代表释放的物理磁盘空间。</p><table class=\"file-growth-ranking\" data-order=\"desc\"><thead><tr><th>变化类型</th><th>之前大小</th><th>当前大小</th><th><button class=\"sort-by-delta\" type=\"button\">变化字节 ↓</button></th><th>相对路径</th></tr></thead><tbody>");
+    html.push_str(&format!(
+        "<h3 style=\"margin-top:16px\">{heading}</h3><p class=\"muted\">按变化字节绝对值从大到小排列；前后大小均为逻辑大小。删除项列出之前观测到的大小，不代表释放的物理磁盘空间。</p><table class=\"file-change-table\" data-order=\"desc\"><thead><tr><th>之前大小</th><th>当前大小</th><th><button class=\"sort-by-delta\" type=\"button\">变化字节 ↓</button></th><th>完整路径</th></tr></thead><tbody>"
+    ));
     for change in changes {
         let previous_size = change
             .previous_size
@@ -3226,14 +3247,8 @@ fn render_file_change_ranking(
             .current_size
             .map(format_logical_size)
             .unwrap_or_else(|| "—".to_owned());
-        let change_type = match (change.previous_size, change.current_size) {
-            (None, Some(_)) => "新增",
-            (Some(_), None) => "删除",
-            (Some(_), Some(_)) => "大小变化",
-            (None, None) => "未知",
-        };
         html.push_str(&format!(
-            "<tr data-delta=\"{}\"><td>{change_type}</td><td>{previous_size}</td><td>{current_size}</td><td class=\"{}\">{}</td><td class=\"path\">{}</td></tr>",
+            "<tr data-delta=\"{}\"><td>{previous_size}</td><td>{current_size}</td><td class=\"{}\">{}</td><td class=\"path\">{}</td></tr>",
             change.delta,
             if change.delta >= 0 {
                 "delta-up"
@@ -3241,7 +3256,7 @@ fn render_file_change_ranking(
                 "delta-down"
             },
             format_delta(change.delta),
-            escape(&relative_change_path(change, root).display().to_string())
+            escape(&change.path.display().to_string())
         ));
     }
     html.push_str("</tbody></table>");
@@ -3394,7 +3409,7 @@ fn render_directory_changes(
             ));
         } else {
             html.push_str(&format!(
-                "{} <span class=\"muted\">（当前扫描中目录已不存在，无法展开）</span>",
+                "{} <span aria-label=\"当前扫描中目录已不存在，无法展开\"><span class=\"muted\">（当前目录已不存在，无法展开）</span></span>",
                 escape(&change.path.display().to_string())
             ));
         }
