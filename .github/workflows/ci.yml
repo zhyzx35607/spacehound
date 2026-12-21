@@ -150,3 +150,12 @@ jobs:
           name: scan-growth-evidence
           path: artifacts/scan-growth/
           if-no-files-found: ignore
+      - name: Spacehound 扫描增长比较正式端到端冒烟验证
+        run: python3 scripts/smoke_spacehound_growth_compare.py --artifacts-dir artifacts/spacehound-growth-compare
+      - name: 上传 Spacehound 扫描增长比较证据
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: spacehound-growth-compare-evidence
+          path: artifacts/spacehound-growth-compare/
+          if-no-files-found: ignore

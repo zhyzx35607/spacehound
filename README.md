@@ -154,22 +154,24 @@ bash scripts/smoke_scan.sh
 
 ## 保存与比较扫描快照
 
-### 保存快照文件并比较
+### 保存具名快照并比较
 
-以下示例以下载目录为例，请按需替换 `scan_dir`。快照输出目录由 `mktemp` 新建在下载目录之外，两个快照使用不同文件名，因此不会覆盖已有文件。先在同一个终端中运行第一段，修改扫描目录中的文件后，再运行第二段：
+以下示例以下载目录为例，请按需替换 `scan_dir`。在同一个终端先运行第一段，为扫描目录保存基线：
 
 ```sh
 scan_dir="$HOME/Downloads"
-report_dir=$(mktemp -d "$HOME/spacehound-snapshots.XXXXXX")
-spacehound snapshot "$scan_dir" --output "$report_dir/baseline.snapshot"
+spacehound snapshot "$scan_dir" --name baseline
 ```
+
+之后可修改、增加或删除扫描目录中的文件；再运行第二段，为同一目录保存新快照、比较差异并启动网页：
 
 ```sh
-spacehound snapshot "$scan_dir" --output "$report_dir/current.snapshot"
-spacehound compare "$report_dir/baseline.snapshot" "$report_dir/current.snapshot"
+spacehound snapshot "$scan_dir" --name current
+spacehound compare baseline current --root "$scan_dir"
+spacehound web "$scan_dir"
 ```
 
-比较结果会显示增长最多和缩减最多的目录，以及新增、删除、变大或变小的文件；大小变化项用正负变化量表示。将输出文件保存在扫描目录外，可避免快照被计入后续扫描。
+比较命令按较早快照到较新快照的顺序传参：`baseline` → `current`。比较按逻辑大小计算；总览中的当前总占用取较新快照，净变化是较新总占用减去较早总占用，删除文件列出的大小则是较早快照记录的逻辑大小，不代表实际释放的磁盘块。CLI 和网页只报告变化，不会删除或移动文件。网页启动后打开终端显示的本机地址，在“快照比较”区选择“之前”为 `baseline`、“当前”为 `current`，再点击“比较快照”。
 
 ### 日常比较目录占用变化
 
@@ -198,7 +200,7 @@ bash scripts/smoke_current_head_ci_recovery.sh
 
 ### 快速演示
 
-在仓库根目录运行以下命令。示例先扫描并保存基线，再修改现有文件、删除旧文件并新增文件，随后再次扫描同一目录。最后先查看按增长量排列的目录比较结果，再导出按文件变化量绝对值从大到小排列的 CSV 清单：
+在仓库根目录运行以下命令。示例先扫描并保存基线，再修改现有文件、删除旧文件并新增文件，随后再次扫描同一目录。最后先查看按增长量排列的目录比较结果，再导出按有符号文件变化量从大到小排列的 CSV 清单：
 
 ```sh
 cargo install --path . --locked
@@ -219,7 +221,7 @@ spacehound compare before current --root "$demo_dir/data"
 spacehound compare before current --root "$demo_dir/data" --format csv --output "$demo_dir/changes.csv"
 ```
 
-`dd` 命令创建 1 MiB 和 2 MiB 的基线文件；第二次扫描前，日志增加 4 MiB，旧文件被删除，并新增 8 MiB 文件。因此总占用从 3 MiB 增至 13 MiB，净增 10 MiB。`snapshot --name` 会扫描指定目录并保存具名快照，两个快照都对应同一个扫描根目录。比较表先列出增长最多的目录，再列出缩减目录；CSV 则列出新增、删除和大小变化的文件，并按变化量绝对值从大到小排列。CSV 写在扫描目录之外，不会被计入扫描结果。
+`dd` 命令创建 1 MiB 和 2 MiB 的基线文件；第二次扫描前，日志增加 4 MiB，旧文件被删除，并新增 8 MiB 文件。因此总占用从 3 MiB 增至 13 MiB，净增 10 MiB。`snapshot --name` 会扫描指定目录并保存具名快照，两个快照都对应同一个扫描根目录。比较表先列出增长最多的目录，再列出缩减目录；CSV 则列出新增、删除和大小变化的文件，并按有符号变化量从大到小排列。CSV 写在扫描目录之外，不会被计入扫描结果。
 
 ```sh
 spacehound compare before current --root "$demo_dir/data" --format json
@@ -271,7 +273,7 @@ cargo run -- compare baseline current --root ~/Downloads --format csv --output �
 cargo run -- compare "/快照保存命令输出的完整路径/baseline.snapshot" ~/Downloads
 ```
 
-比较结果按空间变化列出增长和缩减最多的目录，并展示新增、删除及大小变化的文件。文件列表默认按变化绝对值从大到小排列；点击“变化字节”可切换升序或降序，新增和删除文件分别按新增大小、删除前大小计算变化值。对无法完整读取的目录会显示扫描状态，避免将其中未读到的文件当作已删除。
+比较结果按空间变化列出增长和缩减最多的目录，并展示新增、删除及大小变化的文件。文件列表默认按有符号变化量从大到小排列；点击“变化字节”可切换升序或降序，新增和删除文件分别按新增大小、删除前大小计算变化值。对无法完整读取的目录会显示扫描状态，避免将其中未读到的文件当作已删除。
 
 ### 比较两个目录
 
@@ -788,12 +790,7 @@ spacehound web "$demo_dir/data"
 rm -rf "$demo_dir"
 ```
 
-也可以在启动时用 `web --compare` 加载一份 Spacehound 二进制快照，网页会先显示它与本次实时扫描结果的比较；随后仍可用页面选择器比较此目录的具名快照。此选项不接受前面 `scan --output` 生成的 JSON 快照：
-
-```sh
-spacehound snapshot "$demo_dir/data" --output "$demo_dir/web-reference.snapshot"
-spacehound web "$demo_dir/data" --compare "$demo_dir/web-reference.snapshot"
-```
+`web --compare` 是另一种用法：它加载一份 Spacehound 二进制快照，与启动时的本次实时扫描比较；要比较两个已保存时间点，请像上文一样保存两份具名快照，并在网页选择“之前”和“当前”。`web --compare` 不接受 `scan --output` 生成的 JSON 快照。
 
 目录汇总按每个目录的完整树状空间变化展示，父目录汇总已包含子目录，不应将父子行重复相加。网页只在本机提供扫描结果，不会上传文件或执行删除。
 

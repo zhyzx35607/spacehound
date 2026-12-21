@@ -2203,18 +2203,44 @@ fn print_growth_comparison(report: &spacehound::growth_compare::GrowthReport) {
     print!("{}", growth_comparison_table(report));
 }
 
+fn growth_report_path(root: &Path, path: &Path) -> String {
+    let relative = path.strip_prefix(root).unwrap_or(path);
+    if relative.as_os_str().is_empty() {
+        ".".to_owned()
+    } else {
+        relative.display().to_string()
+    }
+}
+
+fn growth_file_changes_in_net_change_order(
+    report: &spacehound::growth_compare::GrowthReport,
+) -> Vec<&spacehound::growth_compare::FileChange> {
+    let mut changes = report.file_changes.iter().collect::<Vec<_>>();
+    changes.sort_by(|left, right| {
+        right
+            .delta
+            .cmp(&left.delta)
+            .then_with(|| left.path.cmp(&right.path))
+    });
+    changes
+}
+
 fn growth_comparison_table(report: &spacehound::growth_compare::GrowthReport) -> String {
     let mut output = String::new();
     let _ = writeln!(output, "磁盘变化比较：{}", report.root.display());
     let _ = writeln!(
         output,
-        "扫描目录净变化：{} · 当前总占用 {} · 之前总占用 {} · 共同可比较范围",
+        "扫描目录逻辑大小净变化：{} · 当前总占用 {} · 之前总占用 {} · 共同可比较范围",
         signed_bytes(report.total_delta),
         format_bytes(report.current_total_bytes),
         format_bytes(report.old_total_bytes)
     );
 
-    let _ = writeln!(output, "\n目录大小包含全部后代，父目录和子目录不可相加。");
+    let _ = writeln!(
+        output,
+        "比较方向：之前（较早快照）→ 当前（较晚快照）。缩减或删除仅表示逻辑大小变化，不代表实际释放磁盘块。"
+    );
+    let _ = writeln!(output, "目录大小包含全部后代，父目录和子目录不可相加。");
     let _ = writeln!(output, "\n增长最多的目录：");
     let growth = report
         .directories
@@ -2232,7 +2258,7 @@ fn growth_comparison_table(report: &spacehound::growth_compare::GrowthReport) ->
                 "  {:>10}  当前 {:>10}  {}  之前 {:>10}  状态 {}",
                 signed_bytes(change.delta),
                 format_bytes(change.current_size),
-                change.path.display(),
+                growth_report_path(&report.root, &change.path),
                 format_bytes(change.previous_size),
                 change.status
             );
@@ -2256,7 +2282,7 @@ fn growth_comparison_table(report: &spacehound::growth_compare::GrowthReport) ->
                 "  {:>10}  当前 {:>10}  {}  之前 {:>10}  状态 {}",
                 signed_bytes(change.delta),
                 format_bytes(change.current_size),
-                change.path.display(),
+                growth_report_path(&report.root, &change.path),
                 format_bytes(change.previous_size),
                 change.status
             );
@@ -2272,7 +2298,7 @@ fn growth_comparison_table(report: &spacehound::growth_compare::GrowthReport) ->
             "  {:<8}  {:>16}  {:>16}  {:>14}  路径",
             "变化类型", "之前大小（字节）", "当前大小（字节）", "变化（字节）"
         );
-        for change in &report.file_changes {
+        for change in growth_file_changes_in_net_change_order(report) {
             let kind = match (change.previous_size, change.current_size) {
                 (None, Some(_)) => "新增",
                 (Some(_), None) => "删除",
@@ -2292,7 +2318,7 @@ fn growth_comparison_table(report: &spacehound::growth_compare::GrowthReport) ->
                 previous_size,
                 current_size,
                 change.delta,
-                change.path.display()
+                growth_report_path(&report.root, &change.path)
             );
         }
     }
@@ -2303,7 +2329,7 @@ fn growth_comparison_table(report: &spacehound::growth_compare::GrowthReport) ->
             "\n未完整扫描的目录（相关文件和目录变化未纳入净变化）："
         );
         for path in &report.incomplete_directories {
-            let _ = writeln!(output, "  {}", path.display());
+            let _ = writeln!(output, "  {}", growth_report_path(&report.root, path));
         }
     }
 
@@ -2318,6 +2344,14 @@ fn growth_comparison_json(report: &spacehound::growth_compare::GrowthReport) -> 
         "  \"root\": {},",
         json_string(&report.root.display().to_string())
     );
+    let _ = writeln!(output, "  \"comparison_direction\": \"earlier_to_later\",");
+    let _ = writeln!(output, "  \"size_basis\": \"logical_file_size_bytes\",");
+    let _ = writeln!(
+        output,
+        "  \"logical_size_reduction_or_deletion_implies_freed_blocks\": false,"
+    );
+    let _ = writeln!(output, "  \"directory_totals_additive\": false,");
+    let _ = writeln!(output, "  \"incomplete_scope_excluded_from_delta\": true,");
     let _ = writeln!(output, "  \"old_total_bytes\": {},", report.old_total_bytes);
     let _ = writeln!(
         output,
@@ -2336,7 +2370,7 @@ fn growth_comparison_json(report: &spacehound::growth_compare::GrowthReport) -> 
             output,
             "    {{\"type\": {}, \"path\": {}, \"previous_size\": {}, \"current_size\": {}, \"delta\": {}}}{}",
             json_string(change.status),
-            json_string(&change.path.display().to_string()),
+            json_string(&growth_report_path(&report.root, &change.path)),
             change.previous_size,
             change.current_size,
             change.delta,
@@ -2345,14 +2379,15 @@ fn growth_comparison_json(report: &spacehound::growth_compare::GrowthReport) -> 
     }
     let _ = writeln!(output, "  ],");
     let _ = writeln!(output, "  \"file_changes\": [");
-    for (index, change) in report.file_changes.iter().enumerate() {
+    let file_changes = growth_file_changes_in_net_change_order(report);
+    for (index, change) in file_changes.iter().enumerate() {
         let kind = match (change.previous_size, change.current_size) {
             (None, Some(_)) => "新增",
             (Some(_), None) => "删除",
             (Some(_), Some(_)) => "大小变化",
             (None, None) => continue,
         };
-        let comma = if index + 1 == report.file_changes.len() {
+        let comma = if index + 1 == file_changes.len() {
             ""
         } else {
             ","
@@ -2361,7 +2396,7 @@ fn growth_comparison_json(report: &spacehound::growth_compare::GrowthReport) -> 
             output,
             "    {{\"type\": {}, \"path\": {}, \"previous_size\": {}, \"current_size\": {}, \"delta\": {}}}{}",
             json_string(kind),
-            json_string(&change.path.display().to_string()),
+            json_string(&growth_report_path(&report.root, &change.path)),
             json_optional_u64(change.previous_size),
             json_optional_u64(change.current_size),
             change.delta,
@@ -2379,7 +2414,7 @@ fn growth_comparison_json(report: &spacehound::growth_compare::GrowthReport) -> 
         let _ = writeln!(
             output,
             "    {}{}",
-            json_string(&path.display().to_string()),
+            json_string(&growth_report_path(&report.root, path)),
             comma
         );
     }
@@ -3375,7 +3410,11 @@ fn format_bytes(bytes: u64) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{parse_snapshot_json, snapshot_json, sort_large_files_by_allocated_size};
+    use super::{
+        growth_comparison_json, growth_comparison_table, growth_report_path, parse_snapshot_json,
+        snapshot_json, sort_large_files_by_allocated_size,
+    };
+    use spacehound::growth_compare::{DirectoryChange, FileChange, GrowthReport};
     use spacehound::snapshots::Snapshot;
     use spacehound::FileEntry;
     use std::path::{Path, PathBuf};
@@ -3446,5 +3485,90 @@ mod tests {
             parse_snapshot_json(&legacy).unwrap().files[0].allocated_size,
             None
         );
+    }
+
+    #[test]
+    fn growth_renderers_use_relative_paths_and_consistent_net_change_order() {
+        let root = std::env::temp_dir().join("spacehound-growth-renderer-test");
+        let report = GrowthReport {
+            root: root.clone(),
+            old_total_bytes: 10,
+            current_total_bytes: 11,
+            total_delta: 1,
+            directories: vec![
+                DirectoryChange {
+                    path: root.clone(),
+                    status: "修改",
+                    previous_size: 10,
+                    current_size: 11,
+                    delta: 1,
+                },
+                DirectoryChange {
+                    path: root.join("sub"),
+                    status: "新增",
+                    previous_size: 0,
+                    current_size: 11,
+                    delta: 11,
+                },
+            ],
+            new_files: Vec::new(),
+            added_files: Vec::new(),
+            removed_files: Vec::new(),
+            resized_files: Vec::new(),
+            file_changes: vec![
+                FileChange {
+                    path: root.join("m-deleted.bin"),
+                    previous_size: Some(6),
+                    current_size: None,
+                    delta: -6,
+                },
+                FileChange {
+                    path: root.join("a-resized.bin"),
+                    previous_size: Some(4),
+                    current_size: Some(5),
+                    delta: 1,
+                },
+                FileChange {
+                    path: root.join("z-added.bin"),
+                    previous_size: None,
+                    current_size: Some(7),
+                    delta: 7,
+                },
+            ],
+            incomplete_directories: vec![root.join("sub/incomplete")],
+        };
+
+        assert_eq!(growth_report_path(&root, &root), ".");
+        let outside_path = root.parent().unwrap().join("outside.bin");
+        assert_eq!(
+            growth_report_path(&root, &outside_path),
+            outside_path.display().to_string()
+        );
+
+        let table = growth_comparison_table(&report);
+        assert!(table.contains(&format!("磁盘变化比较：{}", root.display())));
+        assert!(table.contains("比较方向：之前（较早快照）→ 当前（较晚快照）"));
+        assert!(table.contains("不代表实际释放磁盘块"));
+        assert!(table.contains("未完整扫描的目录（相关文件和目录变化未纳入净变化）"));
+        assert!(table.contains("sub/incomplete"));
+        let table_added = table.find("z-added.bin").unwrap();
+        let table_resized = table.find("a-resized.bin").unwrap();
+        let table_deleted = table.find("m-deleted.bin").unwrap();
+        assert!(table_added < table_resized && table_resized < table_deleted);
+
+        let json = growth_comparison_json(&report);
+        assert!(json.contains(&format!("\"root\": \"{}\"", root.display())));
+        assert!(json.contains("\"comparison_direction\": \"earlier_to_later\""));
+        assert!(json.contains("\"size_basis\": \"logical_file_size_bytes\""));
+        assert!(json.contains("\"logical_size_reduction_or_deletion_implies_freed_blocks\": false"));
+        assert!(json.contains("\"directory_totals_additive\": false"));
+        assert!(json.contains("\"incomplete_scope_excluded_from_delta\": true"));
+        assert!(json.contains("\"path\": \".\""));
+        assert!(json.contains("\"path\": \"sub\""));
+        assert!(json.contains("\"sub/incomplete\""));
+        let json_added = json.find("\"path\": \"z-added.bin\"").unwrap();
+        let json_resized = json.find("\"path\": \"a-resized.bin\"").unwrap();
+        let json_deleted = json.find("\"path\": \"m-deleted.bin\"").unwrap();
+        assert!(json_added < json_resized && json_resized < json_deleted);
     }
 }

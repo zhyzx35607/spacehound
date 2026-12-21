@@ -196,8 +196,7 @@ pub fn compare(old: &Snapshot, new: &Snapshot) -> io::Result<GrowthReport> {
     file_changes.sort_by(|left, right| {
         right
             .delta
-            .unsigned_abs()
-            .cmp(&left.delta.unsigned_abs())
+            .cmp(&left.delta)
             .then_with(|| left.path.cmp(&right.path))
     });
 
@@ -226,9 +225,13 @@ pub fn changes_csv(report: &GrowthReport) -> String {
             (Some(_), Some(_)) => "大小变化",
             (None, None) => continue,
         };
+        let path = change
+            .path
+            .strip_prefix(&report.root)
+            .unwrap_or(&change.path);
         csv.push_str(&format!(
             "{kind},{},{},{},{}\n",
-            csv_field(&change.path.display().to_string()),
+            csv_field(&path.display().to_string()),
             change
                 .previous_size
                 .map_or_else(String::new, |size| size.to_string()),
@@ -334,7 +337,7 @@ fn directory_is_affected(path: &Path, incomplete_directories: &BTreeSet<PathBuf>
 
 #[cfg(test)]
 mod tests {
-    use super::compare;
+    use super::{changes_csv, compare};
     use crate::snapshots::Snapshot;
     use crate::FileEntry;
     use std::path::{Path, PathBuf};
@@ -403,11 +406,11 @@ mod tests {
                 .map(|change| (change.path.as_path(), change.delta))
                 .collect::<Vec<_>>(),
             vec![
-                (Path::new("/scan/b/removed.bin"), -20),
-                (Path::new("/scan/a/shrunk.bin"), -12),
                 (Path::new("/scan/a/new-large.bin"), 8),
                 (Path::new("/scan/a/changed.bin"), 5),
                 (Path::new("/scan/a/new-small.bin"), 2),
+                (Path::new("/scan/a/shrunk.bin"), -12),
+                (Path::new("/scan/b/removed.bin"), -20),
             ]
         );
         assert_eq!(
@@ -421,6 +424,38 @@ mod tests {
                 (Path::new("/scan/b"), -20, 0),
                 (Path::new("/scan"), -17, 29),
             ]
+        );
+    }
+
+    #[test]
+    fn deleted_files_are_distinct_from_files_resized_to_zero() {
+        let old = snapshot(vec![
+            entry("/scan/deleted.bin", 20),
+            entry("/scan/empty.bin", 10),
+        ]);
+        let new = snapshot(vec![entry("/scan/empty.bin", 0)]);
+
+        let report = compare(&old, &new).unwrap();
+
+        assert_eq!(
+            report
+                .file_changes
+                .iter()
+                .map(|change| (
+                    change.path.as_path(),
+                    change.previous_size,
+                    change.current_size,
+                    change.delta,
+                ))
+                .collect::<Vec<_>>(),
+            vec![
+                (Path::new("/scan/empty.bin"), Some(10), Some(0), -10,),
+                (Path::new("/scan/deleted.bin"), Some(20), None, -20,),
+            ]
+        );
+        assert_eq!(
+            changes_csv(&report),
+            "变化类型,路径,之前大小字节,当前大小字节,变化字节\n大小变化,empty.bin,10,0,-10\n删除,deleted.bin,20,,-20\n"
         );
     }
 

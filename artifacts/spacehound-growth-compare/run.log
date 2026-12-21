@@ -1,0 +1,46 @@
+$ cargo metadata --format-version 1 --locked --no-deps
+stdout: {"packages":[{"name":"spacehound","version":"1.0.0","id":"path+file://<repository>#spacehound@1.0.0","license":"MIT","license_file":null,"description":"本地磁盘空间侦察与安全去重工作台","source":null,"dependencies":[{"name":"blake3","source":"registry+https://github.com/rust-lang/crates.io-index","req":"^1.6","kind":null,"rename":null,"optional":false,"uses_default_features":true,"features":[],"target":null,"registry":null},{"name":"clap","source":"registry+https://github.com/rust-lang/crates.io-index","req":"^4.5","kind":null,"rename":null,"optional":false,"uses_default_features":true,"features":["derive"],"target":null,"registry":null},{"name":"serde_json","source":"registry+https://github.com/rust-lang/crates.io-index","req":"^1.0","kind":null,"rename":null,"optional":false,"uses_default_features":true,"features":[],"target":null,"registry":null}],"targets":[{"kind":["lib"],"crate_types":["lib"],"name":"spacehound","src_path":"<repository>/src/lib.rs","edition":"2021","doc":true,"doctest":true,"test":true},{"kind":["bin"],"crate_types":["bin"],"name":"spacehound","src_path":"<repository>/src/main.rs","edition":"2021","doc":true,"doctest":false,"test":true},{"kind":["test"],"crate_types":["bin"],"name":"directory_compare_smoke","src_path":"<repository>/tests/directory_compare_smoke.rs","edition":"2021","doc":false,"doctest":false,"test":true},{"kind":["test"],"crate_types":["bin"],"name":"directory_usage_cli_smoke","src_path":"<repository>/tests/directory_usage_cli_smoke.rs","edition":"2021","doc":false,"doctest":false,"test":true},{"kind":["test"],"crate_types":["bin"],"name":"duplicates_smoke","src_path":"<repository>/tests/duplicates_smoke.rs","edition":"2021","doc":false,"doctest":false,"test":true},{"kind":["test"],"crate_types":["bin"],"name":"empty_folder_finder_smoke","src_path":"<repository>/tests/empty_folder_finder_smoke.rs","edition":"2021","doc":false,"doctest":false,"test":true},{"kind":["test"],"crate_types":["bin"],"name":"file_age_smoke","src_path":"<repository>/tests/file_age_smoke.rs","edition":"2021","doc":false,"doctest":false,"test":true},{"kind":["test"],"crate_types":["bin"],"name":"filetype_map_smoke","src_path":"<repository>/tests/filetype_map_smoke.rs","edition":"2021","doc":false,"doctest":false,"test":true},{"kind":["test"],"crate_types":["bin"],"name":"folder_treemap_smoke","src_path":"<repository>/tests/folder_treemap_smoke.rs","edition":"2021","doc":false,"doctest":false,"test":true},{"kind":["test"],"crate_types":["bin"],"name":"growth_compare_smoke","src_path":"<repository>/tests/growth_compare_smoke.rs","edition":"2021","doc":false,"doctest":false,"test":true},{"kind":["test"],"crate_types":["bin"],"name":"hardlink_cli_smoke","src_path":"<repository>/tests/hardlink_cli_smoke.rs","edition":"2021","doc":false,"doctest":false,"test":true},{"kind":["test"],"crate_types":["bin"],"name":"large_file_review_smoke","src_path":"<repository>/tests/large_file_review_smoke.rs","edition":"2021","doc":false,"doctest":false,"test":true},{"kind":["test"],"crate_types":["bin"],"name":"largest_files_limit_smoke","src_path":"<repository>/tests/largest_files_limit_smoke.rs","edition":"2021","doc":false,"doctest":false,"test":true},{"kind":["test"],"crate_types":["bin"],"name":"scan_cli_smoke","src_path":"<repository>/tests/scan_cli_smoke.rs","edition":"2021","doc":false,"doctest":false,"test":true},{"kind":["test"],"crate_types":["bin"],"name":"web_smoke","src_path":"<repository>/tests/web_smoke.rs","edition":"2021","doc":false,"doctest":false,"test":true}],"features":{},"manifest_path":"<repository>/Cargo.toml","metadata":null,"publish":null,"authors":[],"categories":[],"keywords":[],"readme":"README.md","repository":null,"homepage":null,"documentation":null,"edition":"2021","links":null,"default_run":null,"rust_version":null}],"workspace_members":["path+file://<repository>#spacehound@1.0.0"],"workspace_default_members":["path+file://<repository>#spacehound@1.0.0"],"resolve":null,"target_directory":"<temporary>/cargo-target","build_directory":"<temporary>/cargo-target","version":1,"workspace_root":"<repository>","metadata":null}
+exit code: 0
+$ cargo build --release --locked --bin spacehound
+stderr: Finished `release` profile [optimized] target(s) in 1.18s
+exit code: 0
+$ <temporary>/cargo-target/release/spacehound snapshot '<sample>/扫描 根目录 空间' --name before
+stdout: 快照已保存：<sample>/.spacehound-扫描 根目录 空间-2f815a81af1b-snapshots/before.snapshot
+扫描目录：<sample>/扫描 根目录 空间 · 4 个文件 · 当前总占用 38 B
+exit code: 0
+$ <temporary>/cargo-target/release/spacehound snapshot '<sample>/扫描 根目录 空间' --name current
+stdout: 快照已保存：<sample>/.spacehound-扫描 根目录 空间-2f815a81af1b-snapshots/current.snapshot
+扫描目录：<sample>/扫描 根目录 空间 · 4 个文件 · 当前总占用 287 B
+exit code: 0
+$ <temporary>/cargo-target/release/spacehound compare before current --root '<sample>/扫描 根目录 空间' --format json
+stdout: {
+  "root": "<sample>/扫描 根目录 空间",
+  "comparison_direction": "earlier_to_later",
+  "size_basis": "logical_file_size_bytes",
+  "logical_size_reduction_or_deletion_implies_freed_blocks": false,
+  "directory_totals_additive": false,
+  "incomplete_scope_excluded_from_delta": true,
+  "old_total_bytes": 38,
+  "current_total_bytes": 287,
+  "total_delta": 249,
+  "directories": [
+    {"type": "新增", "path": "新增", "previous_size": 0, "current_size": 257, "delta": 257},
+    {"type": "修改", "path": ".", "previous_size": 38, "current_size": 287, "delta": 249},
+    {"type": "修改", "path": "扩写", "previous_size": 3, "current_size": 8, "delta": 5},
+    {"type": "修改", "path": "删除", "previous_size": 7, "current_size": 0, "delta": -7},
+    {"type": "修改", "path": "缩小", "previous_size": 11, "current_size": 5, "delta": -6}
+  ],
+  "file_changes": [
+    {"type": "新增", "path": "新增/新 文件.bin", "previous_size": null, "current_size": 257, "delta": 257},
+    {"type": "大小变化", "path": "扩写/可变 文件.txt", "previous_size": 3, "current_size": 8, "delta": 5},
+    {"type": "大小变化", "path": "缩小/缩小 文件.bin", "previous_size": 11, "current_size": 5, "delta": -6},
+    {"type": "删除", "path": "删除/旧 文件.dat", "previous_size": 7, "current_size": null, "delta": -7}
+  ],
+  "incomplete_directories": [
+  ]
+}
+exit code: 0
+Named CLI comparison passed: 38 -> 287 bytes, net +249 bytes.
+$ <temporary>/cargo-target/release/spacehound web '<sample>/扫描 根目录 空间' --bind 127.0.0.1:43105
+Web named-snapshot comparison passed: +249 字节; current 287 字节; all four file details match CLI.
+All CLI and browser growth-comparison checks passed.
