@@ -831,7 +831,7 @@ python3 scripts/smoke_scan_ci_recovery.py
 python3 scripts/smoke_spacehound_scan_recovery.py
 ```
 
-脚本会先构建并调用正式 `spacehound` CLI，在 `$TMPDIR`（未设置时使用系统临时目录）创建含中文、空格、空目录和已知大小文件的隔离夹具，然后核对普通 JSON 快照、完整 JSON 报告、目录递归占用以及命令行总量。它还会逐项比较扫描前后的目录项、文件内容、文件大小和 `mtime`，确认扫描不会修改源文件；所有命令和断言证据会保存在临时目录中，结束后自动清理夹具。
+脚本默认先运行 `cargo install --path . --locked --root <隔离临时目录>/install`，再调用安装后的正式 `spacehound` CLI；在 `$TMPDIR`（未设置时使用系统临时目录）创建含中文、空格、空目录和已知大小文件的隔离夹具，核对普通 JSON 快照、完整 JSON 报告、目录递归占用以及命令行总量。它还会逐项比较扫描前后的目录项、文件内容、文件大小和 `mtime`，确认扫描不会修改源文件；所有命令和断言证据会保存在临时目录中，结束后自动清理夹具。需要复用已有二进制时，可追加 `--binary <spacehound>`。
 
 ### 安装或构建失败
 

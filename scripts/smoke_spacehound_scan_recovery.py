@@ -128,15 +128,23 @@ def cargo_target_dir() -> Path:
     return REPOSITORY_ROOT / "target"
 
 
-def build_binary(evidence: Evidence) -> Path:
+def install_binary(evidence: Evidence, install_root: Path) -> Path:
     evidence.run(
-        "cargo-build",
-        ["cargo", "build", "--quiet", "--locked", "--bin", "spacehound"],
+        "cargo-install",
+        [
+            "cargo",
+            "install",
+            "--path",
+            ".",
+            "--locked",
+            "--root",
+            install_root,
+        ],
     )
     executable = "spacehound.exe" if os.name == "nt" else "spacehound"
-    binary = cargo_target_dir() / "debug" / executable
+    binary = install_root / "bin" / executable
     if not binary.is_file() or not os.access(binary, os.X_OK):
-        raise RuntimeError(f"构建后未找到可执行的 Spacehound：{binary}")
+        raise RuntimeError(f"安装后未找到可执行的 Spacehound：{binary}")
     return binary.resolve()
 
 
@@ -338,7 +346,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--binary",
         type=Path,
-        help="使用指定的 Spacehound 可执行文件；省略时构建 debug 二进制",
+        help="使用指定的 Spacehound 可执行文件；省略时通过 cargo install 隔离安装",
     )
     return parser.parse_args()
 
@@ -355,7 +363,7 @@ def main() -> int:
             binary = (
                 resolve_binary(arguments.binary)
                 if arguments.binary is not None
-                else build_binary(evidence)
+                else install_binary(evidence, scratch / "install")
             )
             evidence.check(
                 "Spacehound 可执行文件可用",
