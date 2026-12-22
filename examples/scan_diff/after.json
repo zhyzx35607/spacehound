@@ -1,0 +1,25 @@
+{
+  "captured_at": "2026-12-22T12:00:00Z",
+  "targets": [
+    {
+      "id": "target-1001",
+      "name": "星港一号",
+      "orbit": {
+        "semi_major_axis_km": 7005.0,
+        "eccentricity": 0.0015,
+        "inclination_deg": 51.62,
+        "raan_deg": 120.4
+      }
+    },
+    {
+      "id": "target-3003",
+      "name": "巡天三号",
+      "orbit": {
+        "semi_major_axis_km": 42164.0,
+        "eccentricity": 0.0002,
+        "inclination_deg": 0.1,
+        "raan_deg": 250.0
+      }
+    }
+  ]
+}

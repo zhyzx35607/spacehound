@@ -122,6 +122,13 @@ enum DirectoryCompareFormat {
     Json,
 }
 
+#[derive(Clone, Copy, Debug, Default, ValueEnum)]
+enum ScanDiffFormat {
+    #[default]
+    Table,
+    Json,
+}
+
 #[derive(Debug, Parser)]
 #[command(
     name = "spacehound",
@@ -411,6 +418,28 @@ enum Command {
         #[arg(long, value_enum, value_name = "格式")]
         format: Option<CompareFormat>,
         /// 将比较结果写入文件；未指定格式时同时导出文件变化 CSV
+        #[arg(short, long, value_name = "文件")]
+        output: Option<PathBuf>,
+    },
+    /// 比较两份 JSON 目标扫描记录
+    #[command(
+        disable_help_flag = true,
+        help_template = "{before-help}{about-with-newline}用法：{usage}\n\n参数：\n{positionals}\n\n选项：\n{options}{after-help}",
+        after_help = "示例：\n  spacehound scan-diff examples/scan_diff/before.json examples/scan_diff/after.json\n  spacehound scan-diff examples/scan_diff/before.json examples/scan_diff/after.json --format json --output /tmp/spacehound-scan-diff.json"
+    )]
+    ScanDiff {
+        #[command(flatten)]
+        _help: HelpFlags,
+        /// 较早的 JSON 扫描记录
+        #[arg(value_name = "旧记录.json")]
+        old_scan: PathBuf,
+        /// 较新的 JSON 扫描记录
+        #[arg(value_name = "新记录.json")]
+        new_scan: PathBuf,
+        /// 比较结果格式
+        #[arg(long, value_enum, default_value_t = ScanDiffFormat::Table, value_name = "格式")]
+        format: ScanDiffFormat,
+        /// 将比较结果写入文件
         #[arg(short, long, value_name = "文件")]
         output: Option<PathBuf>,
     },
@@ -1161,6 +1190,49 @@ fn main() -> Result<(), Box<dyn Error>> {
                     )?;
                     println!("\n变化清单已导出：{}", output.display());
                 }
+            }
+        }
+        Command::ScanDiff {
+            old_scan,
+            new_scan,
+            format,
+            output,
+            ..
+        } => {
+            let old_text = fs::read_to_string(&old_scan).map_err(|error| {
+                io::Error::new(
+                    error.kind(),
+                    format!("无法读取旧扫描记录 {}：{error}", old_scan.display()),
+                )
+            })?;
+            let new_text = fs::read_to_string(&new_scan).map_err(|error| {
+                io::Error::new(
+                    error.kind(),
+                    format!("无法读取新扫描记录 {}：{error}", new_scan.display()),
+                )
+            })?;
+            let old = spacehound::target_scan_diff::parse_scan(&old_text).map_err(|error| {
+                io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    format!("无法解析旧扫描记录 {}：{error}", old_scan.display()),
+                )
+            })?;
+            let new = spacehound::target_scan_diff::parse_scan(&new_text).map_err(|error| {
+                io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    format!("无法解析新扫描记录 {}：{error}", new_scan.display()),
+                )
+            })?;
+            let comparison = spacehound::target_scan_diff::compare(&old, &new);
+            let rendered = match format {
+                ScanDiffFormat::Table => spacehound::target_scan_diff::to_table(&comparison),
+                ScanDiffFormat::Json => spacehound::target_scan_diff::to_json(&comparison),
+            };
+            if let Some(output) = output {
+                write_output_atomically(&output, &rendered)?;
+                println!("扫描差异结果已写入：{}", output.display());
+            } else {
+                print!("{rendered}");
             }
         }
         Command::CompareDirs {

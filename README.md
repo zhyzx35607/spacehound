@@ -210,7 +210,36 @@ spacehound snapshot "$scan_dir" --output "$report_dir/current.snapshot"
 spacehound compare "$report_dir/baseline.snapshot" "$report_dir/current.snapshot"
 ```
 
-比较结果会显示增长最多和缩减最多的目录，以及新增、删除、变大或变小的文件；大小变化项用正负变化量表示。将输出文件保存在扫描目录外，可避免快照被计入后续扫描。
+比较结果会显示增长最多和缩减最多的目录，以及新增、删除、变大或变小的文件；大小变化项用正负变化量表示。此命令比较本地文件系统扫描快照中的路径和大小，不比较文件内容；仅修改时间变化不会列为文件变化。将输出文件保存在扫描目录外，可避免快照被计入后续扫描。
+
+仓库附带一组目标扫描 JSON 示例，演示目标新增、移除，以及同一目标的轨道参数变化。每份 JSON 都包含 `captured_at` 和 `targets`；`targets` 中的每条记录包含稳定的 `id`、`name`，以及由 `semi_major_axis_km`、`eccentricity`、`inclination_deg` 和 `raan_deg` 组成的 `orbit`：
+
+```json
+{
+  "captured_at": "2026-12-20T12:00:00Z",
+  "targets": [
+    {
+      "id": "target-1001",
+      "name": "星港一号",
+      "orbit": {
+        "semi_major_axis_km": 7000.0,
+        "eccentricity": 0.001,
+        "inclination_deg": 51.6,
+        "raan_deg": 120.0
+      }
+    }
+  ]
+}
+```
+
+专用命令 `scan-diff` 按稳定 `id` 匹配两份目标扫描记录，并报告新增目标、移除目标以及保留目标中发生变化的轨道参数：
+
+```sh
+cargo run --locked -- scan-diff examples/scan_diff/before.json examples/scan_diff/after.json
+cargo run --locked -- scan-diff examples/scan_diff/before.json examples/scan_diff/after.json --format json --output /tmp/spacehound-scan-diff.json
+```
+
+第一条命令在终端显示比较结果；第二条将 JSON 结果写入指定文件。它与 `compare` 不同：`scan-diff` 比较按稳定 ID 标识的目标及其轨道参数，`compare` 比较本地文件系统快照中的路径和大小。这里的目标 JSON 是单独提供的输入格式；这不表示内置 `scan` 会生成轨道目标记录。
 
 ### 日常比较目录占用变化
 

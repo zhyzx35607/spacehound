@@ -20,6 +20,7 @@ pub mod open_deleted;
 pub mod scan_report;
 pub mod snapshots;
 pub mod stale_large_files;
+pub mod target_scan_diff;
 pub mod web;
 
 #[derive(Clone, Debug, Eq, PartialEq)]
