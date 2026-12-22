@@ -148,9 +148,13 @@ bash scripts/smoke_scan.sh
 rustup toolchain install stable --component rustfmt --component clippy
 cargo fmt --check
 cargo clippy --all-targets --all-features -- -D warnings
+cargo test --workspace
 cargo test --all --locked
+cargo run -- --help
 cargo build --release --locked --bin spacehound
 ```
+
+`cargo test --workspace` 运行工作区测试；`cargo test --all --locked` 与 CI 的测试命令一致。`cargo run -- --help` 会启动 CLI 并显示命令帮助，不会扫描或修改文件。
 
 后续 `cargo run`、构建和检查命令均在包含 `Cargo.toml` 的仓库根目录执行。
 
