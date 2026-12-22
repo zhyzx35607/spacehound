@@ -5,6 +5,7 @@ Spacehound 在本机扫描目录，帮助你查看空间占用、定位大文件
 ## 功能
 
 - 递归统计目录大小、文件类型和大文件，按扩展名查看完整文件清单并导出 CSV，同时汇总视频、图片、音频、压缩包等类别的数量与空间占比。
+- 在本地扫描结果中按文件名或路径片段筛选文件，并将当前匹配项导出为 CSV；筛选与导出复用同一次扫描，不依赖在线数据。
 - 将扫描结果保存为 JSON 报告，包含目录占用、文件类型汇总和最大文件；可分享报告文件并重新查看，无需再次扫描原目录。
 - 生成目录占用层级报告，可限制显示深度、按占用或路径排序，或按累计占用列出全局前 N 个目录，并导出 CSV 或 Markdown。
 - 生成按占用排序的目录树状图，可在终端或本地网页中逐层检查目录和文件。
@@ -56,7 +57,7 @@ spacehound scan "$HOME/Downloads" --exclude-dir node_modules --exclude-dir .git 
 
 ### 按条件筛选实时扫描并导出 CSV
 
-`scan` 可在真实目录扫描后，按文件类别、扩展名、目录和最小逻辑大小筛选结果，并将匹配文件导出为 CSV。多个条件同时指定时，文件必须同时满足这些条件。以下示例导出下载目录中“资料/截图”下、大小至少为 1 MiB 的 PNG 图片；报告目录位于扫描目录之外：
+`scan` 可在真实目录扫描后，按文件类别、扩展名、目录、文件名或路径片段以及最小逻辑大小筛选结果，并将当前匹配文件导出为 CSV。`--path-contains` 对完整路径进行不区分大小写的包含匹配，因此既可按文件名，也可按任意目录片段查找；筛选只检查本地扫描得到的路径，不读取文件内容。多个条件同时指定时，文件必须同时满足这些条件。以下示例导出下载目录中“资料/截图”下、大小至少为 1 MiB 的 PNG 图片；报告目录位于扫描目录之外：
 
 ```sh
 mkdir -p "$HOME/spacehound-reports"
@@ -68,7 +69,34 @@ spacehound scan "$HOME/Downloads" \
   --export-filtered-csv "$HOME/spacehound-reports/图片清单.csv"
 ```
 
-`--file-type` 可选 `image`（图片）、`video`（视频）、`audio`（音频）、`archive`（压缩包）或 `other`（其他）；`--extension` 按扩展名筛选，例如 `.png`。`--directory` 可使用相对扫描根目录的路径，并包含该目录下的文件；`--min-size` 的单位是字节，按逻辑文件大小筛选。没有文件符合条件时，命令会提示没有匹配的文件；可调整筛选条件后重试。
+按名称片段查找并导出当前匹配结果：
+
+```sh
+spacehound scan "$HOME/Downloads" \
+  --path-contains invoice \
+  --export-filtered-csv "$HOME/spacehound-reports/发票文件.csv"
+```
+
+仓库中的脱敏样例可用于确认大小写不敏感的名称匹配和 CSV 内容：
+
+```sh
+cargo run --locked -- scan examples/object_search \
+  --path-contains target \
+  --export-filtered-csv /tmp/spacehound-object-search.csv
+cargo run --locked --bin smoke_spacehound_object_search
+```
+
+冒烟程序会构建并调用正式 `spacehound` CLI，检查终端结果与导出 CSV 均只含样例中匹配的两条路径。
+
+`--file-type` 可选 `image`（图片）、`video`（视频）、`audio`（音频）、`archive`（压缩包）或 `other`（其他）；`--extension` 按扩展名筛选，例如 `.png`。`--directory` 可使用相对扫描根目录的路径，并包含该目录下的文件；`--min-size` 的单位是字节，按逻辑文件大小筛选。`--path-contains` 按文件名或完整路径中的任意片段筛选，不区分大小写；多个筛选条件同时指定时必须全部满足。没有文件符合条件时，命令会提示没有匹配的文件；可调整筛选条件后重试。
+
+也可单独按路径片段筛选并导出 CSV。以下样例中，查询 `cAsE` 会匹配文件名或目录名包含 `case` 的两项，不匹配 `notes/general.txt`：
+
+```sh
+cargo run --locked -- scan examples/object_search \
+  --path-contains cAsE \
+  --export-filtered-csv /tmp/spacehound-object-search.csv
+```
 
 网页也可筛选并下载真实扫描结果：运行 `spacehound web "$HOME/Downloads"`，在“按扩展名占用”区域填写文件类别、文件名或路径片段、扩展名、目录和最小大小（字节），然后点击“筛选”。路径片段（包括旧链接中的 `type_path`）保持大小写不敏感的任意路径包含匹配；目录则匹配该目录及其子目录。“下载当前结果 CSV”导出筛选后的扩展名汇总，“下载文件清单 CSV”导出匹配文件清单；无匹配结果时，页面会显示提示。
 
@@ -896,6 +924,8 @@ cargo run -- web examples/filetypes
 ```
 
 样例文件仅用于验证分类，不是可播放的媒体文件。
+
+`examples/object_search` 包含两份路径中带有 `case` 的脱敏文本样例和一份未命中样例，可用于验证 `scan --path-contains` 的大小写不敏感路径筛选与 CSV 导出。
 
 ## 命令帮助
 

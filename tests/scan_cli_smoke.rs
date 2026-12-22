@@ -334,6 +334,45 @@ fn scan_command_filters_files_exports_csv_and_reports_no_matches() {
 }
 
 #[test]
+fn scan_command_searches_path_fragments_and_exports_matching_files() {
+    let temp = TempDir::new();
+    let root = temp.0.join("scan");
+    let nested = root.join("nested");
+    fs::create_dir_all(&nested).unwrap();
+    let matching_file = root.join("Target-Object.bin");
+    let nested_matching_file = nested.join("target-child.txt");
+    let unmatched_file = root.join("unrelated.bin");
+    fs::write(&matching_file, b"first").unwrap();
+    fs::write(&nested_matching_file, b"second").unwrap();
+    fs::write(&unmatched_file, b"third").unwrap();
+    let export_path = temp.0.join("search-results.csv");
+
+    let output = Command::new(env!("CARGO_BIN_EXE_spacehound"))
+        .args(["scan"])
+        .arg(&root)
+        .args(["--path-contains", "tArGeT", "--export-filtered-csv"])
+        .arg(&export_path)
+        .output()
+        .unwrap();
+
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    assert!(stdout.contains("匹配文件：2 个"), "{stdout}");
+    assert!(stdout.contains("Target-Object.bin"), "{stdout}");
+    assert!(stdout.contains("target-child.txt"), "{stdout}");
+    assert!(!stdout.contains("unrelated.bin"), "{stdout}");
+
+    let csv = fs::read_to_string(export_path).unwrap();
+    assert!(csv.contains("Target-Object.bin"), "{csv}");
+    assert!(csv.contains("target-child.txt"), "{csv}");
+    assert!(!csv.contains("unrelated.bin"), "{csv}");
+}
+
+#[test]
 fn scan_command_output_remains_a_snapshot_without_report_options() {
     let temp = TempDir::new();
     let root = temp.0.join("scan");
