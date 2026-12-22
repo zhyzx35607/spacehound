@@ -36,6 +36,13 @@ enum ScanGroupBy {
 }
 
 #[derive(Clone, Copy, Debug, ValueEnum)]
+enum ScanFilesSortBy {
+    Size,
+    Modified,
+    Path,
+}
+
+#[derive(Clone, Copy, Debug, ValueEnum)]
 enum ScanFileType {
     Image,
     Video,
@@ -198,6 +205,12 @@ enum Command {
         /// 按扩展名列出本次扫描的全部文件及大小
         #[arg(long)]
         files: bool,
+        /// 对 --files 清单排序：size/modified 降序，path 升序
+        #[arg(long = "sort-by", value_enum, requires = "files", value_name = "方式")]
+        sort_by: Option<ScanFilesSortBy>,
+        /// 限制 --files 清单显示的文件数；默认显示全部
+        #[arg(long, requires = "files", value_name = "数量")]
+        limit: Option<usize>,
         /// 生成完整空间报告并按目录、扩展名或大小排序；报告包含重复文件分析
         #[arg(long, value_enum, value_name = "方式")]
         group_by: Option<ScanGroupBy>,
@@ -601,6 +614,8 @@ fn main() -> Result<(), Box<dyn Error>> {
             format,
             candidate_export,
             files,
+            sort_by,
+            limit,
             group_by,
             duplicates,
             save_report,
@@ -619,6 +634,8 @@ fn main() -> Result<(), Box<dyn Error>> {
                 || format.is_some()
                 || candidate_export.is_some()
                 || files
+                || sort_by.is_some()
+                || limit.is_some()
                 || group_by.is_some()
                 || duplicates
                 || save_report.is_some()
@@ -655,6 +672,15 @@ fn main() -> Result<(), Box<dyn Error>> {
                 return Err(io::Error::new(
                     io::ErrorKind::InvalidInput,
                     "完整空间报告不能与 --format、--export、--files、修改时间筛选或文件筛选选项同时使用。",
+                )
+                .into());
+            }
+            if (sort_by.is_some() || limit.is_some())
+                && format.is_some_and(|format| !matches!(format, ScanFormat::Table))
+            {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    "--sort-by 和 --limit 仅适用于表格格式的 --files 清单。",
                 )
                 .into());
             }
@@ -789,9 +815,14 @@ fn main() -> Result<(), Box<dyn Error>> {
             } else {
                 print_scan_report(&report, files);
                 if files {
-                    let extensions =
-                        spacehound::filetype_usage::summarize_extension_files(&report.files);
-                    print_extension_files(&extensions);
+                    if sort_by.is_some() || limit.is_some() {
+                        let listing = scan_file_listing(&report.files, sort_by, limit);
+                        print_scan_file_listing(&listing, sort_by, limit, report.files.len());
+                    } else {
+                        let extensions =
+                            spacehound::filetype_usage::summarize_extension_files(&report.files);
+                        print_extension_files(&extensions);
+                    }
                 }
                 if has_modified_filter {
                     print_archive_candidates(&candidate_files);
@@ -2968,6 +2999,79 @@ fn print_extension_usage(
     }
 }
 
+fn scan_file_listing(
+    files: &[spacehound::FileEntry],
+    sort_by: Option<ScanFilesSortBy>,
+    limit: Option<usize>,
+) -> Vec<spacehound::FileEntry> {
+    let mut listing = if sort_by.is_some() {
+        files.to_vec()
+    } else {
+        spacehound::filetype_usage::summarize_extension_files(files)
+            .into_iter()
+            .flat_map(|extension| extension.files)
+            .collect()
+    };
+
+    match sort_by {
+        Some(ScanFilesSortBy::Size) => listing.sort_by(|left, right| {
+            right
+                .size
+                .cmp(&left.size)
+                .then_with(|| left.path.cmp(&right.path))
+        }),
+        Some(ScanFilesSortBy::Modified) => listing.sort_by(|left, right| {
+            right
+                .modified
+                .cmp(&left.modified)
+                .then_with(|| left.path.cmp(&right.path))
+        }),
+        Some(ScanFilesSortBy::Path) => listing.sort_by(|left, right| left.path.cmp(&right.path)),
+        None => {}
+    }
+    if let Some(limit) = limit {
+        listing.truncate(limit);
+    }
+    listing
+}
+
+fn print_scan_file_listing(
+    files: &[spacehound::FileEntry],
+    sort_by: Option<ScanFilesSortBy>,
+    limit: Option<usize>,
+    total: usize,
+) {
+    let order = match sort_by {
+        Some(ScanFilesSortBy::Size) => "按文件大小从高到低排序",
+        Some(ScanFilesSortBy::Modified) => "按最后修改时间从新到旧排序",
+        Some(ScanFilesSortBy::Path) => "按完整路径升序排序",
+        None => "按原有扩展名分组顺序排列",
+    };
+    match limit {
+        Some(_) => println!(
+            "\n{}，显示前 {} 项（共 {} 项）：",
+            order,
+            files.len(),
+            total
+        ),
+        None => println!("\n{}，共 {} 项：", order, total),
+    }
+    if files.is_empty() {
+        println!("没有匹配的文件。");
+        return;
+    }
+
+    println!("{:>20}  {:<25}  文件路径", "大小", "最后修改时间");
+    for file in files {
+        println!(
+            "{:>20}  {:<25}  {}",
+            format_bytes_with_exact(file.size),
+            spacehound::file_age::format_modified(file.modified),
+            escaped_path(&file.path)
+        );
+    }
+}
+
 fn print_extension_files(extensions: &[spacehound::filetype_usage::ExtensionReport]) {
     println!("\n按扩展名文件清单：");
     println!("组内按文件大小从高到低排序，占比以扫描总占用为基数。");
@@ -3380,11 +3484,14 @@ fn format_bytes(bytes: u64) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{parse_snapshot_json, snapshot_json, sort_large_files_by_allocated_size};
+    use super::{
+        parse_snapshot_json, scan_file_listing, snapshot_json, sort_large_files_by_allocated_size,
+        ScanFilesSortBy,
+    };
     use spacehound::snapshots::Snapshot;
     use spacehound::FileEntry;
     use std::path::{Path, PathBuf};
-    use std::time::{SystemTime, UNIX_EPOCH};
+    use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
     fn file(path: &str, allocated_size: Option<u64>) -> FileEntry {
         FileEntry {
@@ -3392,6 +3499,15 @@ mod tests {
             size: 0,
             allocated_size,
             modified: SystemTime::UNIX_EPOCH,
+        }
+    }
+
+    fn listed_file(path: &str, size: u64, modified_seconds: u64) -> FileEntry {
+        FileEntry {
+            path: PathBuf::from(path),
+            size,
+            allocated_size: None,
+            modified: UNIX_EPOCH + Duration::from_secs(modified_seconds),
         }
     }
 
@@ -3418,6 +3534,91 @@ mod tests {
                 Path::new("zeta"),
                 Path::new("unknown-a"),
                 Path::new("unknown-z")
+            ]
+        );
+    }
+
+    #[test]
+    fn scan_file_listing_sorts_by_size_then_path_and_applies_limit() {
+        let files = vec![
+            listed_file("zeta.txt", 10, 1),
+            listed_file("largest.bin", 20, 1),
+            listed_file("alpha.txt", 10, 1),
+        ];
+
+        let listing = scan_file_listing(&files, Some(ScanFilesSortBy::Size), Some(2));
+
+        assert_eq!(
+            listing
+                .iter()
+                .map(|file| file.path.as_path())
+                .collect::<Vec<_>>(),
+            [Path::new("largest.bin"), Path::new("alpha.txt"),]
+        );
+    }
+
+    #[test]
+    fn scan_file_listing_sorts_by_modified_then_path() {
+        let files = vec![
+            listed_file("zeta.txt", 1, 9),
+            listed_file("old.txt", 100, 2),
+            listed_file("alpha.txt", 1, 9),
+        ];
+
+        let listing = scan_file_listing(&files, Some(ScanFilesSortBy::Modified), None);
+
+        assert_eq!(
+            listing
+                .iter()
+                .map(|file| file.path.as_path())
+                .collect::<Vec<_>>(),
+            [
+                Path::new("alpha.txt"),
+                Path::new("zeta.txt"),
+                Path::new("old.txt"),
+            ]
+        );
+    }
+
+    #[test]
+    fn scan_file_listing_sorts_by_path_and_applies_limit() {
+        let files = vec![
+            listed_file("zeta.txt", 100, 1),
+            listed_file("middle.txt", 1, 1),
+            listed_file("alpha.txt", 2, 1),
+        ];
+
+        let listing = scan_file_listing(&files, Some(ScanFilesSortBy::Path), Some(2));
+
+        assert_eq!(
+            listing
+                .iter()
+                .map(|file| file.path.as_path())
+                .collect::<Vec<_>>(),
+            [Path::new("alpha.txt"), Path::new("middle.txt")]
+        );
+    }
+
+    #[test]
+    fn scan_file_listing_without_sort_preserves_extension_group_order() {
+        let files = vec![
+            listed_file("zeta.json", 1, 1),
+            listed_file("charlie.txt", 4, 1),
+            listed_file("alpha.txt", 4, 1),
+            listed_file("beta.bin", 4, 1),
+        ];
+
+        let listing = scan_file_listing(&files, None, Some(3));
+
+        assert_eq!(
+            listing
+                .iter()
+                .map(|file| file.path.as_path())
+                .collect::<Vec<_>>(),
+            [
+                Path::new("alpha.txt"),
+                Path::new("charlie.txt"),
+                Path::new("beta.bin"),
             ]
         );
     }

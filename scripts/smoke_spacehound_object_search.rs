@@ -40,7 +40,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     let output = Command::new(executable)
         .arg("scan")
         .arg(&scan_root)
-        .args(["--path-contains", "TaRgEt", "--export-filtered-csv"])
+        .args(["--path-contains", "目标", "--export-filtered-csv"])
         .arg(&export_path)
         .output()?;
     if !output.status.success() {

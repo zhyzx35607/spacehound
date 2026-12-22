@@ -135,6 +135,8 @@ jobs:
         run: bash scripts/smoke_largest_files.sh
       - name: 最大文件排行 Python 冒烟验证
         run: python3 scripts/smoke_largest_files.py
+      - name: 文件清单排序与数量限制实跑
+        run: cargo run --locked --bin smoke_spacehound_ranked_targets
       - name: 磁盘快照差异 CLI 实跑
         run: bash scripts/smoke_scan_diff.sh --binary target/debug/spacehound
       - name: 扫描快照对比实跑

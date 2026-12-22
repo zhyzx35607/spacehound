@@ -1,0 +1,1 @@
+{"target_id":"target-03","name":"Gamma Surveyor","orbit":"GEO","status":"monitoring","owner":"Western Observatory","mission":"weather observation","launch_window":"2026-12-24T08:30:00Z","instruments":["visible camera","infrared mapper","solar monitor"],"notes":"The surveyor sends a daily position update and a wider instrument summary for review by the ground team."}

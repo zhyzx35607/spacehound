@@ -222,7 +222,7 @@ with sync_playwright() as playwright:
         assert len(file_rows) == 2, f"网页组内文件数错误：{file_rows!r}"
         assert all(f"{size} B" in row for row in file_rows), f"网页文件大小错误：{file_rows!r}"
 
-    page.locator("#dupe-filter").fill("target")
+    page.locator("#dupe-filter").fill("scan/target/")
     page.locator("#min-size").fill("7")
     visible_groups = page.locator("#duplicate-groups .group:not([hidden])")
     assert visible_groups.count() == 2, f"筛选后应显示 2 组，实际 {visible_groups.count()} 组"
@@ -236,7 +236,7 @@ with sync_playwright() as playwright:
     export = page.locator("#duplicate-export")
     export_href = export.get_attribute("href")
     assert export_href == (
-        "/duplicates.csv?path=target&min_size=7&sort=occupied&order=asc"
+        "/duplicates.csv?path=scan%2Ftarget%2F&min_size=7&sort=occupied&order=asc"
     ), f"CSV 下载链接未保留筛选和排序：{export_href!r}"
     with page.expect_download(timeout=10000) as download_info:
         export.click()
