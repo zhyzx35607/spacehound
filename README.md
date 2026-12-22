@@ -416,6 +416,20 @@ cargo run --locked -- scan ~/Downloads --files
 
 输出先给出扫描根目录、总占用、文件数和目录数，再按逻辑大小从大到小分别列出最多 10 个目录和 10 个文件的完整路径，并列出目录实际分配空间排行。增加 `--files` 可查看按扩展名分组的完整文件清单。目录统计包含扫描根目录。逻辑大小按普通文件的文件长度计算；父目录已包含子目录占用，不要将父子目录行重复相加。扫描只读取文件，不会清理或移动内容。
 
+给 `--files` 增加 `--sort-by` 可调整文件清单顺序：`size` 按逻辑大小从大到小排列，`modified` 按最后修改时间从新到旧排列，`path` 按完整路径升序排列；大小或修改时间相同时，按完整路径升序排列。`--limit N` 将清单限制为前 N 个文件。排序和数量限制只作用于 `--files` 文件清单，不改变目录排行、扫描摘要或其他输出；不指定这些选项时，原有默认输出和文件顺序保持不变。例如：
+
+```sh
+cargo run --locked -- scan examples/ranked_targets --files --sort-by size --limit 2
+cargo run --locked -- scan examples/ranked_targets --files --sort-by modified --limit 2
+cargo run --locked -- scan examples/ranked_targets --files --sort-by path --limit 2
+```
+
+在仓库根目录运行以下冒烟命令，可验证 CLI 帮助中的相关参数，以及 `size` 降序时前 2 个样例目标文件的输出；当前脚本不覆盖 `modified`、`path` 或并列排序：
+
+```sh
+cargo run --locked --bin smoke_spacehound_ranked_targets
+```
+
 目录实际分配空间按各目录扫描子树中的文件系统身份去重，同一硬链接对象在一个子树中只计一次；根目录汇总会跨子目录去重。若同一对象的硬链接分别位于兄弟目录中，这些兄弟目录各自的统计都可能包含该对象的分配空间，因此不要将目录排行各行相加。系统硬链接数可能包含扫描范围外的路径，但不因此重复计入扫描子树的统计。目录无法完整读取，或平台、文件系统未提供分配大小或文件身份时，受影响的分配空间显示为“不可用”。此数值是系统报告的分配空间，不是删除单个硬链接路径后可回收空间的预测。
 
 ### 全量空间报告（冷启动）

@@ -339,8 +339,13 @@ fn scan_command_searches_path_fragments_and_exports_matching_files() {
     let root = temp.0.join("scan");
     let nested = root.join("nested");
     fs::create_dir_all(&nested).unwrap();
-    let matching_file = root.join("Target-Object.bin");
-    let nested_matching_file = nested.join("target-child.txt");
+    let root_lower = root.to_string_lossy().to_ascii_lowercase();
+    let mut path_fragment = "spacehound-filter-match".to_owned();
+    while root_lower.contains(&path_fragment) {
+        path_fragment.push('x');
+    }
+    let matching_file = root.join(format!("{path_fragment}-Object.bin"));
+    let nested_matching_file = nested.join(format!("{path_fragment}-child.txt"));
     let unmatched_file = root.join("unrelated.bin");
     fs::write(&matching_file, b"first").unwrap();
     fs::write(&nested_matching_file, b"second").unwrap();
@@ -350,7 +355,11 @@ fn scan_command_searches_path_fragments_and_exports_matching_files() {
     let output = Command::new(env!("CARGO_BIN_EXE_spacehound"))
         .args(["scan"])
         .arg(&root)
-        .args(["--path-contains", "tArGeT", "--export-filtered-csv"])
+        .args([
+            "--path-contains",
+            &path_fragment.to_ascii_uppercase(),
+            "--export-filtered-csv",
+        ])
         .arg(&export_path)
         .output()
         .unwrap();
@@ -362,13 +371,22 @@ fn scan_command_searches_path_fragments_and_exports_matching_files() {
     );
     let stdout = String::from_utf8(output.stdout).unwrap();
     assert!(stdout.contains("匹配文件：2 个"), "{stdout}");
-    assert!(stdout.contains("Target-Object.bin"), "{stdout}");
-    assert!(stdout.contains("target-child.txt"), "{stdout}");
+    assert!(
+        stdout.contains(&matching_file.display().to_string()),
+        "{stdout}"
+    );
+    assert!(
+        stdout.contains(&nested_matching_file.display().to_string()),
+        "{stdout}"
+    );
     assert!(!stdout.contains("unrelated.bin"), "{stdout}");
 
     let csv = fs::read_to_string(export_path).unwrap();
-    assert!(csv.contains("Target-Object.bin"), "{csv}");
-    assert!(csv.contains("target-child.txt"), "{csv}");
+    assert!(csv.contains(&matching_file.display().to_string()), "{csv}");
+    assert!(
+        csv.contains(&nested_matching_file.display().to_string()),
+        "{csv}"
+    );
     assert!(!csv.contains("unrelated.bin"), "{csv}");
 }
 
