@@ -220,17 +220,18 @@ def verify_web(binary: Path, root: Path, evidence: Path) -> None:
                         raise AssertionError(f"网页逻辑总占用不匹配：{card_values!r}")
 
                     rows = page.locator(".large-row")
-                    actual_files = {
-                        rows.nth(index).locator(".large-select").get_attribute("value"): int(
-                            rows.nth(index).get_attribute("data-logical-size") or "-1"
+                    actual_files = [
+                        (
+                            rows.nth(index).locator(".large-select").get_attribute("value") or "",
+                            int(rows.nth(index).get_attribute("data-logical-size") or "-1"),
                         )
                         for index in range(rows.count())
-                    }
-                    expected_files = {
-                        str(root / relative_path): len(content)
+                    ]
+                    expected_files = [
+                        (str(root / relative_path), len(content))
                         for relative_path, content in FIXTURES.items()
-                    }
-                    if actual_files != expected_files:
+                    ]
+                    if sorted(actual_files) != sorted(expected_files):
                         raise AssertionError(
                             f"网页文件路径或逻辑大小不匹配：{actual_files!r}，预期 {expected_files!r}"
                         )

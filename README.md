@@ -42,6 +42,8 @@ spacehound scan "$scan_dir"
 spacehound web "$scan_dir"
 ```
 
+网页命令会在前台运行服务。终端显示本地地址后，在浏览器中打开该地址；按 `Ctrl+C` 停止服务。
+
 如果 `$HOME/Downloads` 不存在，请将 `scan_dir` 改成当前用户可读取的现有目录。
 
 扫描包含中文和空格的路径时，保留双引号，并将示例路径换成实际存在的目录：
