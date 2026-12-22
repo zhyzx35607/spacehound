@@ -1,0 +1,4 @@
+$ python -m pip install --disable-pip-version-check 'playwright==1.65.3'
+Looking in indexes: https://mirrors.aliyun.com/pypi/simple/
+Requirement already satisfied: playwright==1.65.3 in /root/.local/lib/python3.12/site-packages (1.65.3)
+Requirement already satisfied: greenlet<4.0.0,>=3.1.1 in /root/.local/lib/python3.12/site-packages (from playwright==1.65.3) (3.5.6)

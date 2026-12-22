@@ -1,0 +1,897 @@
+
+===== STEP: 安装网页冒烟所需的浏览器 =====
+SHELL: default bash
+COMMAND:
+python -m pip install --disable-pip-version-check 'playwright==1.65.3'
+python -m playwright install --with-deps chromium
+
+Looking in indexes: https://mirrors.aliyun.com/pypi/simple/
+Requirement already satisfied: playwright==1.65.3 in /root/.local/lib/python3.12/site-packages (1.65.3)
+Requirement already satisfied: greenlet<4.0.0,>=3.1.1 in /root/.local/lib/python3.12/site-packages (from playwright==1.65.3) (3.5.6)
+Installing dependencies...
+Hit:1 https://dl.google.com/linux/chrome-stable/deb stable InRelease
+Hit:2 http://archive.ubuntu.com/ubuntu noble InRelease
+Hit:3 http://security.ubuntu.com/ubuntu noble-security InRelease
+Hit:4 http://archive.ubuntu.com/ubuntu noble-updates InRelease
+Hit:5 http://archive.ubuntu.com/ubuntu noble-backports InRelease
+Hit:6 https://deb.nodesource.com/node_22.x nodistro InRelease
+Reading package lists...
+Reading package lists...
+Building dependency tree...
+Reading state information...
+libasound2t64 is already the newest version (1.2.11-1ubuntu0.6).
+libatk-bridge2.0-0t64 is already the newest version (2.52.0-1build1).
+libatk1.0-0t64 is already the newest version (2.52.0-1build1).
+libatspi2.0-0t64 is already the newest version (2.52.0-1build1).
+libcairo2 is already the newest version (1.18.0-3build1).
+libcups2t64 is already the newest version (2.4.7-1.2ubuntu7.17).
+libdbus-1-3 is already the newest version (1.14.10-4ubuntu4.2).
+libdrm2 is already the newest version (2.4.125-1ubuntu0.1~24.04.2).
+libgbm1 is already the newest version (25.2.8-0ubuntu0.24.04.5).
+libglib2.0-0t64 is already the newest version (2.80.0-6ubuntu3.10).
+libnspr4 is already the newest version (2:4.35-1.1build1).
+libnss3 is already the newest version (2:3.98-1ubuntu0.3).
+libpango-1.0-0 is already the newest version (1.52.1+ds-1ubuntu0.24.04.1).
+libx11-6 is already the newest version (2:1.8.7-1ubuntu0.1).
+libxcb1 is already the newest version (1.15-1ubuntu2).
+libxcomposite1 is already the newest version (1:0.4.5-1build3).
+libxdamage1 is already the newest version (1:1.1.6-1build1).
+libxext6 is already the newest version (2:1.3.4-1build2).
+libxfixes3 is already the newest version (1:6.0.0-2build1).
+libxkbcommon0 is already the newest version (1.6.0-1build1).
+libxrandr2 is already the newest version (2:1.5.2-2build1).
+xvfb is already the newest version (2:21.1.12-1ubuntu1.9).
+fonts-noto-color-emoji is already the newest version (2.047-0ubuntu0.24.04.1).
+fonts-unifont is already the newest version (1:15.1.01-1build1).
+libfontconfig1 is already the newest version (2.15.0-1.1ubuntu2).
+libfreetype6 is already the newest version (2.13.2+dfsg-1ubuntu0.2).
+xfonts-cyrillic is already the newest version (1:1.0.5+nmu1).
+xfonts-scalable is already the newest version (1:1.0.3-1.3).
+fonts-liberation is already the newest version (1:2.1.5-3).
+fonts-ipafont-gothic is already the newest version (00303-21ubuntu1).
+fonts-wqy-zenhei is already the newest version (0.9.45-8).
+fonts-tlwg-loma-otf is already the newest version (1:0.7.3-1).
+fonts-freefont-ttf is already the newest version (20211204+svn4273-2).
+The following packages were automatically installed and are no longer required:
+  gyp handlebars libcares2 libjs-async libjs-events libjs-inherits
+  libjs-is-typedarray libjs-prettify libjs-regenerate libjs-source-map
+  libjs-sprintf-js libjs-typedarray-to-buffer libre2-10 libssl-dev libuv1-dev
+  node-abbrev node-ampproject-remapping node-ansi-escapes node-ansi-regex
+  node-ansi-styles node-aproba node-are-we-there-yet node-argparse node-arrify
+  node-async node-async-each node-auto-bind
+  node-babel-plugin-add-module-exports node-babel7-runtime node-balanced-match
+  node-base64-js node-binary-extensions node-brace-expansion node-busboy
+  node-camelcase node-caniuse-lite node-chownr node-chrome-trace-event
+  node-ci-info node-cjs-module-lexer node-cli-boxes node-cli-cursor node-clone
+  node-clone-deep node-collection-visit node-color-convert node-color-name
+  node-colors node-commander node-commondir node-concat-stream
+  node-console-control-strings node-convert-source-map node-core-js
+  node-core-js-pure node-core-util-is node-data-uri-to-buffer
+  node-decompress-response node-deep-is node-defaults node-define-property
+  node-delegates node-depd node-diff node-electron-to-chromium node-encoding
+  node-end-of-stream node-err-code node-error-ex node-es-module-lexer
+  node-escape-string-regexp node-eslint-utils node-eslint-visitor-keys
+  node-esquery node-estraverse node-esutils node-events node-fancy-log
+  node-fast-deep-equal node-fast-levenshtein node-fetch node-find-up
+  node-flatted node-for-in node-for-own node-foreground-child
+  node-fs-readdir-recursive node-fs-write-stream-atomic node-fs.realpath
+  node-function-bind node-functional-red-black-tree node-get-caller-file
+  node-get-stream node-get-value node-glob node-globals node-got
+  node-graceful-fs node-growl node-has-flag node-has-unicode node-has-value
+  node-has-values node-hosted-git-info node-iconv-lite node-ieee754 node-iferr
+  node-imurmurhash node-indent-string node-inflight node-inherits node-ini
+  node-interpret node-ip node-ip-regex node-is-arrayish node-is-binary-path
+  node-is-buffer node-is-descriptor node-is-extendable node-is-extglob
+  node-is-path-cwd node-is-plain-obj node-is-plain-object node-is-stream
+  node-is-typedarray node-is-windows node-isarray node-isexe node-isobject
+  node-js-tokens node-jsesc node-json-buffer node-json-parse-better-errors
+  node-json-schema node-json-schema-traverse node-json-stable-stringify
+  node-jsonify node-jsonparse node-kind-of node-levn node-loader-runner
+  node-locate-path node-lodash-packages node-log-driver node-lowercase-keys
+  node-lru-cache node-map-visit node-memfs node-merge-stream
+  node-mimic-response node-minimatch node-minimist node-minipass
+  node-mixin-deep node-mute-stream node-n3 node-negotiator node-neo-async
+  node-npm-run-path node-object-inspect node-object-visit node-once
+  node-optimist node-optionator node-osenv node-p-cancelable node-p-limit
+  node-p-locate node-p-map node-pascalcase node-path-dirname node-path-exists
+  node-path-is-absolute node-path-is-inside node-path-type node-pify
+  node-pkg-dir node-postcss-value-parser node-prelude-ls
+  node-process-nextick-args node-promise-inflight node-promise-retry
+  node-promzard node-prr node-pump node-punycode node-quick-lru
+  node-randombytes node-read node-readable-stream node-rechoir node-regenerate
+  node-regenerate-unicode-properties node-regenerator-runtime
+  node-regenerator-transform node-regexpp node-regjsgen node-repeat-string
+  node-require-directory node-require-from-string node-resolve
+  node-resolve-cwd node-resolve-from node-restore-cursor node-resumer
+  node-retry node-run-queue node-safe-buffer node-sellside-emitter
+  node-serialize-javascript node-set-blocking node-set-immediate-shim
+  node-shebang-command node-shebang-regex node-shell-quote node-signal-exit
+  node-slash node-slice-ansi node-source-list-map node-source-map
+  node-source-map-support node-spdx-correct node-spdx-exceptions
+  node-spdx-expression-parse node-spdx-license-ids node-sprintf-js node-ssri
+  node-stack-utils node-string-decoder node-strip-bom node-strip-json-comments
+  node-supports-color node-tapable node-terser node-text-table node-through
+  node-time-stamp node-to-fast-properties node-tslib node-type-check
+  node-typedarray node-typedarray-to-buffer node-undici
+  node-unicode-canonical-property-names-ecmascript
+  node-unicode-match-property-value-ecmascript
+  node-unicode-property-aliases-ecmascript node-unique-filename
+  node-unset-value node-uri-js node-util-deprecate node-uuid node-v8flags
+  node-validate-npm-package-license node-wcwidth.js node-webpack-sources
+  node-wordwrap node-wrappy node-write-file-atomic node-xtend node-y18n
+  node-yallist node-yaml
+Use 'apt autoremove' to remove them.
+0 upgraded, 0 newly installed, 0 to remove and 136 not upgraded.
+===== EXIT: 0 =====
+
+===== STEP: 验证检出提交 =====
+SHELL: bash
+COMMAND:
+set -euo pipefail
+actual_sha="$(git rev-parse HEAD)"
+test "$actual_sha" = "$EXPECTED_SHA"
+if [ "$EVENT_NAME" = "pull_request" ]; then
+  git merge-base --is-ancestor "$PR_HEAD_SHA" "$actual_sha"
+fi
+
+===== EXIT: 0 =====
+
+===== STEP: 格式检查 =====
+SHELL: default bash
+COMMAND:
+cargo fmt --check
+===== EXIT: 0 =====
+
+===== STEP: Clippy 检查 =====
+SHELL: default bash
+COMMAND:
+cargo clippy --all-targets --all-features -- -D warnings
+   Compiling rustversion v1.0.23
+   Compiling proc-macro2 v1.0.107
+   Compiling quote v1.0.47
+   Compiling unicode-ident v1.0.27
+    Checking utf8parse v0.2.2
+   Compiling find-msvc-tools v0.1.17
+   Compiling shlex v2.0.1
+   Compiling cc v1.13.0
+    Checking anstyle-parse v1.0.1
+   Compiling constant_time_eq v0.6.2
+    Checking is_terminal_polyfill v1.70.2
+   Compiling serde_core v1.0.230
+    Checking anstyle-query v1.1.6
+   Compiling cpufeatures v0.3.2
+    Checking anstyle v1.0.15
+    Checking colorchoice v1.0.6
+   Compiling zmij v1.0.23
+    Checking anstream v1.0.1
+   Compiling syn v3.0.10
+   Compiling blake3 v1.8.9
+    Checking strsim v0.11.1
+   Compiling heck v0.5.0
+   Compiling serde_json v1.0.157
+    Checking clap_lex v1.1.2
+    Checking clap_builder v4.6.10
+   Compiling clap_derive v4.6.9
+    Checking cfg-if v1.0.5
+    Checking memchr v2.8.4
+    Checking arrayvec v0.7.9
+    Checking itoa v1.0.19
+    Checking clap v4.6.10
+    Checking spacehound v1.0.0 (/data/factory-workspaces/auto-20261222-spacehound-current-test-recovery)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 1m 35s
+===== EXIT: 0 =====
+
+===== STEP: 测试 =====
+SHELL: default bash
+COMMAND:
+cargo test --all --locked
+   Compiling utf8parse v0.2.2
+   Compiling anstyle-parse v1.0.1
+   Compiling anstyle v1.0.15
+   Compiling colorchoice v1.0.6
+   Compiling is_terminal_polyfill v1.70.2
+   Compiling anstyle-query v1.1.6
+   Compiling anstream v1.0.1
+   Compiling clap_lex v1.1.2
+   Compiling strsim v0.11.1
+   Compiling clap_builder v4.6.10
+   Compiling constant_time_eq v0.6.2
+   Compiling cpufeatures v0.3.2
+   Compiling zmij v1.0.23
+   Compiling serde_core v1.0.230
+   Compiling memchr v2.8.4
+   Compiling itoa v1.0.19
+   Compiling arrayvec v0.7.9
+   Compiling cfg-if v1.0.5
+   Compiling blake3 v1.8.9
+   Compiling serde_json v1.0.157
+   Compiling clap v4.6.10
+   Compiling spacehound v1.0.0 (/data/factory-workspaces/auto-20261222-spacehound-current-test-recovery)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 3m 08s
+     Running unittests src/lib.rs (target/debug/build/spacehound/b3aa26341f8a18e0/out/spacehound-b3aa26341f8a18e0)
+
+running 66 tests
+test archive_candidates::tests::filters_boundaries_and_sorts_oldest_first ... ok
+test archive_candidates::tests::manifests_export_chinese_columns_and_escape_paths ... ok
+test directory_usage::tests::ranks_empty_directories_and_ties_by_path ... ok
+test archive_candidates::tests::parses_calendar_and_relative_bounds_with_expected_inclusivity ... ok
+test archive_candidates::tests::rejects_invalid_or_empty_ranges ... ok
+test directory_usage::tests::ranks_cumulative_directories_and_honors_limit ... ok
+test directory_usage::tests::ranking_without_directory_metadata_has_no_rows ... ok
+test directory_usage::tests::exports_chinese_csv_and_markdown_with_escaped_paths ... ok
+test file_age::tests::distribution_includes_every_group_and_uses_exact_day_boundaries ... ok
+test directory_usage::tests::ranks_files_by_size_then_path_and_honors_limit ... ok
+test file_age::tests::filters_by_root_relative_directory_size_dates_bucket_and_sort ... ok
+test directory_usage::tests::summarizes_file_counts_depth_and_sibling_order ... ok
+test file_age::tests::modified_sort_is_descending_with_path_tie_breaker ... ok
+test filetype_map::tests::normalizes_extension_filters_with_optional_dot_and_no_extension_aliases ... ok
+test filetype_usage::tests::extension_csv_includes_scan_root_and_escapes_fields ... ok
+test filetype_usage::tests::csv_has_bom_crlf_all_three_row_kinds_and_escapes_fields ... ok
+test filetype_usage::tests::extension_reports_keep_real_file_paths_sizes_and_deterministic_order ... ok
+test filetype_map::tests::summarizes_nested_files_case_insensitively_and_preserves_compound_extensions ... ok
+test filetype_usage::tests::summarizes_normalized_extensions_by_bytes_with_counts_and_shares ... ok
+test growth_compare::tests::reports_empty_directories_that_appear_or_disappear ... ok
+test growth_compare::tests::incomplete_prefix_suppresses_uncertain_files_and_related_directory_deltas ... ok
+test growth_compare::tests::directory_status_uses_presence_even_when_size_is_zero ... ok
+test filetype_usage::tests::groups_nested_files_into_non_overlapping_directories_and_keeps_root_files_separate ... ok
+test growth_compare::tests::refuses_snapshots_from_different_roots ... ok
+test hardlink_inspect::tests::includes_a_single_target_path_found_under_root ... ok
+test file_age::tests::parses_and_formats_utc_dates_and_csv_escapes_path ... ok
+test hardlink_inspect::tests::does_not_follow_or_report_symbolic_links ... ok
+test large_file_review::manifest_tests::markdown_manifest_preserves_path_and_byte_size_and_escapes_cells ... ok
+test large_file_review::tests::allocated_size_sort_is_descending_with_path_tiebreaker ... ok
+test open_deleted::tests::descriptors_for_the_same_file_are_grouped_and_counted_once ... ok
+test hardlink_inspect::tests::inspects_one_path_inside_root_for_a_target_outside_root ... ok
+test scan_report::tests::exports_include_applied_excluded_directories ... ok
+test hardlink_inspect::tests::groups_same_file_paths_and_reports_size_and_system_link_count ... ok
+test open_deleted::tests::linked_file_named_deleted_is_not_reported_as_deleted ... ok
+test scan_report::tests::exports_escape_paths_and_include_duplicate_details ... ok
+test growth_compare::tests::reports_sorted_growth_new_removed_and_resized_files ... ok
+test hardlink_inspect::tests::rejects_a_symbolic_link_as_target ... ok
+test scan_report::tests::filter_files_combines_category_extension_directory_and_minimum_size ... ok
+test hardlink_inspect::tests::rejects_a_file_as_scan_root ... ok
+test scan_report::tests::file_views_sort_by_directory_extension_and_size ... ok
+test scan_report::tests::filter_files_matches_path_fragments_case_insensitively ... ok
+test scan_report::tests::filtered_files_csv_quotes_paths_and_includes_required_columns ... ok
+test scan_report::tests::saved_json_formats_report_summary_in_chinese ... ok
+test snapshots::tests::reads_v2_snapshots_without_per_file_modification_times ... ok
+test scan_report::tests::saved_json_warns_about_incomplete_directories ... ok
+test scan_report::tests::saved_json_sorts_directory_and_type_summaries_by_size ... ok
+test snapshots::tests::reads_v3_snapshots_without_allocated_sizes ... ok
+test snapshots::tests::saving_duplicate_file_paths_is_rejected_before_writing ... ok
+test stale_large_files::tests::filters_inclusive_size_and_strict_age_cutoffs_and_sorts_by_allocated_size ... ok
+test stale_large_files::tests::zero_age_uses_now_and_unrepresentable_age_does_not_panic ... ok
+test tests::allocated_directory_totals_deduplicate_hard_links_per_subtree ... ok
+test tests::equal_hash_candidates_are_partitioned_by_exact_content ... ok
+test tests::empty_files_with_equal_contents_form_a_duplicate_group ... ok
+test tests::excluded_directories_are_normalized_deduplicated_and_pruned ... ok
+test tests::duplicate_groups_sort_by_reclaimable_bytes_then_size_and_path ... ok
+test tests::hard_links_are_not_counted_as_reclaimable_bytes ... ok
+test web::tests::directory_change_links_only_directories_in_the_current_scan ... ok
+test web::tests::json_and_html_are_escaped ... ok
+test web::tests::snapshot_directory_comparison_excludes_incomplete_paths_and_ancestors ... ok
+test web::tests::snapshot_directory_comparison_reports_added_removed_and_unchanged_sizes ... ok
+test tests::outside_hard_links_are_not_counted_as_reclaimable_bytes ... ok
+test tests::scan_scope_rejects_root_file_and_outside_exclusions ... ok
+test tests::scans_real_files_and_finds_content_duplicates ... ok
+test snapshots::tests::snapshot_round_trip_preserves_root_paths_sizes_and_directories ... ok
+test snapshots::tests::named_snapshot_can_be_listed_and_deleted ... ok
+test snapshots::tests::saving_snapshot_does_not_replace_an_existing_file ... ok
+
+test result: ok. 66 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.27s
+
+     Running unittests src/main.rs (target/debug/build/spacehound/4762f7af4032e6ef/out/spacehound-4762f7af4032e6ef)
+
+running 2 tests
+test tests::allocated_sort_uses_cached_size_then_path_and_puts_unknown_last ... ok
+test tests::json_snapshot_round_trip_preserves_allocated_size_and_reads_legacy_files ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/directory_compare_smoke.rs (target/debug/build/spacehound/45b484e577642d29/out/directory_compare_smoke-45b484e577642d29)
+
+running 4 tests
+test canonicalizes_root_symlinks_and_ignores_child_symlinks ... ok
+test unreadable_subtrees_are_reported_without_false_changes ... ok
+test compares_directories_and_exports_relative_json_without_mutating_fixtures ... ok
+test replacing_an_external_hard_link_does_not_modify_source_files ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests/directory_usage_cli_smoke.rs (target/debug/build/spacehound/de95d5e627a30068/out/directory_usage_cli_smoke-de95d5e627a30068)
+
+running 5 tests
+test cleaning_manifest_exports_separate_directory_and_file_rankings ... ok
+test empty_scan_feedback_does_not_pollute_csv_stdout ... ok
+test zero_rank_limit_feedback_does_not_pollute_csv_stdout ... ok
+test cleaning_manifest_must_be_written_outside_scan_root ... ok
+test cleaning_manifest_markdown_escapes_paths_and_zero_limit_has_header_only ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+     Running tests/duplicates_smoke.rs (target/debug/build/spacehound/abeb53ec4bc39446/out/duplicates_smoke-abeb53ec4bc39446)
+
+running 1 test
+test duplicates_command_reports_content_and_hardlink_reclaimable_space ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+     Running tests/empty_folder_finder_smoke.rs (target/debug/build/spacehound/e0b623a1dcb85f35/out/empty_folder_finder_smoke-e0b623a1dcb85f35)
+
+running 1 test
+test empty_folders_finds_exports_and_interactively_deletes_only_confirmed_directories ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.07s
+
+     Running tests/file_age_smoke.rs (target/debug/build/spacehound/7c185982aed6a938/out/file_age_smoke-7c185982aed6a938)
+
+running 2 tests
+test web_file_age_filters_groups_and_csv_share_the_same_result ... ok
+test cli_reports_all_age_buckets_filters_sorts_and_exports_csv ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.21s
+
+     Running tests/filetype_map_smoke.rs (target/debug/build/spacehound/fe4792b39c7924bc/out/filetype_map_smoke-fe4792b39c7924bc)
+
+running 1 test
+test scan_and_web_report_file_type_space_from_the_same_file_set ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.12s
+
+     Running tests/folder_treemap_smoke.rs (target/debug/build/spacehound/6381dd3b4ed77ddd/out/folder_treemap_smoke-6381dd3b4ed77ddd)
+
+running 1 test
+test treemap_command_and_embedded_web_show_size_sorted_folder_tree ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.07s
+
+     Running tests/growth_compare_smoke.rs (target/debug/build/spacehound/2788d90125ae45d8/out/growth_compare_smoke-2788d90125ae45d8)
+
+running 3 tests
+test named_snapshot_comparison_reports_empty_directory_additions_and_deletions ... ok
+test named_scans_can_be_selected_and_compared_from_the_cli ... ok
+test snapshots_compare_exact_growth_resize_and_deletion_and_reject_different_roots ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.16s
+
+     Running tests/hardlink_cli_smoke.rs (target/debug/build/spacehound/ef670d04c72393e8/out/hardlink_cli_smoke-ef670d04c72393e8)
+
+running 1 test
+test links_command_reports_scope_and_surviving_paths_without_promising_space_savings ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s
+
+     Running tests/large_file_review_smoke.rs (target/debug/build/spacehound/3b1cbfab578ae6ba/out/large_file_review_smoke-3b1cbfab578ae6ba)
+
+running 2 tests
+test cli_filters_and_exports_a_manifest_while_web_displays_selectable_large_files ... ok
+test allocated_sort_displays_metadata_and_orders_sparse_files_by_allocated_size ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.28s
+
+     Running tests/largest_files_limit_smoke.rs (target/debug/build/spacehound/75070007051e6f0d/out/largest_files_limit_smoke-75070007051e6f0d)
+
+running 1 test
+test large_files_supports_size_and_directory_ordering_with_limits_and_csv ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.07s
+
+     Running tests/scan_cli_smoke.rs (target/debug/build/spacehound/7c2a1e4107154382/out/scan_cli_smoke-7c2a1e4107154382)
+
+running 7 tests
+test scan_command_exports_csv_report_and_sorts_files_by_size ... ok
+test scan_command_reports_files_sizes_directories_and_empty_folders ... ok
+test scan_command_summarizes_duplicate_groups_and_reclaimable_space ... ok
+test scan_command_output_remains_a_snapshot_without_report_options ... ok
+test scan_command_exports_full_json_report_when_report_options_are_present ... ok
+test scan_command_exports_modified_candidates_without_changing_files ... ok
+test scan_command_filters_files_exports_csv_and_reports_no_matches ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.10s
+
+     Running tests/web_smoke.rs (target/debug/build/spacehound/3ec678e761bfaa5a/out/web_smoke-3ec678e761bfaa5a)
+
+running 8 tests
+test archive_candidate_page_and_exports_preserve_time_filters_without_mutating_files ... ok
+test combined_file_filters_match_page_and_csv_without_mutating_files ... ok
+test directory_usage_empty_scan_has_chinese_feedback ... ok
+test file_type_page_and_csv_exports_share_filters_and_full_file_details ... ok
+test named_snapshot_added_file_in_removed_directory_has_no_treemap_link ... ok
+test real_web_server_renders_duplicate_paths_and_downloads_csv ... ok
+test directory_usage_page_and_exports_use_live_scan_results ... ok
+test hardlink_detail_warns_when_a_root_subdirectory_cannot_be_read ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.40s
+
+   Doc-tests spacehound
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+===== EXIT: 0 =====
+
+===== STEP: 构建 =====
+SHELL: default bash
+COMMAND:
+cargo build --locked --bin spacehound
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.21s
+===== EXIT: 0 =====
+
+===== STEP: release 目录扫描回放 =====
+SHELL: default bash
+COMMAND:
+cargo build --release --locked
+python3 scripts/smoke_scan_ci_recovery.py
+
+   Compiling proc-macro2 v1.0.107
+   Compiling rustversion v1.0.23
+   Compiling unicode-ident v1.0.27
+   Compiling quote v1.0.47
+   Compiling utf8parse v0.2.2
+   Compiling shlex v2.0.1
+   Compiling find-msvc-tools v0.1.17
+   Compiling cc v1.13.0
+   Compiling anstyle-parse v1.0.1
+   Compiling constant_time_eq v0.6.2
+   Compiling serde_core v1.0.230
+   Compiling is_terminal_polyfill v1.70.2
+   Compiling anstyle v1.0.15
+   Compiling colorchoice v1.0.6
+   Compiling zmij v1.0.23
+   Compiling anstyle-query v1.1.6
+   Compiling cpufeatures v0.3.2
+   Compiling anstream v1.0.1
+   Compiling syn v3.0.10
+   Compiling blake3 v1.8.9
+   Compiling heck v0.5.0
+   Compiling serde_json v1.0.157
+   Compiling strsim v0.11.1
+   Compiling clap_lex v1.1.2
+   Compiling clap_builder v4.6.10
+   Compiling clap_derive v4.6.9
+   Compiling cfg-if v1.0.5
+   Compiling memchr v2.8.4
+   Compiling arrayvec v0.7.9
+   Compiling itoa v1.0.19
+   Compiling clap v4.6.10
+   Compiling spacehound v1.0.0 (/data/factory-workspaces/auto-20261222-spacehound-current-test-recovery)
+    Finished `release` profile [optimized] target(s) in 5m 58s
+执行：cargo metadata --no-deps --format-version 1 --locked
+执行：/data/factory-workspaces/auto-20261222-spacehound-current-test-recovery/target/release/spacehound scan --path '/data/factory-tmp/auto-20261222-spacehound-current-test-recovery/spacehound-scan-ci-recovery-rebgtq92/扫描 样例' --files --output '/data/factory-tmp/auto-20261222-spacehound-current-test-recovery/spacehound-scan-ci-recovery-rebgtq92/扫描 快照.json'
+Spacehound 扫描结果：/data/factory-tmp/auto-20261222-spacehound-current-test-recovery/spacehound-scan-ci-recovery-rebgtq92/扫描 样例
+总占用 295 B · 3 个文件 · 4 个目录
+
+目录占用排行：
+       295 B  /data/factory-tmp/auto-20261222-spacehound-current-test-recovery/spacehound-scan-ci-recovery-rebgtq92/扫描 样例
+       288 B  /data/factory-tmp/auto-20261222-spacehound-current-test-recovery/spacehound-scan-ci-recovery-rebgtq92/扫描 样例/中文 资料
+       257 B  /data/factory-tmp/auto-20261222-spacehound-current-test-recovery/spacehound-scan-ci-recovery-rebgtq92/扫描 样例/中文 资料/二级 子目录
+         0 B  /data/factory-tmp/auto-20261222-spacehound-current-test-recovery/spacehound-scan-ci-recovery-rebgtq92/扫描 样例/空 目录
+
+目录实际分配空间排行（子树内按文件身份去重；不代表删除后可释放空间）：
+    12.0 KiB  /data/factory-tmp/auto-20261222-spacehound-current-test-recovery/spacehound-scan-ci-recovery-rebgtq92/扫描 样例
+     8.0 KiB  /data/factory-tmp/auto-20261222-spacehound-current-test-recovery/spacehound-scan-ci-recovery-rebgtq92/扫描 样例/中文 资料
+     4.0 KiB  /data/factory-tmp/auto-20261222-spacehound-current-test-recovery/spacehound-scan-ci-recovery-rebgtq92/扫描 样例/中文 资料/二级 子目录
+         0 B  /data/factory-tmp/auto-20261222-spacehound-current-test-recovery/spacehound-scan-ci-recovery-rebgtq92/扫描 样例/空 目录
+
+硬链接共享占用（按文件身份识别）：
+  （本次扫描范围内未发现包含多个路径的硬链接组）
+  删除其中一个路径通常不会释放共享数据块；本报告不预测可回收空间，也不会删除文件。
+
+大文件排行：
+       257 B  /data/factory-tmp/auto-20261222-spacehound-current-test-recovery/spacehound-scan-ci-recovery-rebgtq92/扫描 样例/中文 资料/二级 子目录/深层 文件.bin
+        31 B  /data/factory-tmp/auto-20261222-spacehound-current-test-recovery/spacehound-scan-ci-recovery-rebgtq92/扫描 样例/中文 资料/中文 数据.bin
+         7 B  /data/factory-tmp/auto-20261222-spacehound-current-test-recovery/spacehound-scan-ci-recovery-rebgtq92/扫描 样例/根 文件.txt
+
+文件类型汇总（按占用从高到低）：
+  其他          3 个文件       295 B  100.0%
+    .bin                2 个文件       288 B   97.6%
+    .txt                1 个文件         7 B    2.4%
+  视频          0 个文件         0 B    0.0%
+  图片          0 个文件         0 B    0.0%
+  音频          0 个文件         0 B    0.0%
+  压缩包         0 个文件         0 B    0.0%
+
+重复文件：0 组，可释放空间 0 B
+
+按扩展名文件清单：
+组内按文件大小从高到低排序，占比以扫描总占用为基数。
+
+.bin  2 个文件  288 B（288 字节）  97.63%
+         257 B（257 字节）  /data/factory-tmp/auto-20261222-spacehound-current-test-recovery/spacehound-scan-ci-recovery-rebgtq92/扫描 样例/中文 资料/二级 子目录/深层 文件.bin
+           31 B（31 字节）  /data/factory-tmp/auto-20261222-spacehound-current-test-recovery/spacehound-scan-ci-recovery-rebgtq92/扫描 样例/中文 资料/中文 数据.bin
+
+.txt  1 个文件  7 B（7 字节）  2.37%
+             7 B（7 字节）  /data/factory-tmp/auto-20261222-spacehound-current-test-recovery/spacehound-scan-ci-recovery-rebgtq92/扫描 样例/根 文件.txt
+
+快照已保存：/data/factory-tmp/auto-20261222-spacehound-current-test-recovery/spacehound-scan-ci-recovery-rebgtq92/扫描 快照.json
+
+空目录：
+  找到 1 个：
+  /data/factory-tmp/auto-20261222-spacehound-current-test-recovery/spacehound-scan-ci-recovery-rebgtq92/扫描 样例/空 目录
+执行：/data/factory-workspaces/auto-20261222-spacehound-current-test-recovery/target/release/spacehound scan --path '/data/factory-tmp/auto-20261222-spacehound-current-test-recovery/spacehound-scan-ci-recovery-rebgtq92/扫描 样例' --group-by directory
+通过：release 扫描的逻辑总量为 295 字节，3 个文件、4 个目录
+通过：中文及空格路径、文件大小、父目录归属和目录递归占用正确
+通过：空目录完整保留，JSON 快照位于扫描根目录之外
+通过：扫描前后源文件内容、大小、mtime 和目录项均未改变
+===== EXIT: 0 =====
+
+===== STEP: 当前扫描恢复冒烟验证 =====
+SHELL: default bash
+COMMAND:
+python3 scripts/smoke_spacehound_current_scan_recovery.py
+验证证据目录：/data/factory-workspaces/auto-20261222-spacehound-current-test-recovery/artifacts/ci-2026-12-22/current-scan
+    Finished `release` profile [optimized] target(s) in 0.50s
+真实 CLI 命令：/data/factory-workspaces/auto-20261222-spacehound-current-test-recovery/target/release/spacehound scan --path /data/factory-tmp/auto-20261222-spacehound-current-test-recovery/spacehound-current-scan-fixture-x_3reqw2/扫描 样例 --files
+Spacehound 扫描结果：/data/factory-tmp/auto-20261222-spacehound-current-test-recovery/spacehound-current-scan-fixture-x_3reqw2/扫描 样例
+总占用 295 B · 3 个文件 · 4 个目录
+
+目录占用排行：
+       295 B  /data/factory-tmp/auto-20261222-spacehound-current-test-recovery/spacehound-current-scan-fixture-x_3reqw2/扫描 样例
+       288 B  /data/factory-tmp/auto-20261222-spacehound-current-test-recovery/spacehound-current-scan-fixture-x_3reqw2/扫描 样例/中文 资料
+       257 B  /data/factory-tmp/auto-20261222-spacehound-current-test-recovery/spacehound-current-scan-fixture-x_3reqw2/扫描 样例/中文 资料/二级 子目录
+         0 B  /data/factory-tmp/auto-20261222-spacehound-current-test-recovery/spacehound-current-scan-fixture-x_3reqw2/扫描 样例/空 目录
+
+目录实际分配空间排行（子树内按文件身份去重；不代表删除后可释放空间）：
+    12.0 KiB  /data/factory-tmp/auto-20261222-spacehound-current-test-recovery/spacehound-current-scan-fixture-x_3reqw2/扫描 样例
+     8.0 KiB  /data/factory-tmp/auto-20261222-spacehound-current-test-recovery/spacehound-current-scan-fixture-x_3reqw2/扫描 样例/中文 资料
+     4.0 KiB  /data/factory-tmp/auto-20261222-spacehound-current-test-recovery/spacehound-current-scan-fixture-x_3reqw2/扫描 样例/中文 资料/二级 子目录
+         0 B  /data/factory-tmp/auto-20261222-spacehound-current-test-recovery/spacehound-current-scan-fixture-x_3reqw2/扫描 样例/空 目录
+
+硬链接共享占用（按文件身份识别）：
+  （本次扫描范围内未发现包含多个路径的硬链接组）
+  删除其中一个路径通常不会释放共享数据块；本报告不预测可回收空间，也不会删除文件。
+
+大文件排行：
+       257 B  /data/factory-tmp/auto-20261222-spacehound-current-test-recovery/spacehound-current-scan-fixture-x_3reqw2/扫描 样例/中文 资料/二级 子目录/深层 文件.bin
+        31 B  /data/factory-tmp/auto-20261222-spacehound-current-test-recovery/spacehound-current-scan-fixture-x_3reqw2/扫描 样例/中文 资料/中文 数据.bin
+         7 B  /data/factory-tmp/auto-20261222-spacehound-current-test-recovery/spacehound-current-scan-fixture-x_3reqw2/扫描 样例/根 文件.txt
+
+文件类型汇总（按占用从高到低）：
+  其他          3 个文件       295 B  100.0%
+    .bin                2 个文件       288 B   97.6%
+    .txt                1 个文件         7 B    2.4%
+  视频          0 个文件         0 B    0.0%
+  图片          0 个文件         0 B    0.0%
+  音频          0 个文件         0 B    0.0%
+  压缩包         0 个文件         0 B    0.0%
+
+重复文件：0 组，可释放空间 0 B
+
+按扩展名文件清单：
+组内按文件大小从高到低排序，占比以扫描总占用为基数。
+
+.bin  2 个文件  288 B（288 字节）  97.63%
+         257 B（257 字节）  /data/factory-tmp/auto-20261222-spacehound-current-test-recovery/spacehound-current-scan-fixture-x_3reqw2/扫描 样例/中文 资料/二级 子目录/深层 文件.bin
+           31 B（31 字节）  /data/factory-tmp/auto-20261222-spacehound-current-test-recovery/spacehound-current-scan-fixture-x_3reqw2/扫描 样例/中文 资料/中文 数据.bin
+
+.txt  1 个文件  7 B（7 字节）  2.37%
+             7 B（7 字节）  /data/factory-tmp/auto-20261222-spacehound-current-test-recovery/spacehound-current-scan-fixture-x_3reqw2/扫描 样例/根 文件.txt
+
+空目录：
+  找到 1 个：
+  /data/factory-tmp/auto-20261222-spacehound-current-test-recovery/spacehound-current-scan-fixture-x_3reqw2/扫描 样例/空 目录
+网页核对通过：3 个文件、逻辑总占用 295 B；截图：/data/factory-workspaces/auto-20261222-spacehound-current-test-recovery/artifacts/ci-2026-12-22/current-scan/scan-results.png
+通过：临时目录扫描的 CLI 和网页文件列表、逻辑占用结果一致。
+===== EXIT: 0 =====
+
+===== STEP: 已保存扫描报告端到端实跑 =====
+SHELL: default bash
+COMMAND:
+bash scripts/smoke_scan_report.sh --binary target/debug/spacehound
+扫描报告
+根目录：/data/factory-tmp/auto-20261222-spacehound-current-test-recovery/spacehound-scan-report.XSZG5c/扫描目录
+总计：3 个文件，2 个目录，逻辑占用 97 B（97 字节）
+
+目录占用排行：
+  /data/factory-tmp/auto-20261222-spacehound-current-test-recovery/spacehound-scan-report.XSZG5c/扫描目录：97 B（97 字节）；实际分配 12.0 KiB（12288 字节）
+  /data/factory-tmp/auto-20261222-spacehound-current-test-recovery/spacehound-scan-report.XSZG5c/扫描目录/資料：97 B（97 字节）；实际分配 12.0 KiB（12288 字节）
+
+文件类型汇总（按占用从高到低）：
+  .bin：1 个文件，47 B（47 字节）
+  .md：1 个文件，31 B（31 字节）
+  .txt：1 个文件，19 B（19 字节）
+
+大文件排行：
+  /data/factory-tmp/auto-20261222-spacehound-current-test-recovery/spacehound-scan-report.XSZG5c/扫描目录/資料/最大.bin：47 B（47 字节）
+  /data/factory-tmp/auto-20261222-spacehound-current-test-recovery/spacehound-scan-report.XSZG5c/扫描目录/資料/読書.md：31 B（31 字节）
+  /data/factory-tmp/auto-20261222-spacehound-current-test-recovery/spacehound-scan-report.XSZG5c/扫描目录/資料/便箋.txt：19 B（19 字节）
+PASS: scan --save-report and report show directory, type, and largest-file summaries
+===== EXIT: 0 =====
+
+===== STEP: 全量扫描报告冒烟验证 =====
+SHELL: default bash
+COMMAND:
+python3 scripts/smoke_scan_report.py --binary target/debug/spacehound
+PASS: CLI JSON and CSV contain complete Chinese-path scan reports
+PASS: JSON/CSV preserve directory, type, largest-file, and duplicate details
+PASS: real web HTTP page displays report controls and duplicate paths
+PASS: real web HTTP report JSON and CSV exports match the CLI data
+PASS: scanning and exporting preserve every source-file hash and mtime
+===== EXIT: 0 =====
+
+===== STEP: 快照比较 Python 冒烟验证 =====
+SHELL: default bash
+COMMAND:
+python3 scripts/smoke_snapshot_compare.py --binary target/debug/spacehound
+PASS: 两次真实扫描正确比较新增、删除和大小变化
+PASS: CSV 变化清单字段、路径和按变化量排序正确
+===== EXIT: 0 =====
+
+===== STEP: 重复文件 Python 冒烟验证 =====
+SHELL: default bash
+COMMAND:
+python3 scripts/smoke_duplicate_files.py
+[通过] 相同内容文件被归为 1 组，2.0 MiB 可释放空间已报告
+[通过] 同大小但内容不同的文件未被列入重复组
+[通过] CSV 输出路径、大小字段和文件路径均正确
+[通过] 扫描未修改或删除任何夹具文件
+===== EXIT: 0 =====
+
+===== STEP: 重复文件 CLI 与网页报告实跑 =====
+SHELL: default bash
+COMMAND:
+bash scripts/smoke_duplicate_files.sh --binary target/debug/spacehound
+PASS: CLI 与网页均将相同内容文件列为 1 组，并排除不同内容文件
+PASS: CLI 和网页 CSV 报告均包含正确的文件数、大小与可释放空间
+PASS: 网页 Markdown 报告包含重复文件路径和空间统计
+PASS: 扫描前后夹具文件内容和元数据一致
+===== EXIT: 0 =====
+
+===== STEP: 目录比较 Python 冒烟验证 =====
+SHELL: default bash
+COMMAND:
+python3 scripts/smoke_directory_compare.py --binary target/debug/spacehound
+COMMAND: /data/factory-workspaces/auto-20261222-spacehound-current-test-recovery/target/debug/spacehound compare-dirs /data/factory-tmp/auto-20261222-spacehound-current-test-recovery/spacehound-directory-left-vmebpml5 /data/factory-tmp/auto-20261222-spacehound-current-test-recovery/spacehound-directory-right-mb1leo4p --format json --output /data/factory-tmp/auto-20261222-spacehound-current-test-recovery/spacehound-directory-report-343983-14d06b688b954b12b9b8d56f48777027.json
+RESULT: 目录比较结果已写入：/data/factory-tmp/auto-20261222-spacehound-current-test-recovery/spacehound-directory-report-343983-14d06b688b954b12b9b8d56f48777027.json
+PASS: JSON export reports added=added.txt, content_changed=content.txt, metadata_only=metadata.txt, removed=removed.txt
+PASS: both source trees retain identical contents and stat metadata
+===== EXIT: 0 =====
+
+===== STEP: 硬链接共享占用实跑 =====
+SHELL: default bash
+COMMAND:
+bash scripts/smoke_hardlink_accounting.sh
+PASS: scan deduplicates allocated bytes by file identity (8192 bytes)
+PASS: duplicates groups the two hard links and independent copy together
+PASS: links scopes paths and reports one out-of-scope system link
+PASS: links explicitly reports one unlocated link for a one-path scan scope
+PASS: web reports shared allocation once (4096 bytes) and in-scope paths only
+PASS: original source remains unchanged
+===== EXIT: 0 =====
+
+===== STEP: 已删除文件描述符实跑 =====
+SHELL: default bash
+COMMAND:
+bash scripts/smoke_open_deleted_files.sh
+$ CARGO_TARGET_DIR=/data/factory-tmp/auto-20261222-spacehound-current-test-recovery/spacehound-open-deleted.ygXe23/cargo-target cargo build --locked --bin spacehound
+   Compiling rustversion v1.0.23
+   Compiling proc-macro2 v1.0.107
+   Compiling unicode-ident v1.0.27
+   Compiling quote v1.0.47
+   Compiling shlex v2.0.1
+   Compiling utf8parse v0.2.2
+   Compiling find-msvc-tools v0.1.17
+   Compiling cc v1.13.0
+   Compiling anstyle-parse v1.0.1
+   Compiling constant_time_eq v0.6.2
+   Compiling zmij v1.0.23
+   Compiling serde_core v1.0.230
+   Compiling anstyle v1.0.15
+   Compiling anstyle-query v1.1.6
+   Compiling colorchoice v1.0.6
+   Compiling is_terminal_polyfill v1.70.2
+   Compiling cpufeatures v0.3.2
+   Compiling anstream v1.0.1
+   Compiling syn v3.0.10
+   Compiling blake3 v1.8.9
+   Compiling serde_json v1.0.157
+   Compiling clap_lex v1.1.2
+   Compiling heck v0.5.0
+   Compiling strsim v0.11.1
+   Compiling clap_builder v4.6.10
+   Compiling clap_derive v4.6.9
+   Compiling cfg-if v1.0.5
+   Compiling itoa v1.0.19
+   Compiling arrayvec v0.7.9
+   Compiling memchr v2.8.4
+   Compiling clap v4.6.10
+   Compiling spacehound v1.0.0 (/data/factory-workspaces/auto-20261222-spacehound-current-test-recovery)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 3m 46s
+退出码：0
+$ /data/factory-tmp/auto-20261222-spacehound-current-test-recovery/spacehound-open-deleted.ygXe23/cargo-target/debug/spacehound open-deleted --path /data/factory-tmp/auto-20261222-spacehound-current-test-recovery/spacehound-open-deleted.ygXe23
+检查文件系统路径：/data/factory-tmp/auto-20261222-spacehound-current-test-recovery/spacehound-open-deleted.ygXe23
+只读扫描 Linux 进程文件描述符；按设备号与 inode 合并同一文件对象。
+范围限制：仅显示当前权限可观察到的进程，结果可能不完整。没有结果不代表磁盘空间已完全释放或文件系统状态正常。
+发现 20 个已删除普通文件对象；逻辑大小合计 4.5 MiB（4758548 字节），实际分配空间合计 4.2 MiB（4386816 字节）。
+10. 原路径：/data/factory-tmp/auto-20261222-spacehound-current-test-recovery/spacehound-open-deleted.ygXe23/held-open.bin
+   逻辑大小：1.0 MiB（1048576 字节）
+   实际分配空间：1.0 MiB（1048576 字节）
+   持有进程：
+     PID 376053（bash） · 文件描述符：3, 4
+
+排查建议：核对原路径、PID 对应应用及日志轮转或文件替换配置；确认业务影响后，通过应用或服务自身支持的方式让进程关闭该文件，再重新查询。本命令不会关闭文件、结束进程或修改文件。
+退出码：0
+$ /data/factory-tmp/auto-20261222-spacehound-current-test-recovery/spacehound-open-deleted.ygXe23/cargo-target/debug/spacehound open-deleted --path /data/factory-tmp/auto-20261222-spacehound-current-test-recovery/spacehound-open-deleted.ygXe23
+检查文件系统路径：/data/factory-tmp/auto-20261222-spacehound-current-test-recovery/spacehound-open-deleted.ygXe23
+只读扫描 Linux 进程文件描述符；按设备号与 inode 合并同一文件对象。
+范围限制：仅显示当前权限可观察到的进程，结果可能不完整。没有结果不代表磁盘空间已完全释放或文件系统状态正常。
+发现 19 个已删除普通文件对象；逻辑大小合计 3.5 MiB（3709972 字节），实际分配空间合计 3.2 MiB（3338240 字节）。
+排查建议：核对原路径、PID 对应应用及日志轮转或文件替换配置；确认业务影响后，通过应用或服务自身支持的方式让进程关闭该文件，再重新查询。本命令不会关闭文件、结束进程或修改文件。
+退出码：0
+PASS：真实子进程的两个文件描述符合并为一个文件对象，逻辑大小与分配空间匹配；进程退出后目标文件不再出现。
+===== EXIT: 0 =====
+
+===== STEP: 临时目录磁盘扫描实跑 =====
+SHELL: bash
+COMMAND:
+set -euo pipefail
+tmp="$(mktemp -d)"
+trap 'rm -rf "$tmp"' EXIT
+mkdir -p "$tmp/资料"
+printf 'small-file' > "$tmp/readme.txt"
+printf 'large-file-for-scan-smoke' > "$tmp/资料/large.bin"
+output="$(cargo run --locked --quiet -- scan --path "$tmp")"
+printf '%s\n' "$output"
+grep -Fxq '总占用 35 B · 2 个文件 · 2 个目录' <<<"$output"
+grep -Fxq "$(printf '  %10s  %s' '25 B' "$tmp/资料")" <<<"$output"
+grep -Fxq "$(printf '  %10s  %s' '25 B' "$tmp/资料/large.bin")" <<<"$output"
+
+Spacehound 扫描结果：/data/factory-tmp/auto-20261222-spacehound-current-test-recovery/tmp.xwWMNmbGDl
+总占用 35 B · 2 个文件 · 2 个目录
+
+目录占用排行：
+        35 B  /data/factory-tmp/auto-20261222-spacehound-current-test-recovery/tmp.xwWMNmbGDl
+        25 B  /data/factory-tmp/auto-20261222-spacehound-current-test-recovery/tmp.xwWMNmbGDl/资料
+
+目录实际分配空间排行（子树内按文件身份去重；不代表删除后可释放空间）：
+     8.0 KiB  /data/factory-tmp/auto-20261222-spacehound-current-test-recovery/tmp.xwWMNmbGDl
+     4.0 KiB  /data/factory-tmp/auto-20261222-spacehound-current-test-recovery/tmp.xwWMNmbGDl/资料
+
+硬链接共享占用（按文件身份识别）：
+  （本次扫描范围内未发现包含多个路径的硬链接组）
+  删除其中一个路径通常不会释放共享数据块；本报告不预测可回收空间，也不会删除文件。
+
+大文件排行：
+        25 B  /data/factory-tmp/auto-20261222-spacehound-current-test-recovery/tmp.xwWMNmbGDl/资料/large.bin
+        10 B  /data/factory-tmp/auto-20261222-spacehound-current-test-recovery/tmp.xwWMNmbGDl/readme.txt
+
+文件类型汇总（按占用从高到低）：
+  其他          2 个文件        35 B  100.0%
+    .bin                1 个文件        25 B   71.4%
+    .txt                1 个文件        10 B   28.6%
+  视频          0 个文件         0 B    0.0%
+  图片          0 个文件         0 B    0.0%
+  音频          0 个文件         0 B    0.0%
+  压缩包         0 个文件         0 B    0.0%
+
+使用 `spacehound scan <路径> --files` 查看全部文件清单，或使用 `spacehound types <路径> --extension .jpg` 查看指定扩展名。
+
+重复文件：0 组，可释放空间 0 B
+
+空目录：
+  （没有找到空目录）
+===== EXIT: 0 =====
+
+===== STEP: 临时目录扫描脚本实跑 =====
+SHELL: default bash
+COMMAND:
+bash scripts/smoke_scan.sh
+Spacehound 扫描结果：/data/factory-tmp/auto-20261222-spacehound-current-test-recovery/spacehound-scan.eZHBLr/scan
+总占用 35 B · 2 个文件 · 2 个目录
+
+目录占用排行：
+        35 B  /data/factory-tmp/auto-20261222-spacehound-current-test-recovery/spacehound-scan.eZHBLr/scan
+        25 B  /data/factory-tmp/auto-20261222-spacehound-current-test-recovery/spacehound-scan.eZHBLr/scan/资料
+
+目录实际分配空间排行（子树内按文件身份去重；不代表删除后可释放空间）：
+     8.0 KiB  /data/factory-tmp/auto-20261222-spacehound-current-test-recovery/spacehound-scan.eZHBLr/scan
+     4.0 KiB  /data/factory-tmp/auto-20261222-spacehound-current-test-recovery/spacehound-scan.eZHBLr/scan/资料
+
+硬链接共享占用（按文件身份识别）：
+  （本次扫描范围内未发现包含多个路径的硬链接组）
+  删除其中一个路径通常不会释放共享数据块；本报告不预测可回收空间，也不会删除文件。
+
+大文件排行：
+        25 B  /data/factory-tmp/auto-20261222-spacehound-current-test-recovery/spacehound-scan.eZHBLr/scan/资料/已知大小.bin
+        10 B  /data/factory-tmp/auto-20261222-spacehound-current-test-recovery/spacehound-scan.eZHBLr/scan/说明.txt
+
+文件类型汇总（按占用从高到低）：
+  其他          2 个文件        35 B  100.0%
+    .bin                1 个文件        25 B   71.4%
+    .txt                1 个文件        10 B   28.6%
+  视频          0 个文件         0 B    0.0%
+  图片          0 个文件         0 B    0.0%
+  音频          0 个文件         0 B    0.0%
+  压缩包         0 个文件         0 B    0.0%
+
+使用 `spacehound scan <路径> --files` 查看全部文件清单，或使用 `spacehound types <路径> --extension .jpg` 查看指定扩展名。
+
+重复文件：0 组，可释放空间 0 B
+
+快照已保存：/data/factory-tmp/auto-20261222-spacehound-current-test-recovery/spacehound-scan.eZHBLr/扫描快照.json
+
+空目录：
+  （没有找到空目录）
+通过：scan --path 正确报告临时样例的总量和目录排行
+通过：scan --path 正确报告每个样例文件的路径和大小
+通过：JSON 快照保存在扫描目录之外，且包含样例路径和大小
+通过：scan --path 未改变样例文件内容和修改时间
+===== EXIT: 0 =====
+
+===== STEP: 扫描排除与范围预览实跑 =====
+SHELL: default bash
+COMMAND:
+bash scripts/smoke_scan_exclusions.sh --binary target/debug/spacehound
+扫描范围根目录：/data/factory-tmp/auto-20261222-spacehound-current-test-recovery/spacehound-scan-exclusions.eZGgaY/scan
+实际规范化排除目录：
+  /data/factory-tmp/auto-20261222-spacehound-current-test-recovery/spacehound-scan-exclusions.eZGgaY/scan/ignored
+PASS: default scan includes excluded-tree files and directories
+PASS: excluded scan omits the excluded tree from its snapshot
+PASS: scope preview shows the normalized exclusion
+PASS: ordinary scan stdout shows the normalized applied exclusion
+PASS: report stdout lists the normalized exclusion in JSON
+PASS: excluded files still exist with unchanged SHA-256 hashes
+===== EXIT: 0 =====
+
+===== STEP: 扫描筛选与 CSV 导出实跑 =====
+SHELL: default bash
+COMMAND:
+bash scripts/smoke_scan_filter_csv.sh
+PASS: scan filters by file type, extension, directory, and minimum bytes
+PASS: filtered CSV exports preserve paths, sizes, modification times, and types
+PASS: a no-match scan prints a clear message
+===== EXIT: 0 =====
+
+===== STEP: 样例目录重复文件实跑 =====
+SHELL: bash
+COMMAND:
+set -euo pipefail
+sample_dir="$(pwd)/examples/duplicates"
+trap 'rm -rf "$sample_dir/.runtime"' EXIT
+./examples/duplicates/创建硬链接样例.sh
+before="$(sha256sum "$sample_dir/备份/2026年发票.txt" "$sample_dir/下载/发票-副本.txt" "$sample_dir/备份/旅行计划.txt" "$sample_dir/照片/旅行计划.txt")"
+output="$(cargo run --locked --quiet -- duplicates "$sample_dir")"
+printf '%s\n' "$output"
+grep -Fq '1 组' <<<"$output"
+grep -Fq '重复文件占用 234 B' <<<"$output"
+grep -Fq '可释放空间 78 B' <<<"$output"
+grep -Fq "$sample_dir/备份/2026年发票.txt" <<<"$output"
+grep -Fq "$sample_dir/下载/发票-副本.txt" <<<"$output"
+grep -Fq "$sample_dir/.runtime/2026年发票-硬链接.txt" <<<"$output"
+! grep -Fq "$sample_dir/备份/旅行计划.txt" <<<"$output"
+! grep -Fq "$sample_dir/照片/旅行计划.txt" <<<"$output"
+after="$(sha256sum "$sample_dir/备份/2026年发票.txt" "$sample_dir/下载/发票-副本.txt" "$sample_dir/备份/旅行计划.txt" "$sample_dir/照片/旅行计划.txt")"
+test "$before" = "$after"
+
+已创建硬链接样例：/data/factory-workspaces/auto-20261222-spacehound-current-test-recovery/examples/duplicates/.runtime/2026年发票-硬链接.txt
+重复文件扫描：/data/factory-workspaces/auto-20261222-spacehound-current-test-recovery/examples/duplicates · 1 组 · 重复文件占用 234 B · 可释放空间 78 B
+扫描范围：从根目录递归扫描普通文件；不跟随目录内的符号链接（若根路径本身是符号链接，则扫描其目标）。
+估算口径：文件大小为逻辑长度，可释放空间为估算值，不等同实际物理磁盘块回收量；本命令只报告，不会修改或删除文件。
+
+第 1 组：3 个文件 · 单个 78 B · 文件占用合计 234 B · 可释放 78 B
+  /data/factory-workspaces/auto-20261222-spacehound-current-test-recovery/examples/duplicates/.runtime/2026年发票-硬链接.txt · 硬链接：本组内 2 个路径指向同一文件；系统链接数 2
+  /data/factory-workspaces/auto-20261222-spacehound-current-test-recovery/examples/duplicates/下载/发票-副本.txt · 独立文件（本组内未发现其他硬链接路径）
+  /data/factory-workspaces/auto-20261222-spacehound-current-test-recovery/examples/duplicates/备份/2026年发票.txt · 硬链接：本组内 2 个路径指向同一文件；系统链接数 2
+
+可用 `spacehound candidates /data/factory-workspaces/auto-20261222-spacehound-current-test-recovery/examples/duplicates` 生成供人工检查的清单；本命令不会修改或删除文件。
+===== EXIT: 0 =====
+
+===== STEP: 重复文件报告实跑 =====
+SHELL: default bash
+COMMAND:
+bash scripts/smoke_duplicate_file_report.sh
+重复文件扫描：/data/factory-tmp/auto-20261222-spacehound-current-test-recovery/spacehound-duplicate-report.wqF2f2/scan · 1 组 · 重复文件占用 4.0 MiB · 可释放空间 2.0 MiB
+扫描范围：从根目录递归扫描普通文件；不跟随目录内的符号链接（若根路径本身是符号链接，则扫描其目标）。
+估算口径：文件大小为逻辑长度，可释放空间为估算值，不等同实际物理磁盘块回收量；本命令只报告，不会修改或删除文件。
+
+第 1 组：2 个文件 · 单个 2.0 MiB · 文件占用合计 4.0 MiB · 可释放 2.0 MiB
+  /data/factory-tmp/auto-20261222-spacehound-current-test-recovery/spacehound-duplicate-report.wqF2f2/scan/duplicate-copy.bin · 独立文件（本组内未发现其他硬链接路径）
+  /data/factory-tmp/auto-20261222-spacehound-current-test-recovery/spacehound-duplicate-report.wqF2f2/scan/duplicate-source.bin · 独立文件（本组内未发现其他硬链接路径）
+
+可用 `spacehound candidates /data/factory-tmp/auto-20261222-spacehound-current-test-recovery/spacehound-duplicate-report.wqF2f2/scan` 生成供人工检查的清单；本命令不会修改或删除文件。
+
+重复文件清单已导出：/data/factory-tmp/auto-20261222-spacehound-current-test-recovery/spacehound-duplicate-report.wqF2f2/重复文件清单.csv（不会删除文件）
+PASS: duplicate group reports two 2 MiB files and 2.0 MiB reclaimable
+PASS: non-duplicate 2 MiB file is excluded from duplicate groups
+PASS: exported CSV contains the exact duplicate group, paths, and reclaimable bytes

@@ -1,0 +1,6 @@
+命令：cargo build --release --locked --bin spacehound
+退出码：0
+--- stdout ---
+
+--- stderr ---
+    Finished `release` profile [optimized] target(s) in 0.50s

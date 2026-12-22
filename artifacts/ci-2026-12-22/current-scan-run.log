@@ -1,0 +1,54 @@
+$ python3 scripts/smoke_spacehound_current_scan_recovery.py
+验证证据目录：/data/factory-workspaces/auto-20261222-spacehound-current-test-recovery/artifacts/ci-2026-12-22/current-scan
+    Finished `release` profile [optimized] target(s) in 0.46s
+真实 CLI 命令：/data/factory-tmp/auto-20261222-spacehound-current-test-recovery/cargo-target/release/spacehound scan --path /data/factory-tmp/auto-20261222-spacehound-current-test-recovery/spacehound-current-scan-fixture-h8fmr6ew/扫描 样例 --files
+Spacehound 扫描结果：/data/factory-tmp/auto-20261222-spacehound-current-test-recovery/spacehound-current-scan-fixture-h8fmr6ew/扫描 样例
+总占用 295 B · 3 个文件 · 4 个目录
+
+目录占用排行：
+       295 B  /data/factory-tmp/auto-20261222-spacehound-current-test-recovery/spacehound-current-scan-fixture-h8fmr6ew/扫描 样例
+       288 B  /data/factory-tmp/auto-20261222-spacehound-current-test-recovery/spacehound-current-scan-fixture-h8fmr6ew/扫描 样例/中文 资料
+       257 B  /data/factory-tmp/auto-20261222-spacehound-current-test-recovery/spacehound-current-scan-fixture-h8fmr6ew/扫描 样例/中文 资料/二级 子目录
+         0 B  /data/factory-tmp/auto-20261222-spacehound-current-test-recovery/spacehound-current-scan-fixture-h8fmr6ew/扫描 样例/空 目录
+
+目录实际分配空间排行（子树内按文件身份去重；不代表删除后可释放空间）：
+    12.0 KiB  /data/factory-tmp/auto-20261222-spacehound-current-test-recovery/spacehound-current-scan-fixture-h8fmr6ew/扫描 样例
+     8.0 KiB  /data/factory-tmp/auto-20261222-spacehound-current-test-recovery/spacehound-current-scan-fixture-h8fmr6ew/扫描 样例/中文 资料
+     4.0 KiB  /data/factory-tmp/auto-20261222-spacehound-current-test-recovery/spacehound-current-scan-fixture-h8fmr6ew/扫描 样例/中文 资料/二级 子目录
+         0 B  /data/factory-tmp/auto-20261222-spacehound-current-test-recovery/spacehound-current-scan-fixture-h8fmr6ew/扫描 样例/空 目录
+
+硬链接共享占用（按文件身份识别）：
+  （本次扫描范围内未发现包含多个路径的硬链接组）
+  删除其中一个路径通常不会释放共享数据块；本报告不预测可回收空间，也不会删除文件。
+
+大文件排行：
+       257 B  /data/factory-tmp/auto-20261222-spacehound-current-test-recovery/spacehound-current-scan-fixture-h8fmr6ew/扫描 样例/中文 资料/二级 子目录/深层 文件.bin
+        31 B  /data/factory-tmp/auto-20261222-spacehound-current-test-recovery/spacehound-current-scan-fixture-h8fmr6ew/扫描 样例/中文 资料/中文 数据.bin
+         7 B  /data/factory-tmp/auto-20261222-spacehound-current-test-recovery/spacehound-current-scan-fixture-h8fmr6ew/扫描 样例/根 文件.txt
+
+文件类型汇总（按占用从高到低）：
+  其他          3 个文件       295 B  100.0%
+    .bin                2 个文件       288 B   97.6%
+    .txt                1 个文件         7 B    2.4%
+  视频          0 个文件         0 B    0.0%
+  图片          0 个文件         0 B    0.0%
+  音频          0 个文件         0 B    0.0%
+  压缩包         0 个文件         0 B    0.0%
+
+重复文件：0 组，可释放空间 0 B
+
+按扩展名文件清单：
+组内按文件大小从高到低排序，占比以扫描总占用为基数。
+
+.bin  2 个文件  288 B（288 字节）  97.63%
+         257 B（257 字节）  /data/factory-tmp/auto-20261222-spacehound-current-test-recovery/spacehound-current-scan-fixture-h8fmr6ew/扫描 样例/中文 资料/二级 子目录/深层 文件.bin
+           31 B（31 字节）  /data/factory-tmp/auto-20261222-spacehound-current-test-recovery/spacehound-current-scan-fixture-h8fmr6ew/扫描 样例/中文 资料/中文 数据.bin
+
+.txt  1 个文件  7 B（7 字节）  2.37%
+             7 B（7 字节）  /data/factory-tmp/auto-20261222-spacehound-current-test-recovery/spacehound-current-scan-fixture-h8fmr6ew/扫描 样例/根 文件.txt
+
+空目录：
+  找到 1 个：
+  /data/factory-tmp/auto-20261222-spacehound-current-test-recovery/spacehound-current-scan-fixture-h8fmr6ew/扫描 样例/空 目录
+网页核对通过：3 个文件、逻辑总占用 295 B；截图：/data/factory-workspaces/auto-20261222-spacehound-current-test-recovery/artifacts/ci-2026-12-22/current-scan/scan-results.png
+通过：临时目录扫描的 CLI 和网页文件列表、逻辑占用结果一致。
