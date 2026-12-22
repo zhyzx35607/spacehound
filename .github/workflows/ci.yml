@@ -20,6 +20,10 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+      - name: 准备 Python 冒烟虚拟环境
+        run: |
+          python -m venv "$RUNNER_TEMP/spacehound-ci-venv"
+          echo "$RUNNER_TEMP/spacehound-ci-venv/bin" >> "$GITHUB_PATH"
       - name: 安装网页冒烟所需的浏览器
         run: |
           python -m pip install --disable-pip-version-check 'playwright==1.65.3'
