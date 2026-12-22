@@ -4,6 +4,11 @@ version = "1.0.0"
 edition = "2021"
 description = "本地磁盘空间侦察与安全去重工作台"
 license = "MIT"
+default-run = "spacehound"
+
+[[bin]]
+name = "smoke_spacehound_object_search"
+path = "scripts/smoke_spacehound_object_search.rs"
 
 [dependencies]
 blake3 = "1.6"

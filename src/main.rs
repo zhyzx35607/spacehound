@@ -168,6 +168,9 @@ enum Command {
         /// 只选择此目录及其子目录中的文件；相对路径以扫描根目录为基准
         #[arg(long, value_name = "路径")]
         directory: Option<PathBuf>,
+        /// 按文件名或路径片段筛选，不区分大小写
+        #[arg(long, value_name = "片段")]
+        path_contains: Option<String>,
         /// 按逻辑文件大小筛选，单位为字节
         #[arg(long, value_name = "字节")]
         min_size: Option<u64>,
@@ -588,6 +591,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             file_type,
             extension,
             directory,
+            path_contains,
             min_size,
             export_filtered_csv,
             preview_scope,
@@ -606,6 +610,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             let has_file_filters = file_type.is_some()
                 || extension.is_some()
                 || directory.is_some()
+                || path_contains.is_some()
                 || min_size.is_some();
             let filtered_scan_requested = has_file_filters || export_filtered_csv.is_some();
             let scan_action_requested = output.is_some()
@@ -728,7 +733,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                     file_type: file_type.map(Into::into),
                     extension,
                     directory,
-                    path_contains: None,
+                    path_contains,
                     min_size: min_size.unwrap_or_default(),
                 };
                 let matching_files = spacehound::scan_report::filter_files(&report, &filters);

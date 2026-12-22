@@ -89,6 +89,8 @@ jobs:
         run: bash scripts/smoke_scan_exclusions.sh --binary target/debug/spacehound
       - name: 扫描筛选与 CSV 导出实跑
         run: bash scripts/smoke_scan_filter_csv.sh
+      - name: 文件名称筛选与 CSV 导出实跑
+        run: cargo run --locked --bin smoke_spacehound_object_search
       - name: 样例目录重复文件实跑
         shell: bash
         run: |
