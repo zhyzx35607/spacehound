@@ -443,6 +443,51 @@ enum Command {
         #[arg(short, long, value_name = "文件")]
         output: Option<PathBuf>,
     },
+    /// 读取目标扫描记录并按轨道高度和倾角筛选目标
+    #[command(
+        aliases = ["target-list", "orbit-filter", "list-targets"],
+        disable_help_flag = true,
+        help_template = "{before-help}{about-with-newline}用法：{usage}\n\n参数：\n{positionals}\n\n选项：\n{options}{after-help}"
+    )]
+    Targets {
+        #[command(flatten)]
+        _help: HelpFlags,
+        /// 目标扫描 JSON 文件
+        #[arg(long, value_name = "文件.json")]
+        input: PathBuf,
+        /// 最低轨道高度（千米，包含边界）
+        #[arg(
+            long = "min-altitude-km",
+            alias = "min-altitude",
+            value_parser = parse_orbit_filter_number,
+            value_name = "千米"
+        )]
+        min_altitude_km: Option<f64>,
+        /// 最高轨道高度（千米，包含边界）
+        #[arg(
+            long = "max-altitude-km",
+            alias = "max-altitude",
+            value_parser = parse_orbit_filter_number,
+            value_name = "千米"
+        )]
+        max_altitude_km: Option<f64>,
+        /// 最低轨道倾角（度，包含边界）
+        #[arg(
+            long = "min-inclination-deg",
+            alias = "min-inclination",
+            value_parser = parse_orbit_filter_number,
+            value_name = "度"
+        )]
+        min_inclination_deg: Option<f64>,
+        /// 最高轨道倾角（度，包含边界）
+        #[arg(
+            long = "max-inclination-deg",
+            alias = "max-inclination",
+            value_parser = parse_orbit_filter_number,
+            value_name = "度"
+        )]
+        max_inclination_deg: Option<f64>,
+    },
     /// 直接比较两个目录中的文件内容和元数据
     #[command(
         disable_help_flag = true,
@@ -621,6 +666,16 @@ enum Command {
         #[arg(long, default_value = "127.0.0.1:7878", value_name = "地址")]
         bind: String,
     },
+}
+
+fn parse_orbit_filter_number(value: &str) -> Result<f64, String> {
+    let number = value
+        .parse::<f64>()
+        .map_err(|_| format!("{value:?} 不是有效数字"))?;
+    if !number.is_finite() {
+        return Err("轨道筛选参数必须是有限数字".to_owned());
+    }
+    Ok(number)
 }
 
 fn main() -> Result<(), Box<dyn Error>> {
@@ -1234,6 +1289,37 @@ fn main() -> Result<(), Box<dyn Error>> {
             } else {
                 print!("{rendered}");
             }
+        }
+        Command::Targets {
+            input,
+            min_altitude_km,
+            max_altitude_km,
+            min_inclination_deg,
+            max_inclination_deg,
+            ..
+        } => {
+            let filters = spacehound::orbit_filter::OrbitFilter {
+                min_altitude_km,
+                max_altitude_km,
+                min_inclination_deg,
+                max_inclination_deg,
+            };
+            filters
+                .validate()
+                .map_err(|error| io::Error::new(io::ErrorKind::InvalidInput, error))?;
+            let scan = spacehound::orbit_filter::load_scan(&input).map_err(|error| {
+                io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    format!("无法读取目标扫描记录 {}：{error}", input.display()),
+                )
+            })?;
+            let report = spacehound::orbit_filter::filter(&scan, &filters).map_err(|error| {
+                io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    format!("目标轨道筛选失败：{error}"),
+                )
+            })?;
+            print!("{}", spacehound::orbit_filter::render(&report));
         }
         Command::CompareDirs {
             old_root,

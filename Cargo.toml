@@ -18,7 +18,11 @@ path = "scripts/smoke_spacehound_ranked_targets.rs"
 name = "smoke_spacehound_scan_diff"
 path = "scripts/smoke_spacehound_scan_diff.rs"
 
+[[bin]]
+name = "smoke_spacehound_orbit_filter"
+path = "scripts/smoke_spacehound_orbit_filter.rs"
+
 [dependencies]
 blake3 = "1.6"
 clap = { version = "4.5", features = ["derive"] }
-serde_json = "1.0"
+serde_json = { version = "1.0", features = ["float_roundtrip"] }
