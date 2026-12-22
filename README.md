@@ -34,11 +34,15 @@ rustup override set stable
 cargo install --path . --locked
 ```
 
-安装后运行 `spacehound --help` 查看命令。扫描下载目录只需一条命令：
+安装后运行 `spacehound --help` 查看命令。复制下面三行即可先扫描下载目录，再启动本地网页：
 
 ```sh
-spacehound scan "$HOME/Downloads"
+scan_dir="$HOME/Downloads"
+spacehound scan "$scan_dir"
+spacehound web "$scan_dir"
 ```
+
+如果 `$HOME/Downloads` 不存在，请将 `scan_dir` 改成当前用户可读取的现有目录。
 
 扫描包含中文和空格的路径时，保留双引号，并将示例路径换成实际存在的目录：
 
@@ -824,6 +828,14 @@ python3 scripts/smoke_scan_ci_recovery.py
 ```
 
 该 Python 脚本自动找到本次 release 构建的二进制，在 `$TMPDIR`（未设置时使用系统临时目录）下创建临时夹具并核对实际扫描结果，不需要个人文件。扫描只读取样例文件，不会修改源文件。若某一步失败，保留完整输出，先处理该步骤的报错再继续。
+
+若要同时复验当前扫描命令和本地网页，可运行：
+
+```sh
+python3 scripts/smoke_spacehound_current_scan_recovery.py
+```
+
+该检查使用隔离的临时夹具目录，执行 CLI 当前扫描，再通过 Playwright/Chromium 访问本地网页核对结果。运行产生的 CLI、浏览器日志和截图属于验证证据；失败时先保留这些证据和完整输出排查，检查结束后临时夹具会清理，不需要使用个人文件。
 
 ### 安装或构建失败
 

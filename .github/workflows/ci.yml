@@ -53,6 +53,8 @@ jobs:
         run: |
           cargo build --release --locked
           python3 scripts/smoke_scan_ci_recovery.py
+      - name: 当前扫描恢复冒烟验证
+        run: python3 scripts/smoke_spacehound_current_scan_recovery.py
       - name: 已保存扫描报告端到端实跑
         run: bash scripts/smoke_scan_report.sh --binary target/debug/spacehound
       - name: 全量扫描报告冒烟验证
