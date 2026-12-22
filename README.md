@@ -241,6 +241,40 @@ cargo run --locked -- scan-diff examples/scan_diff/before.json examples/scan_dif
 
 第一条命令在终端显示比较结果；第二条将 JSON 结果写入指定文件。它与 `compare` 不同：`scan-diff` 比较按稳定 ID 标识的目标及其轨道参数，`compare` 比较本地文件系统快照中的路径和大小。这里的目标 JSON 是单独提供的输入格式；这不表示内置 `scan` 会生成轨道目标记录。
 
+### 按轨道范围筛选目标
+
+`targets` 从目标扫描 JSON 中读取目标，并按轨道高度和倾角筛选。必须使用 `--input <文件.json>` 指定扫描记录；输入格式与上面的 `scan-diff` 相同。轨道高度读取 `orbit.altitude_km`；倾角优先读取 `orbit.inclination_deg`，缺少时使用同样以度为单位的 `orbit.inclination`。半长轴 `orbit.semi_major_axis_km` 不等于轨道高度，不会被当成高度，也不会在未指定参考天体时自动换算。
+
+四个范围参数的单位和含义如下：
+
+- `--min-altitude-km <千米>` 和 `--max-altitude-km <千米>` 按千米限制轨道高度。
+- `--min-inclination-deg <度>` 和 `--max-inclination-deg <度>` 按度限制轨道倾角。
+
+范围两端都包含目标值。省略某一端表示不设该端限制；省略全部范围时列出扫描记录中的所有目标。设置了对应范围、但目标缺少该轨道数值时，目标不会匹配；没有设置范围时，缺少的数值在表格中显示为 `-`。参数也接受不带单位后缀的别名 `--min-altitude`、`--max-altitude`、`--min-inclination` 和 `--max-inclination`。
+
+直接查看整份记录：
+
+```sh
+spacehound targets --input examples/orbit_filter/targets.json
+```
+
+只列出高度 200–400 千米、倾角 30–60 度（均含边界）的目标：
+
+```sh
+spacehound targets --input examples/orbit_filter/targets.json \
+  --min-altitude-km 200 --max-altitude-km 400 \
+  --min-inclination-deg 30 --max-inclination-deg 60
+```
+
+这份合成记录包含 8 个目标：不加范围时全部保留，上述筛选匹配 4 个，包括上下边界；缺失高度、缺失轨道数值及超限目标不会进入组合筛选结果。原有磁盘 `scan` 命令和默认输出保持不变。
+
+在仓库根目录运行以下示例和冒烟命令，可分别查看筛选报告，并用正式 `spacehound` CLI 验证默认列出、四个范围参数、边界匹配和反向范围错误：
+
+```sh
+cargo run --quiet --example orbit_filter
+cargo run --locked --bin smoke_spacehound_orbit_filter
+```
+
 ### 日常比较目录占用变化
 
 先为同一个扫描目录保存基线，之后再保存本次快照；具名快照保存在扫描目录旁的 Spacehound 隐藏目录中。比较前可列出该目录已保存的快照，变化清单写到扫描目录之外：

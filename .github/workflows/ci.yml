@@ -139,6 +139,10 @@ jobs:
         run: cargo run --locked --bin smoke_spacehound_ranked_targets
       - name: 空间目标扫描差异端到端实跑
         run: cargo run --locked --bin smoke_spacehound_scan_diff
+      - name: 轨道范围筛选示例与正式 CLI 实跑
+        run: |
+          cargo run --quiet --example orbit_filter
+          cargo run --locked --bin smoke_spacehound_orbit_filter
       - name: 磁盘快照差异 CLI 实跑
         run: bash scripts/smoke_scan_diff.sh --binary target/debug/spacehound
       - name: 扫描快照对比实跑

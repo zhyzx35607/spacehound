@@ -1,0 +1,66 @@
+{
+  "captured_at": "2026-12-22T12:00:00Z",
+  "targets": [
+    {
+      "id": "target-low",
+      "name": "下边界目标",
+      "orbit": {
+        "altitude_km": 200.0,
+        "inclination_deg": 30.0
+      }
+    },
+    {
+      "id": "target-middle",
+      "name": "区间内目标",
+      "orbit": {
+        "altitude_km": 300.0,
+        "inclination_deg": 45.0
+      }
+    },
+    {
+      "id": "target-inclination-alias",
+      "name": "倾角别名目标",
+      "orbit": {
+        "altitude_km": 350.0,
+        "inclination": 55.0
+      }
+    },
+    {
+      "id": "target-boundary-high",
+      "name": "上边界目标",
+      "orbit": {
+        "altitude_km": 400.0,
+        "inclination_deg": 60.0
+      }
+    },
+    {
+      "id": "target-outside-altitude",
+      "name": "高度超限目标",
+      "orbit": {
+        "altitude_km": 450.0,
+        "inclination_deg": 40.0
+      }
+    },
+    {
+      "id": "target-outside-inclination",
+      "name": "倾角超限目标",
+      "orbit": {
+        "altitude_km": 250.0,
+        "inclination_deg": 20.0
+      }
+    },
+    {
+      "id": "target-no-altitude",
+      "name": "仅有半长轴的目标",
+      "orbit": {
+        "semi_major_axis_km": 7005.0,
+        "inclination_deg": 51.62
+      }
+    },
+    {
+      "id": "target-no-orbit-values",
+      "name": "轨道数值缺失目标",
+      "orbit": {}
+    }
+  ]
+}
