@@ -14,6 +14,10 @@ path = "scripts/smoke_spacehound_object_search.rs"
 name = "smoke_spacehound_ranked_targets"
 path = "scripts/smoke_spacehound_ranked_targets.rs"
 
+[[bin]]
+name = "smoke_spacehound_scan_diff"
+path = "scripts/smoke_spacehound_scan_diff.rs"
+
 [dependencies]
 blake3 = "1.6"
 clap = { version = "4.5", features = ["derive"] }
