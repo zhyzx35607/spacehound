@@ -22,6 +22,10 @@ path = "scripts/smoke_spacehound_scan_diff.rs"
 name = "smoke_spacehound_orbit_filter"
 path = "scripts/smoke_spacehound_orbit_filter.rs"
 
+[[bin]]
+name = "smoke_spacehound_pass_windows"
+path = "scripts/smoke_spacehound_pass_windows.rs"
+
 [dependencies]
 blake3 = "1.6"
 clap = { version = "4.5", features = ["derive"] }

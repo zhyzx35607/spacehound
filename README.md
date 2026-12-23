@@ -19,6 +19,7 @@ Spacehound 在本机扫描目录，帮助你查看空间占用、定位大文件
 - 递归查找空目录，可导出 CSV 清单；启用删除时逐项请求确认，只删除空目录本身。
 - 按最后修改时间统计文件年龄，分为最近 30 天、30–180 天、180–365 天和一年以上，并可筛选、导出明细。
 - 保存具名磁盘快照，直接与当前目录扫描对比，查看增长、缩减以及新增、删除和大小变化的文件；也可比较两份已保存快照。
+- 从目标扫描记录中按观测地点和时间范围筛选预计算的过境窗口，支持目标 ID 和地点半径限制。
 - 在本地网页中浏览扫描结果和快照差异，按空间变化查看目录，并下载变化清单。
 - 将无法读取的目录标记为未完整扫描，避免把扫描遗漏误判为文件全部删除。
 
@@ -277,6 +278,49 @@ spacehound targets --input examples/orbit_filter/targets.json \
 ```sh
 cargo run --quiet --example orbit_filter
 cargo run --locked --bin smoke_spacehound_orbit_filter
+```
+
+### 按地点和时间筛选过境窗口
+
+`pass-windows` 从目标扫描 JSON 中读取预先计算的过境窗口，并按观测地点和时间范围列出匹配项。输入文件的顶层仍使用 `captured_at` 和 `targets`；每个目标可在 `pass_windows` 数组中提供窗口，`passes` 也作为兼容别名接受。窗口至少包含 `start`、`end`、`latitude_deg` 和 `longitude_deg`；可选的 `radius_km` 缺省为 `0` 千米，也可提供 `max_elevation_deg`：
+
+```json
+{
+  "captured_at": "2026-12-22T00:00:00Z",
+  "targets": [
+    {
+      "id": "target-tokyo-1",
+      "name": "东京观测目标",
+      "pass_windows": [
+        {
+          "start": "2026-12-22T00:30:00Z",
+          "end": "2026-12-22T00:35:00Z",
+          "latitude_deg": 35.0,
+          "longitude_deg": 139.0,
+          "radius_km": 120.0,
+          "max_elevation_deg": 48.5
+        }
+      ]
+    }
+  ]
+}
+```
+
+使用 `--latitude` 和 `--longitude` 传入观测地点（单位为度），使用 `--start` 和 `--end` 传入 UTC ISO 8601 时间。时间范围按闭区间重叠处理，窗口结束时间等于查询起点，或窗口开始时间等于查询终点时也会匹配；`--from` 和 `--to` 分别是 `--start` 和 `--end` 的别名。地点按地球表面距离与窗口中心匹配，距离不超过窗口的 `radius_km` 时视为命中；可选的 `--radius-km` 会覆盖输入窗口的半径。
+
+```sh
+spacehound pass-windows examples/pass_windows/targets.json \
+  --latitude 35 --longitude 139 \
+  --start 2026-12-22T00:00:00Z \
+  --end 2026-12-22T02:00:00Z
+```
+
+输入文件也可以通过 `--input <文件.json>` 指定；`--target-id <ID>` 可将结果限制为一个目标。命令输出查询位置和时间，以及匹配窗口的目标、起止时间、峰值仰角和距离。没有匹配项时会显示“无匹配过境窗口”，不会把其他目标或其他时间范围的窗口当作结果。
+
+在仓库根目录运行离线示例可直接查看同一输入格式的筛选结果：
+
+```sh
+cargo run --quiet --example pass_windows
 ```
 
 ### 日常比较目录占用变化

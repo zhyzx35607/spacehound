@@ -1,0 +1,65 @@
+{
+  "captured_at": "2026-12-23T00:00:00Z",
+  "targets": [
+    {
+      "id": "demo-alpha",
+      "name": "示例阿尔法",
+      "orbit": {
+        "altitude_km": 550.0,
+        "inclination_deg": 51.6
+      },
+      "pass_windows": [
+        {
+          "start": "2026-12-23T10:00:00Z",
+          "end": "2026-12-23T10:08:00Z",
+          "latitude_deg": 35.0,
+          "longitude_deg": 139.0,
+          "radius_km": 25.0,
+          "max_elevation_deg": 64.2
+        },
+        {
+          "start": "2026-12-23T11:00:00Z",
+          "end": "2026-12-23T11:06:00Z",
+          "latitude_deg": 35.0,
+          "longitude_deg": 139.0,
+          "radius_km": 25.0,
+          "max_elevation_deg": 42.0
+        }
+      ]
+    },
+    {
+      "id": "demo-beta",
+      "name": "示例贝塔",
+      "orbit": {
+        "altitude_km": 700.0,
+        "inclination_deg": 98.2
+      },
+      "passes": [
+        {
+          "start": "2026-12-23T10:08:00Z",
+          "end": "2026-12-23T10:16:00Z",
+          "latitude_deg": 35.0,
+          "longitude_deg": 139.0,
+          "radius_km": 25.0,
+          "max_elevation_deg": 38.5
+        },
+        {
+          "start": "2026-12-23T12:00:00Z",
+          "end": "2026-12-23T12:05:00Z",
+          "latitude_deg": 35.0,
+          "longitude_deg": 139.0,
+          "radius_km": 25.0,
+          "max_elevation_deg": 50.0
+        }
+      ]
+    },
+    {
+      "id": "demo-gamma",
+      "name": "示例伽马（无窗口）",
+      "orbit": {
+        "altitude_km": 42000.0,
+        "inclination_deg": 0.1
+      }
+    }
+  ]
+}
