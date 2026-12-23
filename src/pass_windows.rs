@@ -173,6 +173,7 @@ pub fn parse_catalog(input: &str) -> Result<PassCatalog, String> {
 /// Return all windows that overlap the query's inclusive interval and cover
 /// its observer location.
 pub fn query(catalog: &PassCatalog, criteria: &PassQuery) -> Result<PassReport, String> {
+    parse_timestamp(&catalog.captured_at).map_err(|error| format!("捕获时间无效：{error}"))?;
     let query_start =
         parse_timestamp(&criteria.start).map_err(|error| format!("查询开始时间无效：{error}"))?;
     let query_end =
@@ -284,6 +285,198 @@ pub fn render(report: &PassReport) -> String {
         output.push_str("无匹配过境窗口\n");
     }
     output
+}
+
+/// Render a pass report as an RFC 5545 iCalendar document.
+///
+/// Event timestamps are emitted in UTC using the basic iCalendar date-time
+/// representation. Event UIDs are derived from the target, interval, window
+/// location and query observer location, so display metadata and query bounds
+/// do not change an event's identity. Fractional seconds remain part of UID
+/// identity while emitted date-times use RFC 5545's whole-second precision.
+pub fn render_ics(report: &PassReport) -> Result<String, String> {
+    let mut output = String::new();
+    append_ics_line(&mut output, "BEGIN:VCALENDAR");
+    append_ics_line(&mut output, "VERSION:2.0");
+    append_ics_line(&mut output, "PRODID:-//Spacehound//Pass Windows//EN");
+    append_ics_line(&mut output, "CALSCALE:GREGORIAN");
+
+    let captured_at =
+        parse_timestamp(&report.captured_at).map_err(|error| format!("捕获时间无效：{error}"))?;
+    for window in &report.windows {
+        let start = parse_timestamp(&window.start)
+            .map_err(|error| format!("目标 {:?} 的开始时间无效：{error}", window.target_id))?;
+        let end = parse_timestamp(&window.end)
+            .map_err(|error| format!("目标 {:?} 的结束时间无效：{error}", window.target_id))?;
+        append_ics_line(&mut output, "BEGIN:VEVENT");
+
+        let uid = pass_uid(report, window, start, end);
+        append_ics_property(&mut output, "UID", &uid);
+        append_ics_property(&mut output, "DTSTAMP", &format_timestamp(captured_at));
+        append_ics_property(&mut output, "DTSTART", &format_timestamp(start));
+        append_ics_property(&mut output, "DTEND", &format_timestamp(end));
+
+        let summary = format!("过境：{}", window.target_name);
+        append_ics_property(&mut output, "SUMMARY", &summary);
+
+        // Keep the principal Chinese details together at the start of the
+        // description.  Additional event identity fields are encoded after a
+        // newline so long target names still fold correctly.
+        let elevation = window
+            .max_elevation_deg
+            .map(|value| format!("{}°", render_number(value)))
+            .unwrap_or_else(|| "未知".to_owned());
+        let description = format!(
+            "{}\n观测{}，{}\n最大仰角{}\n目标ID：{}\n窗口：{} 至 {}\n距离：{} 千米",
+            window.target_name,
+            render_number(report.query.latitude_deg),
+            render_number(report.query.longitude_deg),
+            elevation,
+            window.target_id,
+            window.start,
+            window.end,
+            render_number(window.distance_km),
+        );
+        append_ics_property(&mut output, "DESCRIPTION", &description);
+
+        append_ics_line(&mut output, "END:VEVENT");
+    }
+    append_ics_line(&mut output, "END:VCALENDAR");
+    Ok(output)
+}
+
+fn append_ics_line(output: &mut String, line: &str) {
+    fold_ics_line(output, line);
+}
+
+fn append_ics_property(output: &mut String, name: &str, value: &str) {
+    let escaped = escape_ics_text(value);
+    let line = format!("{name}:{escaped}");
+    fold_ics_line(output, &line);
+}
+
+/// Escape a property value according to the RFC 5545 TEXT value rules.
+fn escape_ics_text(value: &str) -> String {
+    let mut escaped = String::with_capacity(value.len());
+    let mut chars = value.chars().peekable();
+    while let Some(character) = chars.next() {
+        match character {
+            '\\' => escaped.push_str("\\\\"),
+            ';' => escaped.push_str("\\;"),
+            ',' => escaped.push_str("\\,"),
+            '\r' => {
+                if chars.peek() == Some(&'\n') {
+                    chars.next();
+                }
+                escaped.push_str("\\n");
+            }
+            '\n' => escaped.push_str("\\n"),
+            _ => escaped.push(character),
+        }
+    }
+    escaped
+}
+
+/// Fold one iCalendar content line at 75 octets without splitting UTF-8.
+fn fold_ics_line(output: &mut String, line: &str) {
+    let mut remaining = line;
+    let mut first = true;
+    while !remaining.is_empty() {
+        let budget = if first { 75 } else { 74 };
+        let mut end = remaining.len().min(budget);
+        while end > 0 && !remaining.is_char_boundary(end) {
+            end -= 1;
+        }
+        if !first {
+            output.push(' ');
+        }
+        output.push_str(&remaining[..end]);
+        remaining = &remaining[end..];
+        if !remaining.is_empty() {
+            output.push_str("\r\n");
+            first = false;
+        }
+    }
+    output.push_str("\r\n");
+}
+
+fn pass_uid(report: &PassReport, window: &PassMatch, start: Timestamp, end: Timestamp) -> String {
+    let mut hasher = blake3::Hasher::new();
+    hash_uid_field(&mut hasher, "target", &window.target_id);
+    hash_uid_timestamp(&mut hasher, "start", start);
+    hash_uid_timestamp(&mut hasher, "end", end);
+    hash_uid_field(
+        &mut hasher,
+        "window-latitude",
+        &window.latitude_deg.to_bits().to_string(),
+    );
+    hash_uid_field(
+        &mut hasher,
+        "window-longitude",
+        &window.longitude_deg.to_bits().to_string(),
+    );
+    hash_uid_field(
+        &mut hasher,
+        "observer-latitude",
+        &report.query.latitude_deg.to_bits().to_string(),
+    );
+    hash_uid_field(
+        &mut hasher,
+        "observer-longitude",
+        &report.query.longitude_deg.to_bits().to_string(),
+    );
+    format!("{}@spacehound.local", hasher.finalize().to_hex())
+}
+
+fn hash_uid_timestamp(hasher: &mut blake3::Hasher, name: &str, timestamp: Timestamp) {
+    hash_uid_field(
+        hasher,
+        &format!("{name}-seconds"),
+        &timestamp.seconds.to_string(),
+    );
+    hash_uid_field(
+        hasher,
+        &format!("{name}-nanos"),
+        &timestamp.nanos.to_string(),
+    );
+}
+
+fn hash_uid_field(hasher: &mut blake3::Hasher, name: &str, value: &str) {
+    hasher.update(name.as_bytes());
+    hasher.update(&[0]);
+    hasher.update(value.as_bytes());
+    hasher.update(&[0xff]);
+}
+
+fn format_timestamp(timestamp: Timestamp) -> String {
+    const SECONDS_PER_DAY: i64 = 86_400;
+    let days = timestamp.seconds.div_euclid(SECONDS_PER_DAY);
+    let seconds_of_day = timestamp.seconds.rem_euclid(SECONDS_PER_DAY);
+    let hour = seconds_of_day / 3_600;
+    let minute = (seconds_of_day % 3_600) / 60;
+    let second = seconds_of_day % 60;
+    let (year, month, day) = civil_from_days(days);
+    format!("{year:04}{month:02}{day:02}T{hour:02}{minute:02}{second:02}Z")
+}
+
+// Inverse of `days_from_civil`, using the proleptic Gregorian calendar.
+fn civil_from_days(days: i64) -> (i32, u32, u32) {
+    let days = days + 719_468;
+    let era = if days >= 0 {
+        days / 146_097
+    } else {
+        (days - 146_096) / 146_097
+    };
+    let day_of_era = days - era * 146_097;
+    let year_of_era =
+        (day_of_era - day_of_era / 1_460 + day_of_era / 36_524 - day_of_era / 146_096) / 365;
+    let year = year_of_era + era * 400;
+    let day_of_year = day_of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
+    let month_part = (5 * day_of_year + 2) / 153;
+    let day = day_of_year - (153 * month_part + 2) / 5 + 1;
+    let month = month_part + if month_part < 10 { 3 } else { -9 };
+    let year = year + i64::from(month <= 2);
+    (year as i32, month as u32, day as u32)
 }
 
 fn parse_target_windows(
@@ -480,6 +673,9 @@ fn parse_timestamp(value: &str) -> Result<Timestamp, String> {
         return Err("必须是完整的 ISO-8601 时间（例如 2026-12-23T00:00:00Z）".to_owned());
     }
     let year = parse_digits(bytes, 0, 4)? as i32;
+    if year == 0 {
+        return Err("年份必须在 0001 至 9999 之间".to_owned());
+    }
     require_byte(bytes, 4, b'-')?;
     let month = parse_digits(bytes, 5, 2)? as u32;
     require_byte(bytes, 7, b'-')?;
@@ -567,6 +763,11 @@ fn parse_timestamp(value: &str) -> Result<Timestamp, String> {
     let seconds = local_seconds
         .checked_sub(offset_seconds)
         .ok_or_else(|| "时间超出可表示范围".to_owned())?;
+    let minimum_utc_seconds = days_from_civil(1, 1, 1) * 86_400;
+    let maximum_utc_seconds = days_from_civil(9999, 12, 31) * 86_400 + 86_399;
+    if !(minimum_utc_seconds..=maximum_utc_seconds).contains(&seconds) {
+        return Err("时间换算为 UTC 后年份必须在 0001 至 9999 之间".to_owned());
+    }
     Ok(Timestamp { seconds, nanos })
 }
 

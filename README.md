@@ -19,7 +19,7 @@ Spacehound 在本机扫描目录，帮助你查看空间占用、定位大文件
 - 递归查找空目录，可导出 CSV 清单；启用删除时逐项请求确认，只删除空目录本身。
 - 按最后修改时间统计文件年龄，分为最近 30 天、30–180 天、180–365 天和一年以上，并可筛选、导出明细。
 - 保存具名磁盘快照，直接与当前目录扫描对比，查看增长、缩减以及新增、删除和大小变化的文件；也可比较两份已保存快照。
-- 从目标扫描记录中按观测地点和时间范围筛选预计算的过境窗口，支持目标 ID 和地点半径限制。
+- 从目标扫描记录中按观测地点和时间范围筛选预计算的过境窗口，支持目标 ID、地点半径限制和 iCalendar 导出。
 - 在本地网页中浏览扫描结果和快照差异，按空间变化查看目录，并下载变化清单。
 - 将无法读取的目录标记为未完整扫描，避免把扫描遗漏误判为文件全部删除。
 
@@ -321,6 +321,40 @@ spacehound pass-windows examples/pass_windows/targets.json \
 
 ```sh
 cargo run --quiet --example pass_windows
+```
+
+#### 导出到日历文件
+
+在过境窗口查询命令后加上 `--ics <文件.ics>`，可将同一组筛选结果写成 iCalendar 2.0 文件。每个命中窗口对应一个日历事件，事件时间使用 UTC，摘要包含目标名称，描述中包含目标标识、查询位置和可用的峰值仰角。输入时间带有数值时区偏移时，导出内容也会先转换为 UTC。
+
+```sh
+spacehound pass-windows examples/pass_calendar/targets.json \
+  --latitude 35 --longitude 139 \
+  --start 2026-12-23T10:00:00Z \
+  --end 2026-12-23T12:10:00Z \
+  --ics /tmp/spacehound-pass.ics
+```
+
+指定文件路径时，命令会原子写入该路径，并在终端提示日历文件位置。`--ics` 不带路径和 `--ics -` 都会把 iCalendar 文本写到标准输出，适合重定向到文件：
+
+```sh
+spacehound pass-windows examples/pass_calendar/targets.json \
+  --latitude 35 --longitude 139 \
+  --start 2026-12-23T10:00:00Z \
+  --end 2026-12-23T12:10:00Z \
+  --ics > /tmp/spacehound-pass.ics
+```
+
+导出的日历只包含当前查询命中的窗口，因此 `--target-id` 和 `--radius-km` 也会影响 `.ics` 内容。没有命中窗口时，命令仍会生成只有 `VCALENDAR` 外壳的合法文件，并提示“无匹配过境窗口”。未指定 `--ics` 时，命令保持原有的中文表格输出。
+
+`examples/pass_calendar/targets.json` 是离线合成样例。记录中的 `orbit` 保存目标的示例轨道元数据，`pass_windows`（以及兼容字段 `passes`）保存预先计算的窗口；该样例不请求网络、不调用在线星历服务，适合演示查询边界、目标筛选和日历导出。窗口的 `start`、`end` 使用 ISO 8601 时间，`latitude_deg` 和 `longitude_deg` 使用度，`radius_km` 使用千米。半径表示该窗口可覆盖的观测点距离，查询时可用 `--radius-km` 覆盖输入值。
+
+拿到 `.ics` 文件后，可以在常见日历客户端中导入。Google 日历网页端从设置中的“导入和导出”选择“导入”，选取 `.ics` 文件和目标日历后确认。Apple 日历在“文件”菜单选择“导入”，选取文件并选择要加入的日历。Outlook 网页端从“添加日历”进入“从文件上传”，选择 `.ics` 文件和目标日历后导入。导入前应确认客户端显示的时区设置，因为事件的开始和结束时间已经按 UTC 写入文件。
+
+可在仓库根目录查看该离线样例的命令说明：
+
+```sh
+cat examples/pass_calendar/README.md
 ```
 
 ### 日常比较目录占用变化

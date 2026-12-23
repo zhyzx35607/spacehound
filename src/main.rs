@@ -492,7 +492,7 @@ enum Command {
     #[command(
         disable_help_flag = true,
         help_template = "{before-help}{about-with-newline}用法：{usage}\n\n参数：\n{positionals}\n\n选项：\n{options}{after-help}",
-        after_help = "示例：\n  spacehound pass-windows /数据/目标扫描.json --latitude 31.2 --longitude 121.5 --start 2026-01-01T00:00:00Z --end 2026-01-02T00:00:00Z"
+        after_help = "示例：\n  spacehound pass-windows /数据/目标扫描.json --latitude 31.2 --longitude 121.5 --start 2026-01-01T00:00:00Z --end 2026-01-02T00:00:00Z --ics /tmp/过境日历.ics"
     )]
     PassWindows {
         #[command(flatten)]
@@ -525,6 +525,14 @@ enum Command {
         /// 覆盖窗口半径（千米）
         #[arg(long, value_parser = parse_finite_number, value_name = "千米")]
         radius_km: Option<f64>,
+        /// 将匹配的过境窗口导出为 iCalendar；省略路径时写入标准输出
+        #[arg(
+            long,
+            value_name = "文件.ics",
+            num_args = 0..=1,
+            default_missing_value = "-"
+        )]
+        ics: Option<PathBuf>,
     },
     /// 直接比较两个目录中的文件内容和元数据
     #[command(
@@ -1378,6 +1386,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             end,
             target_id,
             radius_km,
+            ics,
             ..
         } => {
             let input = input
@@ -1403,7 +1412,25 @@ fn main() -> Result<(), Box<dyn Error>> {
                     format!("过境窗口查询失败：{error}"),
                 )
             })?;
-            print!("{}", spacehound::pass_windows::render(&report));
+            if let Some(output) = ics {
+                if report.windows.is_empty() {
+                    eprintln!("无匹配过境窗口");
+                }
+                let rendered = spacehound::pass_windows::render_ics(&report).map_err(|error| {
+                    io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        format!("过境窗口日历生成失败：{error}"),
+                    )
+                })?;
+                if output == Path::new("-") {
+                    print!("{rendered}");
+                } else {
+                    write_output_atomically(&output, &rendered)?;
+                    eprintln!("过境窗口日历已写入：{}", output.display());
+                }
+            } else {
+                print!("{}", spacehound::pass_windows::render(&report));
+            }
         }
         Command::CompareDirs {
             old_root,
