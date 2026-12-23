@@ -1,0 +1,81 @@
+{
+  "captured_at": "2026-12-23T00:00:00Z",
+  "targets": [
+    {
+      "id": "guide-long",
+      "name": "离线合成长窗口",
+      "orbit": {},
+      "pass_windows": [
+        {
+          "start": "2026-12-23T10:00:15Z",
+          "end": "2026-12-23T10:04:45Z",
+          "latitude_deg": 0,
+          "longitude_deg": 0,
+          "radius_km": 0,
+          "max_elevation_deg": 78.69,
+          "track": [
+            {
+              "time": "2026-12-23T10:00:15Z",
+              "x_km": 6878.137,
+              "y_km": -900,
+              "z_km": 100
+            },
+            {
+              "time": "2026-12-23T10:04:45Z",
+              "x_km": 6878.137,
+              "y_km": 900,
+              "z_km": 100
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "guide-short",
+      "name": "离线合成短窗口",
+      "orbit": {},
+      "pass_windows": [
+        {
+          "start": "2026-12-23T10:10:00Z",
+          "end": "2026-12-23T10:10:30Z",
+          "latitude_deg": 0,
+          "longitude_deg": 0,
+          "radius_km": 0,
+          "max_elevation_deg": 68.2,
+          "track": [
+            {
+              "time": "2026-12-23T10:10:00Z",
+              "x_km": 6878.137,
+              "y_km": -100,
+              "z_km": 200
+            },
+            {
+              "time": "2026-12-23T10:10:30Z",
+              "x_km": 6878.137,
+              "y_km": 100,
+              "z_km": 200
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "guide-no-track",
+      "name": "仅有元数据的窗口",
+      "orbit": {
+        "altitude_km": 550,
+        "inclination_deg": 51.6
+      },
+      "pass_windows": [
+        {
+          "start": "2026-12-23T10:20:00Z",
+          "end": "2026-12-23T10:24:00Z",
+          "latitude_deg": 0,
+          "longitude_deg": 0,
+          "radius_km": 0,
+          "max_elevation_deg": 55
+        }
+      ]
+    }
+  ]
+}

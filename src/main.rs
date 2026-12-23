@@ -488,11 +488,11 @@ enum Command {
         )]
         max_inclination_deg: Option<f64>,
     },
-    /// 查询目标扫描记录中的卫星过境窗口
+    /// 查询卫星过境窗口，生成观测方向指引或导出日历
     #[command(
         disable_help_flag = true,
         help_template = "{before-help}{about-with-newline}用法：{usage}\n\n参数：\n{positionals}\n\n选项：\n{options}{after-help}",
-        after_help = "示例：\n  spacehound pass-windows /数据/目标扫描.json --latitude 31.2 --longitude 121.5 --start 2026-01-01T00:00:00Z --end 2026-01-02T00:00:00Z --ics /tmp/过境日历.ics"
+        after_help = "示例：\n  spacehound pass-windows /数据/目标扫描.json --latitude 31.2 --longitude 121.5 --start 2026-12-23T00:00:00Z --end 2026-12-24T00:00:00Z\n  spacehound pass-windows /数据/目标扫描.json --latitude 31.2 --longitude 121.5 --start 2026-12-23T00:00:00Z --end 2026-12-24T00:00:00Z --pointing\n  spacehound pass-windows /数据/目标扫描.json --latitude 31.2 --longitude 121.5 --start 2026-12-23T00:00:00Z --end 2026-12-24T00:00:00Z --ics /tmp/过境日历.ics\n\n观测指引需要窗口中的预计算地固轨迹；时间统一显示为 UTC。几何过境不保证肉眼可见，实际观测仍受光照、天气与遮挡影响。"
     )]
     PassWindows {
         #[command(flatten)]
@@ -513,10 +513,10 @@ enum Command {
         /// 观察位置经度（度）
         #[arg(long, value_parser = parse_finite_number, value_name = "度")]
         longitude: f64,
-        /// 查询开始时间（ISO-8601）
+        /// 查询开始时间（ISO-8601，必须含 Z 或 ±HH:MM 时区）
         #[arg(long, alias = "from", value_name = "时间")]
         start: String,
-        /// 查询结束时间（ISO-8601）
+        /// 查询结束时间（ISO-8601，必须含 Z 或 ±HH:MM 时区）
         #[arg(long, alias = "to", value_name = "时间")]
         end: String,
         /// 只查询指定目标 ID
@@ -525,6 +525,9 @@ enum Command {
         /// 覆盖窗口半径（千米）
         #[arg(long, value_parser = parse_finite_number, value_name = "千米")]
         radius_km: Option<f64>,
+        /// 显示起点、最高点、终点及逐分钟观测方向；需要预计算轨迹，与 --ics 互斥
+        #[arg(long, conflicts_with = "ics")]
+        pointing: bool,
         /// 将匹配的过境窗口导出为 iCalendar；省略路径时写入标准输出
         #[arg(
             long,
@@ -1386,6 +1389,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             end,
             target_id,
             radius_km,
+            pointing,
             ics,
             ..
         } => {
@@ -1428,6 +1432,15 @@ fn main() -> Result<(), Box<dyn Error>> {
                     write_output_atomically(&output, &rendered)?;
                     eprintln!("过境窗口日历已写入：{}", output.display());
                 }
+            } else if pointing {
+                let rendered =
+                    spacehound::pass_windows::render_pointing(&report).map_err(|error| {
+                        io::Error::new(
+                            io::ErrorKind::InvalidData,
+                            format!("观测方向指引生成失败：{error}"),
+                        )
+                    })?;
+                print!("{rendered}");
             } else {
                 print!("{}", spacehound::pass_windows::render(&report));
             }
@@ -3755,12 +3768,87 @@ fn format_bytes(bytes: u64) -> String {
 mod tests {
     use super::{
         parse_snapshot_json, scan_file_listing, snapshot_json, sort_large_files_by_allocated_size,
-        ScanFilesSortBy,
+        Args, Command, ScanFilesSortBy,
     };
+    use clap::Parser;
     use spacehound::snapshots::Snapshot;
     use spacehound::FileEntry;
     use std::path::{Path, PathBuf};
     use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+    fn pass_windows_arguments() -> Vec<&'static str> {
+        vec![
+            "spacehound",
+            "pass-windows",
+            "targets.json",
+            "--latitude",
+            "31.2",
+            "--longitude",
+            "121.5",
+            "--start",
+            "2026-12-23T00:00:00Z",
+            "--end",
+            "2026-12-24T00:00:00Z",
+        ]
+    }
+
+    #[test]
+    fn pass_windows_pointing_uses_the_existing_command() {
+        let mut arguments = pass_windows_arguments();
+        arguments.push("--pointing");
+
+        let parsed = Args::try_parse_from(arguments).unwrap();
+
+        assert!(matches!(
+            parsed.command,
+            Command::PassWindows {
+                pointing: true,
+                ics: None,
+                ..
+            }
+        ));
+    }
+
+    #[test]
+    fn pass_windows_keeps_the_default_table_mode() {
+        let parsed = Args::try_parse_from(pass_windows_arguments()).unwrap();
+
+        assert!(matches!(
+            parsed.command,
+            Command::PassWindows {
+                pointing: false,
+                ics: None,
+                ..
+            }
+        ));
+    }
+
+    #[test]
+    fn pass_windows_pointing_conflicts_with_calendar_export() {
+        let mut arguments = pass_windows_arguments();
+        arguments.extend(["--pointing", "--ics", "-"]);
+
+        let error = Args::try_parse_from(arguments).unwrap_err();
+
+        assert_eq!(error.kind(), clap::error::ErrorKind::ArgumentConflict);
+    }
+
+    #[test]
+    fn pass_windows_help_explains_pointing_timezone_and_visibility() {
+        let help = Args::try_parse_from(["spacehound", "pass-windows", "--help"])
+            .unwrap_err()
+            .to_string();
+
+        for expected in [
+            "--pointing",
+            "最高点",
+            "UTC",
+            "时区",
+            "几何过境不保证肉眼可见",
+        ] {
+            assert!(help.contains(expected), "{help}");
+        }
+    }
 
     fn file(path: &str, allocated_size: Option<u64>) -> FileEntry {
         FileEntry {

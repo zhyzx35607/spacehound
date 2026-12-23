@@ -29,6 +29,36 @@ pub struct PassWindow {
     pub radius_km: f64,
     /// Maximum elevation reached during the pass, when supplied.
     pub max_elevation_deg: Option<f64>,
+    pub track: Vec<TrackPoint>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct TrackPoint {
+    pub time: String,
+    pub x_km: f64,
+    pub y_km: f64,
+    pub z_km: f64,
+}
+
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+pub enum PointingRole {
+    Start,
+    Peak,
+    Minute,
+    End,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct PointingSample {
+    pub role: PointingRole,
+    pub time: String,
+    pub azimuth_deg: Option<f64>,
+    pub elevation_deg: f64,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct PointingGuide {
+    pub samples: Vec<PointingSample>,
 }
 
 impl PassWindow {
@@ -96,6 +126,7 @@ pub struct PassMatch {
     pub radius_km: f64,
     pub max_elevation_deg: Option<f64>,
     pub distance_km: f64,
+    pub track: Vec<TrackPoint>,
 }
 
 impl PassMatch {
@@ -217,6 +248,7 @@ pub fn query(catalog: &PassCatalog, criteria: &PassQuery) -> Result<PassReport, 
                 radius_km: allowed_radius,
                 max_elevation_deg: window.max_elevation_deg,
                 distance_km,
+                track: window.track.clone(),
             });
         }
     }
@@ -285,6 +317,408 @@ pub fn render(report: &PassReport) -> String {
         output.push_str("无匹配过境窗口\n");
     }
     output
+}
+
+pub fn pointing_guide(
+    window: &PassMatch,
+    latitude_deg: f64,
+    longitude_deg: f64,
+) -> Result<Option<PointingGuide>, String> {
+    validate_coordinates(latitude_deg, longitude_deg)
+        .map_err(|error| format!("观测位置无效：{error}"))?;
+    let start =
+        parse_timestamp(&window.start).map_err(|error| format!("窗口开始时间无效：{error}"))?;
+    let end = parse_timestamp(&window.end).map_err(|error| format!("窗口结束时间无效：{error}"))?;
+    if start > end {
+        return Err("窗口开始时间不能晚于结束时间".to_owned());
+    }
+    if window.track.is_empty() {
+        return Ok(None);
+    }
+
+    let duration_nanos = timestamp_nanos(end) - timestamp_nanos(start);
+    let minute_nanos = 60_000_000_000i128;
+    let minute_count = if duration_nanos == 0 {
+        0
+    } else {
+        (duration_nanos - 1) / minute_nanos
+    };
+    if minute_count > 100_000 {
+        return Err("窗口过长，逐分钟方向采样不能超过 100000 条".to_owned());
+    }
+
+    let track = project_track(window, latitude_deg, longitude_deg, start, end)?;
+    let peak = peak_timestamp(&track, start, end)?;
+    let mut schedule = vec![
+        (start, PointingRole::Start),
+        (peak, PointingRole::Peak),
+        (end, PointingRole::End),
+    ];
+    for minute in 1..=minute_count {
+        let timestamp = timestamp_from_nanos(timestamp_nanos(start) + minute * minute_nanos);
+        if timestamp != peak {
+            schedule.push((timestamp, PointingRole::Minute));
+        }
+    }
+    schedule.sort_unstable();
+    let samples = schedule
+        .into_iter()
+        .map(|(timestamp, role)| {
+            let (azimuth_deg, elevation_deg) = position_angles(position_at(&track, timestamp)?)?;
+            Ok(PointingSample {
+                role,
+                time: format_pointing_timestamp(timestamp),
+                azimuth_deg,
+                elevation_deg,
+            })
+        })
+        .collect::<Result<Vec<_>, String>>()?;
+    Ok(Some(PointingGuide { samples }))
+}
+
+pub fn render_pointing(report: &PassReport) -> Result<String, String> {
+    parse_timestamp(&report.captured_at).map_err(|error| format!("捕获时间无效：{error}"))?;
+    let query_start = parse_timestamp(&report.query.start)
+        .map_err(|error| format!("查询开始时间无效：{error}"))?;
+    let query_end =
+        parse_timestamp(&report.query.end).map_err(|error| format!("查询结束时间无效：{error}"))?;
+    validate_query(&report.query, query_start, query_end)?;
+    let guides = report
+        .windows
+        .iter()
+        .map(|window| {
+            pointing_guide(
+                window,
+                report.query.latitude_deg,
+                report.query.longitude_deg,
+            )
+            .map_err(|error| format!("目标 {:?}：{error}", window.target_id))?
+            .ok_or_else(|| format!("目标 {:?} 未提供轨迹，无法计算方向", window.target_id))
+        })
+        .collect::<Result<Vec<_>, String>>()?;
+
+    let mut output = String::new();
+    writeln!(output, "捕获时间：{}", table_text(&report.captured_at)).unwrap();
+    writeln!(
+        output,
+        "查询位置：{}, {}",
+        render_number(report.query.latitude_deg),
+        render_number(report.query.longitude_deg)
+    )
+    .unwrap();
+    writeln!(
+        output,
+        "查询时间：{} 至 {}",
+        table_text(&report.query.start),
+        table_text(&report.query.end)
+    )
+    .unwrap();
+    output.push_str("方向约定：真北为 0°，向东顺时针；地平线为仰角 0°，天顶为 90°。\n");
+    output.push_str(
+        "计算依据：WGS84 观测海拔按 0 千米，地固坐标轨迹分段线性插值，不进行轨道传播。\n",
+    );
+    output
+        .push_str("采样范围：完整匹配窗口，从起点每隔 60 秒采样，另保留起点、连续最高点和终点。\n");
+    output.push_str(
+        "可见性说明：负仰角表示地平线下；几何方向不保证肉眼可见，未计算光照、天气与遮挡。\n",
+    );
+    for (window, guide) in report.windows.iter().zip(guides) {
+        writeln!(
+            output,
+            "目标ID：{}\t目标名称：{}",
+            table_text(&window.target_id),
+            table_text(&window.target_name)
+        )
+        .unwrap();
+        writeln!(
+            output,
+            "窗口：{} 至 {}",
+            table_text(&window.start),
+            table_text(&window.end)
+        )
+        .unwrap();
+        output.push_str("阶段\t时间（UTC）\t中文方位\t方位角(°)\t仰角(°)\n");
+        for sample in guide.samples {
+            let role = match sample.role {
+                PointingRole::Start => "起点",
+                PointingRole::Peak => "最高点",
+                PointingRole::Minute => "逐分钟",
+                PointingRole::End => "终点",
+            };
+            let (direction, azimuth) = match sample.azimuth_deg {
+                Some(azimuth) => (compass_direction(azimuth), render_angle(azimuth, true)),
+                None => ("未定义（天顶/天底）", "-".to_owned()),
+            };
+            writeln!(
+                output,
+                "{role}\t{}\t{direction}\t{azimuth}\t{}",
+                sample.time,
+                render_angle(sample.elevation_deg, false)
+            )
+            .unwrap();
+        }
+    }
+    if report.windows.is_empty() {
+        output.push_str("无匹配过境窗口\n");
+    }
+    Ok(output)
+}
+
+#[derive(Clone, Copy)]
+struct TimedPosition {
+    timestamp: Timestamp,
+    position: [f64; 3],
+}
+
+fn project_track(
+    window: &PassMatch,
+    latitude_deg: f64,
+    longitude_deg: f64,
+    start: Timestamp,
+    end: Timestamp,
+) -> Result<Vec<TimedPosition>, String> {
+    let latitude = latitude_deg.to_radians();
+    let longitude = longitude_deg.to_radians();
+    let (latitude_sine, latitude_cosine) = latitude.sin_cos();
+    let (longitude_sine, longitude_cosine) = longitude.sin_cos();
+    let flattening = 1.0 / 298.257_223_563;
+    let eccentricity_squared = flattening * (2.0 - flattening);
+    let normal_radius =
+        6_378.137 / (1.0 - eccentricity_squared * latitude_sine * latitude_sine).sqrt();
+    let observer = [
+        normal_radius * latitude_cosine * longitude_cosine,
+        normal_radius * latitude_cosine * longitude_sine,
+        normal_radius * (1.0 - eccentricity_squared) * latitude_sine,
+    ];
+    let mut projected = Vec::with_capacity(window.track.len());
+    for point in &window.track {
+        let timestamp =
+            parse_timestamp(&point.time).map_err(|error| format!("轨迹时间无效：{error}"))?;
+        if projected
+            .last()
+            .is_some_and(|previous: &TimedPosition| previous.timestamp >= timestamp)
+        {
+            return Err("轨迹时间必须严格递增".to_owned());
+        }
+        if ![point.x_km, point.y_km, point.z_km]
+            .iter()
+            .all(|coordinate| coordinate.is_finite())
+        {
+            return Err("轨迹坐标必须是有限数字".to_owned());
+        }
+        let delta = [
+            point.x_km - observer[0],
+            point.y_km - observer[1],
+            point.z_km - observer[2],
+        ];
+        let position = [
+            -longitude_sine * delta[0] + longitude_cosine * delta[1],
+            -latitude_sine * longitude_cosine * delta[0]
+                - latitude_sine * longitude_sine * delta[1]
+                + latitude_cosine * delta[2],
+            latitude_cosine * longitude_cosine * delta[0]
+                + latitude_cosine * longitude_sine * delta[1]
+                + latitude_sine * delta[2],
+        ];
+        if !position.iter().all(|coordinate| coordinate.is_finite()) {
+            return Err("轨迹坐标超出方向计算范围".to_owned());
+        }
+        projected.push(TimedPosition {
+            timestamp,
+            position,
+        });
+    }
+    if start < end && projected.len() < 2 {
+        return Err("非瞬时窗口的轨迹至少需要两条记录".to_owned());
+    }
+    if projected
+        .first()
+        .is_none_or(|point| point.timestamp > start)
+        || projected.last().is_none_or(|point| point.timestamp < end)
+    {
+        return Err("轨迹必须覆盖整个窗口".to_owned());
+    }
+    Ok(projected)
+}
+
+fn interpolate_position(
+    left: TimedPosition,
+    right: TimedPosition,
+    timestamp: Timestamp,
+) -> [f64; 3] {
+    let elapsed = timestamp_nanos(timestamp) - timestamp_nanos(left.timestamp);
+    let duration = timestamp_nanos(right.timestamp) - timestamp_nanos(left.timestamp);
+    let fraction = elapsed as f64 / duration as f64;
+    std::array::from_fn(|axis| {
+        left.position[axis] * (1.0 - fraction) + right.position[axis] * fraction
+    })
+}
+
+fn position_at(track: &[TimedPosition], timestamp: Timestamp) -> Result<[f64; 3], String> {
+    let index = track.partition_point(|point| point.timestamp < timestamp);
+    if let Some(point) = track.get(index) {
+        if point.timestamp == timestamp {
+            return Ok(point.position);
+        }
+        if index > 0 {
+            return Ok(interpolate_position(track[index - 1], *point, timestamp));
+        }
+    }
+    Err("轨迹未覆盖方向采样时间".to_owned())
+}
+
+fn position_angles(position: [f64; 3]) -> Result<(Option<f64>, f64), String> {
+    let [east, north, up] = position;
+    let horizontal = east.hypot(north);
+    let range = horizontal.hypot(up);
+    if !range.is_finite() {
+        return Err("轨迹坐标超出方向计算范围".to_owned());
+    }
+    if range <= 1e-9 {
+        return Err("轨迹与观测者位置重合，无法定义观测方向".to_owned());
+    }
+    let azimuth = if horizontal <= range * 1e-12 {
+        None
+    } else {
+        Some(east.atan2(north).to_degrees().rem_euclid(360.0))
+    };
+    let elevation = up.atan2(horizontal).to_degrees();
+    Ok((azimuth, elevation))
+}
+
+fn peak_timestamp(
+    track: &[TimedPosition],
+    start: Timestamp,
+    end: Timestamp,
+) -> Result<Timestamp, String> {
+    let mut peak = start;
+    let mut peak_elevation = position_angles(position_at(track, start)?)?.1;
+    for endpoints in track.windows(2) {
+        let segment_start = endpoints[0].timestamp.max(start);
+        let segment_end = endpoints[1].timestamp.min(end);
+        if segment_start >= segment_end {
+            continue;
+        }
+        let left = position_at(track, segment_start)?;
+        let right = position_at(track, segment_end)?;
+        let scale = left
+            .iter()
+            .chain(right.iter())
+            .map(|coordinate| coordinate.abs())
+            .fold(0.0f64, f64::max);
+        if scale <= 1e-9 {
+            return Err("轨迹与观测者位置重合，无法定义观测方向".to_owned());
+        }
+        let scaled_left: [f64; 3] = std::array::from_fn(|axis| left[axis] / scale);
+        let velocity: [f64; 3] =
+            std::array::from_fn(|axis| right[axis] / scale - scaled_left[axis]);
+        let speed_squared = velocity
+            .iter()
+            .map(|component| component * component)
+            .sum::<f64>();
+        if speed_squared > 0.0 {
+            let closest_fraction = (-scaled_left
+                .iter()
+                .zip(velocity.iter())
+                .map(|(position, speed)| position * speed)
+                .sum::<f64>()
+                / speed_squared)
+                .clamp(0.0, 1.0);
+            let closest: [f64; 3] =
+                std::array::from_fn(|axis| scaled_left[axis] + velocity[axis] * closest_fraction);
+            if closest[0].hypot(closest[1]).hypot(closest[2]) <= 1e-9 / scale {
+                return Err("轨迹与观测者位置重合，无法定义观测方向".to_owned());
+            }
+        }
+
+        let horizontal_squared = scaled_left[0] * scaled_left[0] + scaled_left[1] * scaled_left[1];
+        let horizontal_dot = scaled_left[0] * velocity[0] + scaled_left[1] * velocity[1];
+        let horizontal_speed_squared = velocity[0] * velocity[0] + velocity[1] * velocity[1];
+        let constant = velocity[2] * horizontal_squared - scaled_left[2] * horizontal_dot;
+        let linear = velocity[2] * horizontal_dot - scaled_left[2] * horizontal_speed_squared;
+        let mut candidates = vec![segment_start, segment_end];
+        if linear != 0.0 {
+            let fraction = -constant / linear;
+            if fraction > 0.0 && fraction < 1.0 {
+                let offset = ((timestamp_nanos(segment_end) - timestamp_nanos(segment_start))
+                    as f64
+                    * fraction)
+                    .round() as i128;
+                candidates.push(timestamp_from_nanos(
+                    timestamp_nanos(segment_start) + offset,
+                ));
+            }
+        }
+        candidates.sort_unstable();
+        for timestamp in candidates {
+            let elevation = position_angles(position_at(track, timestamp)?)?.1;
+            if elevation > peak_elevation {
+                peak = timestamp;
+                peak_elevation = elevation;
+            }
+        }
+    }
+    Ok(peak)
+}
+
+fn timestamp_nanos(timestamp: Timestamp) -> i128 {
+    i128::from(timestamp.seconds) * 1_000_000_000 + i128::from(timestamp.nanos)
+}
+
+fn timestamp_from_nanos(nanos: i128) -> Timestamp {
+    Timestamp {
+        seconds: nanos.div_euclid(1_000_000_000) as i64,
+        nanos: nanos.rem_euclid(1_000_000_000) as u32,
+    }
+}
+
+fn format_pointing_timestamp(timestamp: Timestamp) -> String {
+    let days = timestamp.seconds.div_euclid(86_400);
+    let seconds_of_day = timestamp.seconds.rem_euclid(86_400);
+    let hour = seconds_of_day / 3_600;
+    let minute = (seconds_of_day % 3_600) / 60;
+    let second = seconds_of_day % 60;
+    let (year, month, day) = civil_from_days(days);
+    let fraction = if timestamp.nanos == 0 {
+        String::new()
+    } else {
+        format!(".{:09}", timestamp.nanos)
+            .trim_end_matches('0')
+            .to_owned()
+    };
+    format!("{year:04}-{month:02}-{day:02}T{hour:02}:{minute:02}:{second:02}{fraction}Z")
+}
+
+fn compass_direction(azimuth_deg: f64) -> &'static str {
+    const DIRECTIONS: [&str; 16] = [
+        "北",
+        "北东北",
+        "东北",
+        "东东北",
+        "东",
+        "东东南",
+        "东南",
+        "南东南",
+        "南",
+        "南西南",
+        "西南",
+        "西西南",
+        "西",
+        "西西北",
+        "西北",
+        "北西北",
+    ];
+    DIRECTIONS[((azimuth_deg.rem_euclid(360.0) + 11.25) / 22.5).floor() as usize % 16]
+}
+
+fn render_angle(angle: f64, azimuth: bool) -> String {
+    let rounded = (angle * 100.0).round() / 100.0;
+    let normalized = if azimuth {
+        rounded.rem_euclid(360.0)
+    } else {
+        rounded
+    };
+    format!("{:.2}", if normalized == 0.0 { 0.0 } else { normalized })
 }
 
 /// Render a pass report as an RFC 5545 iCalendar document.
@@ -536,6 +970,7 @@ fn parse_window(value: &Value, context: &str) -> Result<PassWindow, String> {
     if max_elevation_deg.is_some_and(|value| !(-90.0..=90.0).contains(&value)) {
         return Err(format!("{context} 最大仰角必须在 -90 到 90 度之间"));
     }
+    let track = parse_track(object, context, start_timestamp, end_timestamp)?;
     Ok(PassWindow {
         start: start.to_owned(),
         end: end.to_owned(),
@@ -543,7 +978,82 @@ fn parse_window(value: &Value, context: &str) -> Result<PassWindow, String> {
         longitude_deg,
         radius_km,
         max_elevation_deg,
+        track,
     })
+}
+
+fn parse_track(
+    object: &Map<String, Value>,
+    context: &str,
+    window_start: Timestamp,
+    window_end: Timestamp,
+) -> Result<Vec<TrackPoint>, String> {
+    let Some(value) = object.get("track") else {
+        return Ok(Vec::new());
+    };
+    let values = value
+        .as_array()
+        .ok_or_else(|| format!("{context} 字段 track 必须是数组"))?;
+    if values.is_empty() {
+        return Err(format!("{context} 轨迹不能为空"));
+    }
+
+    let mut points = Vec::with_capacity(values.len());
+    let mut previous_timestamp = None;
+    for (index, value) in values.iter().enumerate() {
+        let point_context = format!("{context}.track[{index}]");
+        let point = value
+            .as_object()
+            .ok_or_else(|| format!("{point_context} 必须是对象"))?;
+        let time = point
+            .get("time")
+            .and_then(Value::as_str)
+            .ok_or_else(|| format!("{point_context} 缺少时间或时间必须是字符串"))?;
+        let timestamp =
+            parse_timestamp(time).map_err(|error| format!("{point_context} 时间无效：{error}"))?;
+        if previous_timestamp.is_some_and(|previous| timestamp <= previous) {
+            return Err(format!("{context} 轨迹时间必须严格递增"));
+        }
+        previous_timestamp = Some(timestamp);
+        let x_km = required_track_number(point, "x_km", &point_context)?;
+        let y_km = required_track_number(point, "y_km", &point_context)?;
+        let z_km = required_track_number(point, "z_km", &point_context)?;
+        points.push(TrackPoint {
+            time: time.to_owned(),
+            x_km,
+            y_km,
+            z_km,
+        });
+    }
+
+    if window_start < window_end && points.len() < 2 {
+        return Err(format!("{context} 非瞬时窗口的轨迹至少需要两条记录"));
+    }
+    let first_timestamp = parse_timestamp(&points[0].time)
+        .map_err(|error| format!("{context} 轨迹起始时间无效：{error}"))?;
+    let last_timestamp = parse_timestamp(&points[points.len() - 1].time)
+        .map_err(|error| format!("{context} 轨迹结束时间无效：{error}"))?;
+    if first_timestamp > window_start || last_timestamp < window_end {
+        return Err(format!("{context} 轨迹必须覆盖整个窗口"));
+    }
+    Ok(points)
+}
+
+fn required_track_number(
+    object: &Map<String, Value>,
+    name: &str,
+    context: &str,
+) -> Result<f64, String> {
+    let value = object
+        .get(name)
+        .ok_or_else(|| format!("{context} 缺少{name}"))?;
+    let number = value
+        .as_f64()
+        .ok_or_else(|| format!("{context} 字段 {name} 必须是数字"))?;
+    if !number.is_finite() {
+        return Err(format!("{context} 字段 {name} 必须是有限数字"));
+    }
+    Ok(number)
 }
 
 fn required_alias_string<'a>(
@@ -824,6 +1334,63 @@ fn days_from_civil(year: i32, month: u32, day: u32) -> i64 {
 mod tests {
     use super::*;
 
+    fn pointing_window(start: &str, end: &str, positions: &[(&str, [f64; 3])]) -> PassMatch {
+        PassMatch {
+            target_id: "guide".to_owned(),
+            target_name: "测试方向星".to_owned(),
+            start: start.to_owned(),
+            end: end.to_owned(),
+            latitude_deg: 0.0,
+            longitude_deg: 0.0,
+            radius_km: 0.0,
+            max_elevation_deg: Some(12.0),
+            distance_km: 0.0,
+            track: positions
+                .iter()
+                .map(|(time, position)| TrackPoint {
+                    time: (*time).to_owned(),
+                    x_km: position[0],
+                    y_km: position[1],
+                    z_km: position[2],
+                })
+                .collect(),
+        }
+    }
+
+    fn pointing_report(window: PassMatch) -> PassReport {
+        PassReport {
+            captured_at: "2026-12-23T00:00:00Z".to_owned(),
+            query: PassQuery {
+                latitude_deg: 0.0,
+                longitude_deg: 0.0,
+                start: window.start.clone(),
+                end: window.end.clone(),
+                target_id: None,
+                radius_km: None,
+            },
+            windows: vec![window],
+        }
+    }
+
+    fn guide(window: &PassMatch) -> PointingGuide {
+        pointing_guide(window, 0.0, 0.0).unwrap().unwrap()
+    }
+
+    fn peak(guide: &PointingGuide) -> &PointingSample {
+        guide
+            .samples
+            .iter()
+            .find(|sample| sample.role == PointingRole::Peak)
+            .unwrap()
+    }
+
+    fn assert_angle(actual: f64, expected: f64) {
+        assert!(
+            (actual - expected).abs() < 1e-8,
+            "实际角度 {actual}，预期角度 {expected}"
+        );
+    }
+
     fn catalog(targets: &str) -> PassCatalog {
         parse_catalog(&format!(
             r#"{{"captured_at":"2026-12-23T00:00:00Z","targets":[{targets}]}}"#
@@ -903,5 +1470,314 @@ mod tests {
         );
         assert!(parse_timestamp("2026-02-29T00:00:00Z").is_err());
         assert!(parse_timestamp("2024-02-29T00:00:00.123Z").is_ok());
+    }
+
+    #[test]
+    fn equatorial_cardinal_and_vertical_directions_match_reference_geometry() {
+        let timestamp = "2026-12-23T10:00:00Z";
+        let cases = [
+            ([6_378.137, 0.0, 500.0], Some(0.0), 0.0),
+            ([6_378.137, 500.0, 0.0], Some(90.0), 0.0),
+            ([6_378.137, 0.0, -500.0], Some(180.0), 0.0),
+            ([6_378.137, -500.0, 0.0], Some(270.0), 0.0),
+            ([6_878.137, 0.0, 0.0], None, 90.0),
+            ([5_878.137, 0.0, 0.0], None, -90.0),
+            ([5_878.137, 500.0, 0.0], Some(90.0), -45.0),
+        ];
+        for (position, expected_azimuth, expected_elevation) in cases {
+            let window = pointing_window(timestamp, timestamp, &[(timestamp, position)]);
+            let result = guide(&window);
+            assert_eq!(result.samples.len(), 3);
+            assert_eq!(
+                result
+                    .samples
+                    .iter()
+                    .map(|sample| sample.role)
+                    .collect::<Vec<_>>(),
+                vec![PointingRole::Start, PointingRole::Peak, PointingRole::End]
+            );
+            for sample in result.samples {
+                assert_eq!(sample.azimuth_deg, expected_azimuth);
+                assert_angle(sample.elevation_deg, expected_elevation);
+            }
+        }
+    }
+
+    #[test]
+    fn pointing_uses_the_query_observer_and_wgs84_at_nonzero_coordinates() {
+        let timestamp = "2026-12-23T10:00:00Z";
+        let window = pointing_window(
+            timestamp,
+            timestamp,
+            &[(
+                timestamp,
+                [1_000.0, 5_017.590_878_848_932, 4_987.348_408_865_919],
+            )],
+        );
+        let result = pointing_guide(&window, 45.0, 90.0).unwrap().unwrap();
+        assert_angle(result.samples[0].azimuth_deg.unwrap(), 270.0);
+        assert_angle(result.samples[0].elevation_deg, 35.264_389_682_754_654);
+        let catalog_observer = guide(&window);
+        assert!(
+            (catalog_observer.samples[0].elevation_deg - result.samples[0].elevation_deg).abs()
+                > 1.0
+        );
+    }
+
+    #[test]
+    fn continuous_peak_is_not_limited_to_minute_samples() {
+        let window = pointing_window(
+            "2026-12-23T10:00:00Z",
+            "2026-12-23T10:02:30Z",
+            &[
+                ("2026-12-23T10:00:00Z", [6_878.137, -300.0, 100.0]),
+                ("2026-12-23T10:02:30Z", [6_878.137, 300.0, 100.0]),
+            ],
+        );
+        let result = guide(&window);
+        assert_eq!(result.samples.len(), 5);
+        assert_eq!(peak(&result).time, "2026-12-23T10:01:15Z");
+        assert_angle(peak(&result).elevation_deg, 78.690_067_525_979_79);
+        assert_eq!(
+            result
+                .samples
+                .iter()
+                .filter(|sample| sample.role == PointingRole::Minute)
+                .map(|sample| sample.time.as_str())
+                .collect::<Vec<_>>(),
+            vec!["2026-12-23T10:01:00Z", "2026-12-23T10:02:00Z"]
+        );
+    }
+
+    #[test]
+    fn short_fractional_pass_keeps_three_roles_and_nanosecond_utc_times() {
+        let window = pointing_window(
+            "2026-12-23T12:00:00.125000001+02:00",
+            "2026-12-23T12:00:20.125000001+02:00",
+            &[
+                (
+                    "2026-12-23T12:00:00.125000001+02:00",
+                    [6_878.137, -205.0, 0.0],
+                ),
+                (
+                    "2026-12-23T12:00:20.125000001+02:00",
+                    [6_878.137, 295.0, 0.0],
+                ),
+            ],
+        );
+        let result = guide(&window);
+        assert_eq!(result.samples.len(), 3);
+        assert_eq!(result.samples[0].time, "2026-12-23T10:00:00.125000001Z");
+        assert_eq!(peak(&result).time, "2026-12-23T10:00:08.325000001Z");
+        assert_eq!(result.samples[2].time, "2026-12-23T10:00:20.125000001Z");
+        assert_angle(peak(&result).elevation_deg, 90.0);
+        assert_eq!(peak(&result).azimuth_deg, None);
+    }
+
+    #[test]
+    fn minute_peak_is_not_duplicated_as_a_minute_row() {
+        let window = pointing_window(
+            "2026-12-23T10:00:00Z",
+            "2026-12-23T10:02:00Z",
+            &[
+                ("2026-12-23T10:00:00Z", [6_878.137, -300.0, 0.0]),
+                ("2026-12-23T10:02:00Z", [6_878.137, 300.0, 0.0]),
+            ],
+        );
+        let result = guide(&window);
+        assert_eq!(result.samples.len(), 3);
+        assert_eq!(peak(&result).time, "2026-12-23T10:01:00Z");
+        assert_eq!(peak(&result).azimuth_deg, None);
+        let output = render_pointing(&pointing_report(window)).unwrap();
+        assert!(output.contains("最高点\t2026-12-23T10:01:00Z\t未定义（天顶/天底）\t-\t90.00"));
+        assert!(output.contains("西\t270.00"));
+        assert!(output.contains("东\t90.00"));
+    }
+
+    #[test]
+    fn peak_search_checks_track_vertices_and_clips_to_the_full_window() {
+        let window = pointing_window(
+            "2026-12-23T10:00:00Z",
+            "2026-12-23T10:01:20Z",
+            &[
+                ("2026-12-23T09:59:00Z", [6_878.137, -800.0, 100.0]),
+                ("2026-12-23T10:00:40Z", [7_078.137, 0.0, 100.0]),
+                ("2026-12-23T10:02:00Z", [6_878.137, 800.0, 100.0]),
+            ],
+        );
+        let result = guide(&window);
+        assert_eq!(peak(&result).time, "2026-12-23T10:00:40Z");
+        assert_eq!(result.samples[0].time, window.start);
+        assert_eq!(result.samples.last().unwrap().time, window.end);
+    }
+
+    #[test]
+    fn equal_or_endpoint_peak_times_do_not_remove_start_or_end_roles() {
+        let mut window = pointing_window(
+            "2026-12-23T10:00:00Z",
+            "2026-12-23T10:00:20Z",
+            &[
+                ("2026-12-23T10:00:00Z", [6_878.137, 500.0, 0.0]),
+                ("2026-12-23T10:00:20Z", [6_878.137, 500.0, 0.0]),
+            ],
+        );
+        let result = guide(&window);
+        assert_eq!(result.samples.len(), 3);
+        assert_eq!(result.samples[0].time, result.samples[1].time);
+        assert_eq!(result.samples[0].role, PointingRole::Start);
+        assert_eq!(result.samples[1].role, PointingRole::Peak);
+        window.track[1].x_km = 7_378.137;
+        let result = guide(&window);
+        assert_eq!(result.samples.len(), 3);
+        assert_eq!(result.samples[1].time, result.samples[2].time);
+        assert_eq!(result.samples[1].role, PointingRole::Peak);
+        assert_eq!(result.samples[2].role, PointingRole::End);
+    }
+
+    #[test]
+    fn missing_tracks_are_errors_only_for_pointing_rendering() {
+        let window = pointing_window("2026-12-23T10:00:00Z", "2026-12-23T10:02:00Z", &[]);
+        assert_eq!(pointing_guide(&window, 0.0, 0.0).unwrap(), None);
+        let report = pointing_report(window);
+        assert!(render_pointing(&report)
+            .unwrap_err()
+            .contains("未提供轨迹，无法计算方向"));
+        assert!(render(&report).contains("\t12\t0\n"));
+        assert!(render_ics(&report).unwrap().contains("BEGIN:VEVENT\r\n"));
+        let mut empty = report;
+        empty.windows.clear();
+        assert!(render_pointing(&empty).unwrap().contains("无匹配过境窗口"));
+    }
+
+    #[test]
+    fn track_parser_rejects_bad_shapes_times_coordinates_and_coverage() {
+        let first = serde_json::json!({
+            "time": "2026-12-23T10:00:00Z", "x_km": 6878.137, "y_km": -300, "z_km": 0
+        });
+        let last = serde_json::json!({
+            "time": "2026-12-23T10:02:00Z", "x_km": 6878.137, "y_km": 300, "z_km": 0
+        });
+        let mut missing_coordinate = first.clone();
+        missing_coordinate.as_object_mut().unwrap().remove("x_km");
+        let mut string_coordinate = first.clone();
+        string_coordinate["y_km"] = Value::String("300".to_owned());
+        let mut bad_time = first.clone();
+        bad_time["time"] = Value::String("错误时间".to_owned());
+        let mut missing_time = first.clone();
+        missing_time.as_object_mut().unwrap().remove("time");
+        let mut late_start = first.clone();
+        late_start["time"] = Value::String("2026-12-23T10:00:01Z".to_owned());
+        let mut early_end = last.clone();
+        early_end["time"] = Value::String("2026-12-23T10:01:59Z".to_owned());
+        let invalid_tracks = vec![
+            serde_json::json!([]),
+            serde_json::json!({}),
+            serde_json::json!([first.clone()]),
+            serde_json::json!([Value::Null, last.clone()]),
+            serde_json::json!([first.clone(), first.clone(), last.clone()]),
+            serde_json::json!([last.clone(), first.clone()]),
+            serde_json::json!([missing_coordinate, last.clone()]),
+            serde_json::json!([string_coordinate, last.clone()]),
+            serde_json::json!([bad_time, last.clone()]),
+            serde_json::json!([missing_time, last.clone()]),
+            serde_json::json!([late_start, last.clone()]),
+            serde_json::json!([first.clone(), early_end]),
+        ];
+        for track in invalid_tracks {
+            let input = serde_json::json!({
+                "captured_at": "2026-12-23T00:00:00Z",
+                "targets": [{"id": "guide", "name": "测试星", "orbit": {}, "pass_windows": [{
+                    "start": "2026-12-23T10:00:00Z", "end": "2026-12-23T10:02:00Z",
+                    "latitude_deg": 0, "longitude_deg": 0, "track": track
+                }]}]
+            });
+            assert!(parse_catalog(&input.to_string()).is_err(), "{input}");
+        }
+    }
+
+    #[test]
+    fn manually_constructed_tracks_are_validated_and_observer_crossings_rejected() {
+        let window = pointing_window(
+            "2026-12-23T10:00:00Z",
+            "2026-12-23T10:00:20Z",
+            &[
+                ("2026-12-23T10:00:00Z", [6_878.137, 0.0, 0.0]),
+                ("2026-12-23T10:00:20Z", [5_878.137, 0.0, 0.0]),
+            ],
+        );
+        assert!(pointing_guide(&window, 0.0, 0.0)
+            .unwrap_err()
+            .contains("重合"));
+        let mut invalid = window.clone();
+        invalid.track[1].time = invalid.track[0].time.clone();
+        assert!(pointing_guide(&invalid, 0.0, 0.0)
+            .unwrap_err()
+            .contains("递增"));
+        invalid = window.clone();
+        invalid.track[0].x_km = f64::NAN;
+        assert!(pointing_guide(&invalid, 0.0, 0.0)
+            .unwrap_err()
+            .contains("有限"));
+        invalid = window;
+        invalid.track[1].time = "2026-12-23T10:00:19Z".to_owned();
+        assert!(pointing_guide(&invalid, 0.0, 0.0)
+            .unwrap_err()
+            .contains("覆盖"));
+        assert!(pointing_guide(&invalid, 91.0, 0.0).is_err());
+    }
+
+    #[test]
+    fn compass_direction_covers_sixteen_sectors_and_half_open_boundaries() {
+        for (azimuth_deg, expected) in [
+            (0.0, "北"),
+            (22.5, "北东北"),
+            (45.0, "东北"),
+            (67.5, "东东北"),
+            (90.0, "东"),
+            (112.5, "东东南"),
+            (135.0, "东南"),
+            (157.5, "南东南"),
+            (180.0, "南"),
+            (202.5, "南西南"),
+            (225.0, "西南"),
+            (247.5, "西西南"),
+            (270.0, "西"),
+            (292.5, "西西北"),
+            (315.0, "西北"),
+            (337.5, "北西北"),
+        ] {
+            for sample_deg in [azimuth_deg - 11.25, azimuth_deg, azimuth_deg + 11.249999] {
+                assert_eq!(compass_direction(sample_deg), expected, "{sample_deg}°");
+            }
+        }
+        for azimuth_deg in [-360.0, 348.75, 360.0, 720.0] {
+            assert_eq!(compass_direction(azimuth_deg), "北", "{azimuth_deg}°");
+        }
+    }
+
+    #[test]
+    fn pointing_angles_normalize_north_rounding_and_negative_zero() {
+        assert_eq!(compass_direction(0.0), "北");
+        assert_eq!(compass_direction(359.999), "北");
+        assert_eq!(compass_direction(90.0), "东");
+        assert_eq!(compass_direction(180.0), "南");
+        assert_eq!(compass_direction(270.0), "西");
+        assert_eq!(render_angle(359.999, true), "0.00");
+        assert_eq!(render_angle(-0.0001, false), "0.00");
+        assert_eq!(render_angle(-12.345, false), "-12.35");
+    }
+
+    #[test]
+    fn pointing_timestamp_format_preserves_utc_fraction_and_dates_before_epoch() {
+        for timestamp in [
+            "0001-01-01T00:00:00.000000001Z",
+            "1969-12-31T23:59:59.5Z",
+            "2026-12-23T10:00:00.123456789Z",
+            "9999-12-31T23:59:59.999999999Z",
+        ] {
+            let parsed = parse_timestamp(timestamp).unwrap();
+            assert_eq!(format_pointing_timestamp(parsed), timestamp);
+            assert_eq!(timestamp_from_nanos(timestamp_nanos(parsed)), parsed);
+        }
     }
 }
