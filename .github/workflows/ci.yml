@@ -151,6 +151,8 @@ jobs:
         run: |
           cargo run --quiet --example pass_windows
           cargo run --locked --bin smoke_spacehound_pass_windows
+      - name: 逐分钟观测指引端到端实跑
+        run: python3 scripts/smoke_spacehound_pointing_guide.py
       - name: 磁盘快照差异 CLI 实跑
         run: bash scripts/smoke_scan_diff.sh --binary target/debug/spacehound
       - name: 扫描快照对比实跑
