@@ -488,6 +488,44 @@ enum Command {
         )]
         max_inclination_deg: Option<f64>,
     },
+    /// 查询目标扫描记录中的卫星过境窗口
+    #[command(
+        disable_help_flag = true,
+        help_template = "{before-help}{about-with-newline}用法：{usage}\n\n参数：\n{positionals}\n\n选项：\n{options}{after-help}",
+        after_help = "示例：\n  spacehound pass-windows /数据/目标扫描.json --latitude 31.2 --longitude 121.5 --start 2026-01-01T00:00:00Z --end 2026-01-02T00:00:00Z"
+    )]
+    PassWindows {
+        #[command(flatten)]
+        _help: HelpFlags,
+        /// 目标扫描 JSON 文件
+        #[arg(
+            value_name = "文件.json",
+            required_unless_present = "input_option",
+            conflicts_with = "input_option"
+        )]
+        input: Option<PathBuf>,
+        /// 目标扫描 JSON 文件（也可使用位置参数）
+        #[arg(long = "input", value_name = "文件.json")]
+        input_option: Option<PathBuf>,
+        /// 观察位置纬度（度）
+        #[arg(long, value_parser = parse_finite_number, value_name = "度")]
+        latitude: f64,
+        /// 观察位置经度（度）
+        #[arg(long, value_parser = parse_finite_number, value_name = "度")]
+        longitude: f64,
+        /// 查询开始时间（ISO-8601）
+        #[arg(long, alias = "from", value_name = "时间")]
+        start: String,
+        /// 查询结束时间（ISO-8601）
+        #[arg(long, alias = "to", value_name = "时间")]
+        end: String,
+        /// 只查询指定目标 ID
+        #[arg(long, value_name = "目标ID")]
+        target_id: Option<String>,
+        /// 覆盖窗口半径（千米）
+        #[arg(long, value_parser = parse_finite_number, value_name = "千米")]
+        radius_km: Option<f64>,
+    },
     /// 直接比较两个目录中的文件内容和元数据
     #[command(
         disable_help_flag = true,
@@ -674,6 +712,16 @@ fn parse_orbit_filter_number(value: &str) -> Result<f64, String> {
         .map_err(|_| format!("{value:?} 不是有效数字"))?;
     if !number.is_finite() {
         return Err("轨道筛选参数必须是有限数字".to_owned());
+    }
+    Ok(number)
+}
+
+fn parse_finite_number(value: &str) -> Result<f64, String> {
+    let number = value
+        .parse::<f64>()
+        .map_err(|_| format!("{value:?} 不是有效数字"))?;
+    if !number.is_finite() {
+        return Err("必须是有限数字".to_owned());
     }
     Ok(number)
 }
@@ -1320,6 +1368,42 @@ fn main() -> Result<(), Box<dyn Error>> {
                 )
             })?;
             print!("{}", spacehound::orbit_filter::render(&report));
+        }
+        Command::PassWindows {
+            input,
+            input_option,
+            latitude,
+            longitude,
+            start,
+            end,
+            target_id,
+            radius_km,
+            ..
+        } => {
+            let input = input
+                .or(input_option)
+                .expect("clap requires a pass-window input");
+            let catalog = spacehound::pass_windows::load_catalog(&input).map_err(|error| {
+                io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    format!("无法读取过境窗口记录 {}：{error}", input.display()),
+                )
+            })?;
+            let query = spacehound::pass_windows::PassQuery {
+                latitude_deg: latitude,
+                longitude_deg: longitude,
+                start,
+                end,
+                target_id,
+                radius_km,
+            };
+            let report = spacehound::pass_windows::query(&catalog, &query).map_err(|error| {
+                io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    format!("过境窗口查询失败：{error}"),
+                )
+            })?;
+            print!("{}", spacehound::pass_windows::render(&report));
         }
         Command::CompareDirs {
             old_root,

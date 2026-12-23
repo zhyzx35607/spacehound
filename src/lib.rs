@@ -18,6 +18,7 @@ pub mod hardlink_inspect;
 pub mod large_file_review;
 pub mod open_deleted;
 pub mod orbit_filter;
+pub mod pass_windows;
 pub mod scan_report;
 pub mod snapshots;
 pub mod stale_large_files;
