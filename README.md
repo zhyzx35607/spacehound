@@ -282,7 +282,9 @@ cargo run --locked --bin smoke_spacehound_orbit_filter
 
 ### 按地点和时间筛选过境窗口
 
-`pass-windows` 从目标扫描 JSON 中读取预先计算的过境窗口，并按观测地点和时间范围列出匹配项。输入文件的顶层仍使用 `captured_at` 和 `targets`；每个目标可在 `pass_windows` 数组中提供窗口，`passes` 也作为兼容别名接受。窗口至少包含 `start`、`end`、`latitude_deg` 和 `longitude_deg`；可选的 `radius_km` 缺省为 `0` 千米，也可提供 `max_elevation_deg`：
+`pass-windows` 从目标扫描 JSON 中读取预先计算的过境窗口，并按观测地点和时间范围列出匹配项。输入文件的顶层仍使用 `captured_at` 和 `targets`；每个目标可在 `pass_windows` 数组中提供窗口，`passes` 也作为兼容别名接受。窗口至少包含 `start`、`end`、`latitude_deg` 和 `longitude_deg`；可选的 `radius_km` 缺省为 `0` 千米，也可提供 `max_elevation_deg`。
+
+下面的 JSON 是用于说明字段的脱敏合成数据，不代表实时轨道或实际观测目标：
 
 ```json
 {

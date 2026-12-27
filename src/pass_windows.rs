@@ -9,7 +9,7 @@
 
 use crate::target_scan_diff::{parse_scan, Target};
 use serde_json::{Map, Number, Value};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::fmt::Write as _;
 use std::fs;
 use std::path::Path;
@@ -748,6 +748,7 @@ pub fn render_ics(report: &PassReport) -> Result<String, String> {
 
     let captured_at =
         parse_timestamp(&report.captured_at).map_err(|error| format!("捕获时间无效：{error}"))?;
+    let mut uids = HashSet::with_capacity(report.windows.len());
     for window in &report.windows {
         let start = parse_timestamp(&window.start)
             .map_err(|error| format!("目标 {:?} 的开始时间无效：{error}", window.target_id))?;
@@ -758,9 +759,14 @@ pub fn render_ics(report: &PassReport) -> Result<String, String> {
             report.query.latitude_deg,
             report.query.longitude_deg,
         )?;
-        append_ics_line(&mut output, "BEGIN:VEVENT");
-
         let uid = pass_uid(report, window, start, end);
+        if !uids.insert(uid.clone()) {
+            return Err(format!(
+                "目标 {:?} 的过境事件 UID 重复，已中止日历导出",
+                window.target_id
+            ));
+        }
+        append_ics_line(&mut output, "BEGIN:VEVENT");
         append_ics_property(&mut output, "UID", &uid);
         append_ics_property(&mut output, "DTSTAMP", &format_timestamp(captured_at));
         append_ics_property(&mut output, "DTSTART", &format_timestamp(start));

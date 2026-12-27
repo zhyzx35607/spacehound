@@ -56,6 +56,14 @@ def command_for(binary, time_range, calendar=None):
     return command
 
 
+def pointing_command_for(binary, time_range):
+    return [
+        str(binary), "pass-windows", str(FIXTURE),
+        "--latitude", LATITUDE, "--longitude", LONGITUDE,
+        "--start", time_range[0], "--end", time_range[1], "--pointing",
+    ]
+
+
 def parse_rows(output):
     lines = output.splitlines()
     header = "目标ID\t目标名称\t开始\t结束\t峰值仰角(°)\t距离(km)"
@@ -148,7 +156,57 @@ def ics_time(value):
     return timestamp.astimezone(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
 
 
-def verify_export(calendar, rows, captured_at, require_directions=False):
+def parse_pointing(output):
+    guides = {}
+    seen_windows = set()
+    target_id = None
+    window = None
+    for line in output.splitlines():
+        if line.startswith("目标ID："):
+            target_id = line.split("\t", 1)[0].removeprefix("目标ID：")
+            window = None
+        elif line.startswith("窗口：") and target_id is not None:
+            start, separator, end = line.removeprefix("窗口：").partition(" 至 ")
+            if not separator:
+                raise AssertionError(f"malformed pointing window: {line!r}")
+            window = (target_id, start, end)
+            if window in seen_windows:
+                raise AssertionError(f"duplicate pointing window: {window!r}")
+            seen_windows.add(window)
+        elif window is not None and line.startswith(("起点\t", "最高点\t", "终点\t")):
+            fields = line.split("\t")
+            if len(fields) != 5:
+                raise AssertionError(f"malformed pointing row: {line!r}")
+            guide = guides.setdefault(window, {})
+            if fields[0] in guide:
+                raise AssertionError(f"duplicate pointing role {fields[0]!r} for {window!r}")
+            guide[fields[0]] = tuple(fields[1:])
+    return guides
+
+
+def parse_ics_point(role, line):
+    prefix = f"{role}（UTC）："
+    if not line.startswith(prefix):
+        raise AssertionError(f"malformed {role} detail: {line!r}")
+    fields = line.removeprefix(prefix).split("，")
+    if len(fields) != 4:
+        raise AssertionError(f"malformed {role} detail: {line!r}")
+    timestamp, direction, azimuth_field, elevation_field = fields
+    if azimuth_field == "方位角未定义":
+        if direction != "未定义（天顶/天底）":
+            raise AssertionError(f"incorrect undefined {role} direction: {line!r}")
+        azimuth = "-"
+    elif azimuth_field.startswith("方位角 ") and azimuth_field.endswith("°"):
+        azimuth = azimuth_field.removeprefix("方位角 ").removesuffix("°")
+    else:
+        raise AssertionError(f"malformed {role} azimuth: {line!r}")
+    if not elevation_field.startswith("仰角 ") or not elevation_field.endswith("°"):
+        raise AssertionError(f"malformed {role} elevation: {line!r}")
+    elevation = elevation_field.removeprefix("仰角 ").removesuffix("°")
+    return timestamp, direction, azimuth, elevation
+
+
+def verify_export(calendar, rows, captured_at, pointing_guides=None):
     events = parse_ics(calendar)
     if len(events) != len(rows):
         raise AssertionError(f"ICS event count {len(events)} != query row count {len(rows)}")
@@ -156,6 +214,7 @@ def verify_export(calendar, rows, captured_at, require_directions=False):
     if len(rows_by_key) != len(rows):
         raise AssertionError("query contains duplicate pass identities")
     uids = {}
+    unique_uids = set()
     for event in events:
         required = ("UID", "DTSTAMP", "DTSTART", "DTEND", "SUMMARY", "DESCRIPTION")
         if any(name not in event for name in required):
@@ -178,24 +237,37 @@ def verify_export(calendar, rows, captured_at, require_directions=False):
             raise AssertionError(f"non-UTC DTSTART/DTEND for {key!r}")
         if unescape_text(event["SUMMARY"]) != f"过境：{row[1]}":
             raise AssertionError(f"incorrect summary for {key!r}")
-        if not event["UID"] or key in uids:
+        if not event["UID"] or key in uids or event["UID"] in unique_uids:
             raise AssertionError(f"empty UID or duplicate event: {key!r}")
-        if require_directions:
+        unique_uids.add(event["UID"])
+        expected_elevation = "未知" if row[4] == "-" else f"{row[4]}°"
+        if f"最大仰角{expected_elevation}" not in lines:
+            raise AssertionError(f"incorrect maximum elevation for {key!r}")
+        if pointing_guides is not None:
             if start[:10] == end[:10]:
                 raise AssertionError("cross-day fixture window no longer crosses UTC midnight")
             if "方向约定：真北为0°，向东顺时针；地平线仰角0°，天顶90°。" not in lines:
                 raise AssertionError("event is missing the direction convention")
+            guide = pointing_guides.get(key)
+            if guide is None:
+                raise AssertionError(f"official pointing output omitted pass {key!r}")
             for role in ("起点", "最高点", "终点"):
                 point = next((line for line in lines if line.startswith(f"{role}（UTC）：")), None)
-                if point is None or "方位角 " not in point or "仰角 " not in point:
+                if point is None:
                     raise AssertionError(f"event is missing {role} direction fields")
+                actual = parse_ics_point(role, point)
+                if actual != guide.get(role):
+                    raise AssertionError(
+                        f"ICS {role} does not match official pointing output: "
+                        f"{actual!r} != {guide.get(role)!r} for {key!r}"
+                    )
         uids[key] = event["UID"]
     if set(uids) != set(rows_by_key):
         raise AssertionError("ICS omitted one or more query rows")
     return uids
 
 
-def exercise(binary, time_range, calendar, captured_at, require_directions=False):
+def exercise(binary, time_range, calendar, captured_at, verify_directions=False):
     rows = parse_rows(run(command_for(binary, time_range), "query").stdout)
     export = run(command_for(binary, time_range, calendar), "ICS export")
     if export.stdout:
@@ -204,7 +276,13 @@ def exercise(binary, time_range, calendar, captured_at, require_directions=False
         raise AssertionError(f"ICS export omitted its success notice: {export.stderr!r}")
     if not rows and "无匹配过境窗口" not in export.stderr:
         raise AssertionError("empty ICS export omitted its no-match notice")
-    return rows, verify_export(calendar, rows, captured_at, require_directions)
+    pointing_guides = None
+    if verify_directions:
+        pointing_output = run(
+            pointing_command_for(binary, time_range), "official pointing query"
+        ).stdout
+        pointing_guides = parse_pointing(pointing_output)
+    return rows, verify_export(calendar, rows, captured_at, pointing_guides)
 
 
 def main():
