@@ -244,6 +244,19 @@ fn event_uid_is_stable_for_the_same_report() {
 }
 
 #[test]
+fn duplicate_pass_windows_are_rejected_before_export() {
+    let mut report = report_with_window();
+    report.windows.push(report.windows[0].clone());
+
+    let error = render_ics(&report).unwrap_err();
+
+    assert!(
+        error.contains("UID 重复，已中止日历导出"),
+        "unexpected error: {error}"
+    );
+}
+
+#[test]
 fn event_uid_ignores_capture_time_query_bounds_and_display_metadata() {
     let baseline = render_ics(&report_with_window()).unwrap();
     let baseline_uid = uid_lines(&baseline);
