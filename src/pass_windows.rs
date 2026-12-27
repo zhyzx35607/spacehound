@@ -324,6 +324,15 @@ pub fn pointing_guide(
     latitude_deg: f64,
     longitude_deg: f64,
 ) -> Result<Option<PointingGuide>, String> {
+    pointing_guide_impl(window, latitude_deg, longitude_deg, true)
+}
+
+fn pointing_guide_impl(
+    window: &PassMatch,
+    latitude_deg: f64,
+    longitude_deg: f64,
+    include_minute_samples: bool,
+) -> Result<Option<PointingGuide>, String> {
     validate_coordinates(latitude_deg, longitude_deg)
         .map_err(|error| format!("观测位置无效：{error}"))?;
     let start =
@@ -343,7 +352,7 @@ pub fn pointing_guide(
     } else {
         (duration_nanos - 1) / minute_nanos
     };
-    if minute_count > 100_000 {
+    if include_minute_samples && minute_count > 100_000 {
         return Err("窗口过长，逐分钟方向采样不能超过 100000 条".to_owned());
     }
 
@@ -354,10 +363,12 @@ pub fn pointing_guide(
         (peak, PointingRole::Peak),
         (end, PointingRole::End),
     ];
-    for minute in 1..=minute_count {
-        let timestamp = timestamp_from_nanos(timestamp_nanos(start) + minute * minute_nanos);
-        if timestamp != peak {
-            schedule.push((timestamp, PointingRole::Minute));
+    if include_minute_samples {
+        for minute in 1..=minute_count {
+            let timestamp = timestamp_from_nanos(timestamp_nanos(start) + minute * minute_nanos);
+            if timestamp != peak {
+                schedule.push((timestamp, PointingRole::Minute));
+            }
         }
     }
     schedule.sort_unstable();
@@ -742,6 +753,11 @@ pub fn render_ics(report: &PassReport) -> Result<String, String> {
             .map_err(|error| format!("目标 {:?} 的开始时间无效：{error}", window.target_id))?;
         let end = parse_timestamp(&window.end)
             .map_err(|error| format!("目标 {:?} 的结束时间无效：{error}", window.target_id))?;
+        let pointing_details = ics_pointing_details(
+            window,
+            report.query.latitude_deg,
+            report.query.longitude_deg,
+        )?;
         append_ics_line(&mut output, "BEGIN:VEVENT");
 
         let uid = pass_uid(report, window, start, end);
@@ -761,15 +777,16 @@ pub fn render_ics(report: &PassReport) -> Result<String, String> {
             .map(|value| format!("{}°", render_number(value)))
             .unwrap_or_else(|| "未知".to_owned());
         let description = format!(
-            "{}\n观测{}，{}\n最大仰角{}\n目标ID：{}\n窗口：{} 至 {}\n距离：{} 千米",
+            "{}\n观测{}，{}\n最大仰角{}\n目标ID：{}\n窗口：{} 至 {}\n距离：{} 千米\n{}",
             window.target_name,
             render_number(report.query.latitude_deg),
             render_number(report.query.longitude_deg),
             elevation,
             window.target_id,
-            window.start,
-            window.end,
+            format_pointing_timestamp(start),
+            format_pointing_timestamp(end),
             render_number(window.distance_km),
+            pointing_details,
         );
         append_ics_property(&mut output, "DESCRIPTION", &description);
 
@@ -777,6 +794,49 @@ pub fn render_ics(report: &PassReport) -> Result<String, String> {
     }
     append_ics_line(&mut output, "END:VCALENDAR");
     Ok(output)
+}
+
+fn ics_pointing_details(
+    window: &PassMatch,
+    latitude_deg: f64,
+    longitude_deg: f64,
+) -> Result<String, String> {
+    let guide = pointing_guide_impl(window, latitude_deg, longitude_deg, false)
+        .map_err(|error| format!("目标 {:?}：{error}", window.target_id))?;
+    let Some(guide) = guide else {
+        return Ok(
+            "方向指引：窗口未提供轨迹，无法计算起点、最高点与终点的方位角和仰角。".to_owned(),
+        );
+    };
+
+    let mut details = vec!["方向约定：真北为0°，向东顺时针；地平线仰角0°，天顶90°。".to_owned()];
+    for sample in guide.samples.iter().filter(|sample| {
+        matches!(
+            sample.role,
+            PointingRole::Start | PointingRole::Peak | PointingRole::End
+        )
+    }) {
+        let role = match sample.role {
+            PointingRole::Start => "起点",
+            PointingRole::Peak => "最高点",
+            PointingRole::Minute | PointingRole::End => "终点",
+        };
+        let direction = match sample.azimuth_deg {
+            Some(azimuth) => format!(
+                "{}，方位角 {}°",
+                compass_direction(azimuth),
+                render_angle(azimuth, true)
+            ),
+            None => "方位未定义（天顶/天底），方位角未定义".to_owned(),
+        };
+        details.push(format!(
+            "{role}（UTC）：{}，{}，仰角 {}°",
+            sample.time,
+            direction,
+            render_angle(sample.elevation_deg, false)
+        ));
+    }
+    Ok(details.join("\n"))
 }
 
 fn append_ics_line(output: &mut String, line: &str) {
