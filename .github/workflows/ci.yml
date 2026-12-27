@@ -53,6 +53,8 @@ jobs:
         run: cargo test --all --locked
       - name: 构建
         run: cargo build --locked --bin spacehound
+      - name: 过境日历导出冒烟验证
+        run: python3 scripts/smoke_spacehound_pass_calendar.py --binary target/debug/spacehound
       - name: release 目录扫描回放
         run: |
           cargo build --release --locked

@@ -288,6 +288,41 @@ def verify_calendar(path, expected_events, operation):
     return calendar_bytes
 
 
+def parse_calendar_events(calendar_bytes, operation):
+    logical_lines = []
+    for line in calendar_bytes.decode("utf-8").split("\r\n")[:-1]:
+        if line.startswith((" ", "\t")):
+            if not logical_lines:
+                raise AssertionError(f"{operation} starts with a folded line")
+            logical_lines[-1] += line[1:]
+        else:
+            logical_lines.append(line)
+
+    events = []
+    event = None
+    for line in logical_lines:
+        if line == "BEGIN:VEVENT":
+            if event is not None:
+                raise AssertionError(f"{operation} contains a nested VEVENT")
+            event = {}
+        elif line == "END:VEVENT":
+            if event is None:
+                raise AssertionError(f"{operation} closes a missing VEVENT")
+            events.append(event)
+            event = None
+        elif event is not None:
+            name, separator, value = line.partition(":")
+            if not separator:
+                raise AssertionError(f"{operation} contains a malformed event property")
+            name = name.split(";", 1)[0].upper()
+            if name in event:
+                raise AssertionError(f"{operation} contains duplicate {name} properties")
+            event[name] = value
+    if event is not None:
+        raise AssertionError(f"{operation} leaves a VEVENT open")
+    return events
+
+
 def resolve_binary(binary_argument):
     if binary_argument is not None:
         binary = binary_argument.resolve()
@@ -451,8 +486,42 @@ def main():
         )
         first_calendar = verify_calendar(first_calendar_path, 3, "complete ICS export")
         second_calendar = verify_calendar(second_calendar_path, 3, "track-free ICS export")
-        if first_calendar != second_calendar:
-            raise AssertionError("ICS output changed after removing all tracks")
+        first_events = parse_calendar_events(first_calendar, "complete ICS export")
+        second_events = parse_calendar_events(second_calendar, "track-free ICS export")
+        for operation, events in (
+            ("complete ICS export", first_events),
+            ("track-free ICS export", second_events),
+        ):
+            if any(not event.get(name) for event in events for name in ("UID", "DTSTART", "DTEND")):
+                raise AssertionError(f"{operation} contains an event without identity or times")
+        first_identity = [
+            (event["UID"], event["DTSTART"], event["DTEND"]) for event in first_events
+        ]
+        second_identity = [
+            (event["UID"], event["DTSTART"], event["DTEND"]) for event in second_events
+        ]
+        if first_identity != second_identity:
+            raise AssertionError("track removal changed event identity or UTC times")
+
+        tracked_description = "\n".join(event.get("DESCRIPTION", "") for event in first_events)
+        require_contains(
+            tracked_description,
+            ("方向约定：", "起点（UTC）：", "最高点（UTC）：", "终点（UTC）：", "方位角", "仰角"),
+            "tracked ICS export",
+        )
+        track_free_description = "\n".join(
+            event.get("DESCRIPTION", "") for event in second_events
+        )
+        require_contains(
+            track_free_description,
+            ("方向指引：窗口未提供轨迹，无法计算起点、最高点与终点的方位角和仰角。",),
+            "track-free ICS export",
+        )
+        if any(
+            role in track_free_description
+            for role in ("起点（UTC）：", "最高点（UTC）：", "终点（UTC）：")
+        ):
+            raise AssertionError("track-free ICS export contains invented direction details")
 
         run_command(
             [sys.executable, str(PASS_CALENDAR_SCRIPT), "--binary", str(binary)],

@@ -492,7 +492,7 @@ enum Command {
     #[command(
         disable_help_flag = true,
         help_template = "{before-help}{about-with-newline}用法：{usage}\n\n参数：\n{positionals}\n\n选项：\n{options}{after-help}",
-        after_help = "示例：\n  spacehound pass-windows /数据/目标扫描.json --latitude 31.2 --longitude 121.5 --start 2026-12-23T00:00:00Z --end 2026-12-24T00:00:00Z\n  spacehound pass-windows /数据/目标扫描.json --latitude 31.2 --longitude 121.5 --start 2026-12-23T00:00:00Z --end 2026-12-24T00:00:00Z --pointing\n  spacehound pass-windows /数据/目标扫描.json --latitude 31.2 --longitude 121.5 --start 2026-12-23T00:00:00Z --end 2026-12-24T00:00:00Z --ics /tmp/过境日历.ics\n\n观测指引需要窗口中的预计算地固轨迹；时间统一显示为 UTC。几何过境不保证肉眼可见，实际观测仍受光照、天气与遮挡影响。"
+        after_help = "示例：\n  spacehound pass-windows /数据/目标扫描.json --latitude 31.2 --longitude 121.5 --start 2026-12-23T00:00:00Z --end 2026-12-24T00:00:00Z\n  spacehound pass-windows /数据/目标扫描.json --latitude 31.2 --longitude 121.5 --start 2026-12-23T00:00:00Z --end 2026-12-24T00:00:00Z --pointing\n  spacehound pass-windows /数据/目标扫描.json --latitude 31.2 --longitude 121.5 --start 2026-12-23T00:00:00Z --end 2026-12-24T00:00:00Z --ics /tmp/过境日历.ics\n\n日历事件时间使用 UTC；轨迹可用时会附起点、最高点和终点的方位与仰角。观测指引需要窗口中的预计算地固轨迹；几何过境不保证肉眼可见，实际观测仍受光照、天气与遮挡影响。"
     )]
     PassWindows {
         #[command(flatten)]
@@ -528,7 +528,7 @@ enum Command {
         /// 显示起点、最高点、终点及逐分钟观测方向；需要预计算轨迹，与 --ics 互斥
         #[arg(long, conflicts_with = "ics")]
         pointing: bool,
-        /// 将匹配的过境窗口导出为 iCalendar；省略路径时写入标准输出
+        /// 将匹配窗口导出为 UTC iCalendar，轨迹可用时附三点方位；省略路径时写入标准输出
         #[arg(
             long,
             value_name = "文件.ics",

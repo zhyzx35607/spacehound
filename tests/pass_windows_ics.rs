@@ -1,4 +1,4 @@
-use spacehound::pass_windows::{parse_catalog, query, render_ics, PassQuery};
+use spacehound::pass_windows::{parse_catalog, pointing_guide, query, render_ics, PassQuery};
 
 fn report_with_window() -> spacehound::pass_windows::PassReport {
     report_with_settings(
@@ -52,6 +52,91 @@ fn report_with_settings(
     .unwrap()
 }
 
+fn report_with_track() -> spacehound::pass_windows::PassReport {
+    let catalog = parse_catalog(
+        r#"{
+            "captured_at":"2026-12-23T00:00:00Z",
+            "targets":[{
+                "id":"iss",
+                "name":"带轨迹目标",
+                "orbit":{},
+                "pass_windows":[{
+                    "start":"2026-12-23T18:00:00+08:00",
+                    "end":"2026-12-23T18:03:00+08:00",
+                    "latitude_deg":0,
+                    "longitude_deg":0,
+                    "radius_km":10,
+                    "max_elevation_deg":45,
+                    "track":[
+                        {"time":"2026-12-23T18:00:00+08:00","x_km":6878.137,"y_km":-500,"z_km":500},
+                        {"time":"2026-12-23T18:03:00+08:00","x_km":6878.137,"y_km":1500,"z_km":500}
+                    ]
+                }]
+            }]
+        }"#,
+    )
+    .unwrap();
+    query(
+        &catalog,
+        &PassQuery {
+            latitude_deg: 0.0,
+            longitude_deg: 0.0,
+            start: "2026-12-23T10:00:00Z".to_owned(),
+            end: "2026-12-23T10:03:00Z".to_owned(),
+            target_id: None,
+            radius_km: None,
+        },
+    )
+    .unwrap()
+}
+
+fn report_with_long_track() -> spacehound::pass_windows::PassReport {
+    let catalog = parse_catalog(
+        r#"{
+            "captured_at":"2026-12-23T00:00:00Z",
+            "targets":[{
+                "id":"long-window",
+                "name":"长窗口目标",
+                "orbit":{},
+                "pass_windows":[{
+                    "start":"2026-12-23T00:00:00Z",
+                    "end":"2027-03-03T00:00:00Z",
+                    "latitude_deg":0,
+                    "longitude_deg":0,
+                    "radius_km":10,
+                    "max_elevation_deg":45,
+                    "track":[
+                        {"time":"2026-12-23T00:00:00Z","x_km":6878.137,"y_km":-500,"z_km":500},
+                        {"time":"2027-03-03T00:00:00Z","x_km":6878.137,"y_km":1500,"z_km":500}
+                    ]
+                }]
+            }]
+        }"#,
+    )
+    .unwrap();
+    query(
+        &catalog,
+        &PassQuery {
+            latitude_deg: 0.0,
+            longitude_deg: 0.0,
+            start: "2026-12-23T00:00:00Z".to_owned(),
+            end: "2027-03-03T00:00:00Z".to_owned(),
+            target_id: None,
+            radius_km: None,
+        },
+    )
+    .unwrap()
+}
+
+fn description_text(calendar: &str) -> String {
+    let unfolded = calendar.replace("\r\n ", "");
+    unfolded
+        .lines()
+        .find_map(|line| line.strip_prefix("DESCRIPTION:"))
+        .expect("VEVENT should include a DESCRIPTION")
+        .replace("\\n", "\n")
+}
+
 fn uid_lines(calendar: &str) -> Vec<&str> {
     calendar
         .lines()
@@ -79,14 +164,74 @@ fn renders_utc_event_fields_and_chinese_pass_details() {
         "offset timestamp should be normalized to UTC: {calendar:?}"
     );
 
-    let description = calendar
-        .lines()
-        .find(|line| line.starts_with("DESCRIPTION:"))
-        .expect("VEVENT should include a DESCRIPTION");
+    let description = description_text(&calendar);
     assert!(description.contains("国际空间站"), "{description}");
     assert!(description.contains("31.2304"), "{description}");
     assert!(description.contains("121.4737"), "{description}");
     assert!(description.contains("42.5"), "{description}");
+    assert!(
+        description.contains("窗口：2026-12-23T01:00:00Z 至 2026-12-23T01:15:30Z"),
+        "window description should use UTC: {description}"
+    );
+    assert!(
+        description
+            .contains("方向指引：窗口未提供轨迹，无法计算起点、最高点与终点的方位角和仰角。"),
+        "missing trajectories should be explained without blocking export: {description}"
+    );
+}
+
+#[test]
+fn description_includes_start_peak_and_end_pointing_details_in_utc() {
+    let calendar = render_ics(&report_with_track()).unwrap();
+    let description = description_text(&calendar);
+
+    assert!(
+        description.contains("方向约定：真北为0°，向东顺时针；地平线仰角0°，天顶90°。"),
+        "description should define angle conventions: {description}"
+    );
+    assert!(
+        description.contains("窗口：2026-12-23T10:00:00Z 至 2026-12-23T10:03:00Z"),
+        "window description should use UTC: {description}"
+    );
+    assert!(
+        description
+            .contains("起点（UTC）：2026-12-23T10:00:00Z，西北，方位角 315.00°，仰角 35.26°"),
+        "description should include the starting direction: {description}"
+    );
+    assert!(
+        description.contains("最高点（UTC）：2026-12-23T10:00:45Z，北，方位角 0.00°，仰角 45.00°"),
+        "description should include the peak direction: {description}"
+    );
+    assert!(
+        description
+            .contains("终点（UTC）：2026-12-23T10:03:00Z，东东北，方位角 71.57°，仰角 17.55°"),
+        "description should include the ending direction: {description}"
+    );
+    assert!(
+        !description.contains("逐分钟"),
+        "calendar details should only include the three requested stages: {description}"
+    );
+}
+
+#[test]
+fn long_calendar_windows_only_sample_the_three_pointing_stages() {
+    let report = report_with_long_track();
+    assert!(
+        pointing_guide(
+            &report.windows[0],
+            report.query.latitude_deg,
+            report.query.longitude_deg
+        )
+        .unwrap_err()
+        .contains("逐分钟方向采样不能超过 100000 条"),
+        "the interactive minute-by-minute guide should retain its sample limit"
+    );
+
+    let calendar = render_ics(&report).unwrap();
+    let description = description_text(&calendar);
+    assert!(description.contains("起点（UTC）："), "{description}");
+    assert!(description.contains("最高点（UTC）："), "{description}");
+    assert!(description.contains("终点（UTC）："), "{description}");
 }
 
 #[test]

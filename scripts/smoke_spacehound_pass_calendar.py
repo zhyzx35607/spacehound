@@ -1,200 +1,235 @@
 #!/usr/bin/env python3
 import argparse
+import json
 import os
+import shlex
 import subprocess
+from datetime import datetime, timezone
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
 
-REPOSITORY_ROOT = Path(__file__).resolve().parents[1]
-FIXTURE = REPOSITORY_ROOT / "examples" / "pass_calendar" / "targets.json"
+ROOT = Path(__file__).resolve().parents[1]
+FIXTURE = ROOT / "examples" / "pass_calendar" / "targets.json"
+LATITUDE = "35"
+LONGITUDE = "139"
+CROSS_DAY_RANGE = ("2026-12-23T23:50:00Z", "2026-12-24T00:10:00Z")
+EMPTY_RANGE = ("2026-12-24T13:00:00Z", "2026-12-24T13:10:00Z")
 
 
-def run_pass_windows(binary, time_range, calendar_path=None):
-    command = [
-        str(binary),
-        "pass-windows",
-        str(FIXTURE),
-        "--latitude",
-        "35",
-        "--longitude",
-        "139",
-        "--start",
-        time_range[0],
-        "--end",
-        time_range[1],
-    ]
-    if calendar_path is not None:
-        command.extend(("--ics", str(calendar_path)))
-
-    result = subprocess.run(
-        command,
-        cwd=REPOSITORY_ROOT,
-        capture_output=True,
-        encoding="utf-8",
-    )
-    if result.returncode != 0:
+def run(command, label):
+    print(f"$ {shlex.join(map(str, command))}", flush=True)
+    result = subprocess.run(command, cwd=ROOT, capture_output=True, encoding="utf-8")
+    print(f"[{label}] exit={result.returncode}", flush=True)
+    if result.returncode:
         raise RuntimeError(
-            f"Spacehound exited with status {result.returncode}: {result.stderr.strip()}"
+            f"{label} failed: stdout={result.stdout!r} stderr={result.stderr!r}"
         )
     return result
 
 
-def read_calendar(path, expected_events, operation):
-    calendar_bytes = path.read_bytes()
-    if not calendar_bytes.startswith(b"BEGIN:VCALENDAR\r\n"):
-        raise AssertionError(f"{operation} does not start with CRLF-delimited VCALENDAR")
-    if not calendar_bytes.endswith(b"END:VCALENDAR\r\n"):
-        raise AssertionError(f"{operation} does not end with CRLF-delimited VCALENDAR")
-    if b"\n" in calendar_bytes.replace(b"\r\n", b""):
-        raise AssertionError(f"{operation} contains a line ending other than CRLF")
+def resolve_binary(argument):
+    if argument is not None:
+        binary = argument.resolve()
+        if not binary.is_file():
+            raise FileNotFoundError(f"未找到 Spacehound 可执行文件：{binary}")
+        return binary
 
-    calendar = calendar_bytes.decode("utf-8")
-    for expected in ("BEGIN:VCALENDAR", "VERSION:2.0", "END:VCALENDAR"):
-        if expected not in calendar:
-            raise AssertionError(f"{operation} is missing {expected!r}: {calendar}")
-
-    event_count = calendar.splitlines().count("BEGIN:VEVENT")
-    if event_count != expected_events:
-        raise AssertionError(
-            f"{operation} expected {expected_events} event(s), got {event_count}"
-        )
-    return calendar
+    run(["cargo", "build", "--locked", "--offline", "--bin", "spacehound"], "build")
+    target = Path(os.environ.get("CARGO_TARGET_DIR", "target"))
+    if not target.is_absolute():
+        target = ROOT / target
+    binary = (target / "debug" / "spacehound").resolve()
+    if not binary.is_file():
+        raise FileNotFoundError(f"未找到已构建的 Spacehound 可执行文件：{binary}")
+    return binary
 
 
-def calendar_uids(calendar):
-    return [
-        line.removeprefix("UID:")
-        for line in calendar.splitlines()
-        if line.startswith("UID:")
+def command_for(binary, time_range, calendar=None):
+    command = [
+        str(binary), "pass-windows", str(FIXTURE),
+        "--latitude", LATITUDE, "--longitude", LONGITUDE,
+        "--start", time_range[0], "--end", time_range[1],
     ]
+    if calendar is not None:
+        command.extend(("--ics", str(calendar)))
+    return command
 
 
-def ensure_contains(text, expected, operation):
-    for value in expected:
-        if value not in text:
-            raise AssertionError(f"{operation} is missing {value!r}: {text}")
+def parse_rows(output):
+    lines = output.splitlines()
+    header = "目标ID\t目标名称\t开始\t结束\t峰值仰角(°)\t距离(km)"
+    if lines.count(header) != 1:
+        raise AssertionError(f"missing unique query header: {output!r}")
+    rows = []
+    for line in lines[lines.index(header) + 1 :]:
+        if not line or line == "无匹配过境窗口":
+            continue
+        fields = line.split("\t")
+        if len(fields) != 6:
+            raise AssertionError(f"malformed query row: {line!r}")
+        rows.append(tuple(fields))
+    if not rows and "无匹配过境窗口" not in lines:
+        raise AssertionError("empty query omitted its no-match notice")
+    return rows
 
 
-def ensure_file_export_output(result, operation, expected_notices):
-    if result.stdout:
-        raise AssertionError(f"{operation} wrote unexpected stdout: {result.stdout!r}")
-    ensure_contains(result.stderr, expected_notices, operation)
+def parse_ics(path):
+    raw = path.read_bytes()
+    if not raw.startswith(b"BEGIN:VCALENDAR\r\n") or not raw.endswith(b"END:VCALENDAR\r\n"):
+        raise AssertionError("calendar is missing CRLF-delimited VCALENDAR boundaries")
+    stripped = raw.replace(b"\r\n", b"")
+    if b"\r" in stripped or b"\n" in stripped:
+        raise AssertionError("calendar contains a non-CRLF line ending")
+
+    logical = []
+    for line in raw.decode("utf-8").split("\r\n")[:-1]:
+        if line.startswith((" ", "\t")):
+            if not logical:
+                raise AssertionError("calendar starts with an orphan folded line")
+            logical[-1] += line[1:]
+        else:
+            logical.append(line)
+    if not logical or logical[0] != "BEGIN:VCALENDAR":
+        raise AssertionError("invalid VCALENDAR opening")
+    events = []
+    event = None
+    closed = False
+    for line in logical[1:]:
+        if closed:
+            raise AssertionError("content follows END:VCALENDAR")
+        if line == "BEGIN:VEVENT":
+            if event is not None:
+                raise AssertionError("nested VEVENT")
+            event = {}
+        elif line == "END:VEVENT":
+            if event is None:
+                raise AssertionError("END:VEVENT without BEGIN:VEVENT")
+            events.append(event)
+            event = None
+        elif line == "END:VCALENDAR":
+            if event is not None:
+                raise AssertionError("VCALENDAR ended inside VEVENT")
+            closed = True
+        elif line.startswith(("BEGIN:", "END:")):
+            raise AssertionError(f"unsupported component line: {line!r}")
+        elif event is not None:
+            name, separator, value = line.partition(":")
+            if not separator:
+                raise AssertionError(f"malformed content line: {line!r}")
+            name = name.split(";", 1)[0].upper()
+            if not name or name in event:
+                raise AssertionError(f"empty or duplicate event property: {line!r}")
+            event[name] = value
+    if not closed or "VERSION:2.0" not in logical:
+        raise AssertionError("calendar is missing END:VCALENDAR or VERSION:2.0")
+    return events
+
+
+def unescape_text(value):
+    output = []
+    index = 0
+    while index < len(value):
+        if value[index] == "\\" and index + 1 < len(value):
+            next_char = value[index + 1]
+            output.append("\n" if next_char in "nN" else next_char)
+            index += 2
+        else:
+            output.append(value[index])
+            index += 1
+    return "".join(output)
+
+
+def ics_time(value):
+    normalized = value[:-1] + "+00:00" if value.endswith("Z") else value
+    timestamp = datetime.fromisoformat(normalized)
+    if timestamp.tzinfo is None:
+        raise AssertionError(f"timestamp is not timezone-aware: {value!r}")
+    return timestamp.astimezone(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+
+
+def verify_export(calendar, rows, captured_at, require_directions=False):
+    events = parse_ics(calendar)
+    if len(events) != len(rows):
+        raise AssertionError(f"ICS event count {len(events)} != query row count {len(rows)}")
+    rows_by_key = {(row[0], row[2], row[3]): row for row in rows}
+    if len(rows_by_key) != len(rows):
+        raise AssertionError("query contains duplicate pass identities")
+    uids = {}
+    for event in events:
+        required = ("UID", "DTSTAMP", "DTSTART", "DTEND", "SUMMARY", "DESCRIPTION")
+        if any(name not in event for name in required):
+            raise AssertionError(f"event is missing a required property: {event!r}")
+        lines = unescape_text(event["DESCRIPTION"]).split("\n")
+        target = next((line.removeprefix("目标ID：") for line in lines if line.startswith("目标ID：")), None)
+        window = next((line.removeprefix("窗口：") for line in lines if line.startswith("窗口：")), None)
+        if target is None or window is None:
+            raise AssertionError("event description is missing pass identity")
+        start, separator, end = window.partition(" 至 ")
+        key = (target, start, end)
+        row = rows_by_key.get(key)
+        if not separator or row is None:
+            raise AssertionError(f"ICS contains an unexpected pass: {key!r}")
+        if event["DTSTAMP"] != ics_time(captured_at):
+            raise AssertionError(f"incorrect UTC DTSTAMP for {key!r}")
+        if event["DTSTART"] != ics_time(row[2]) or event["DTEND"] != ics_time(row[3]):
+            raise AssertionError(f"incorrect UTC DTSTART/DTEND for {key!r}")
+        if not event["DTSTART"].endswith("Z") or not event["DTEND"].endswith("Z"):
+            raise AssertionError(f"non-UTC DTSTART/DTEND for {key!r}")
+        if unescape_text(event["SUMMARY"]) != f"过境：{row[1]}":
+            raise AssertionError(f"incorrect summary for {key!r}")
+        if not event["UID"] or key in uids:
+            raise AssertionError(f"empty UID or duplicate event: {key!r}")
+        if require_directions:
+            if start[:10] == end[:10]:
+                raise AssertionError("cross-day fixture window no longer crosses UTC midnight")
+            if "方向约定：真北为0°，向东顺时针；地平线仰角0°，天顶90°。" not in lines:
+                raise AssertionError("event is missing the direction convention")
+            for role in ("起点", "最高点", "终点"):
+                point = next((line for line in lines if line.startswith(f"{role}（UTC）：")), None)
+                if point is None or "方位角 " not in point or "仰角 " not in point:
+                    raise AssertionError(f"event is missing {role} direction fields")
+        uids[key] = event["UID"]
+    if set(uids) != set(rows_by_key):
+        raise AssertionError("ICS omitted one or more query rows")
+    return uids
+
+
+def exercise(binary, time_range, calendar, captured_at, require_directions=False):
+    rows = parse_rows(run(command_for(binary, time_range), "query").stdout)
+    export = run(command_for(binary, time_range, calendar), "ICS export")
+    if export.stdout:
+        raise AssertionError(f"ICS export unexpectedly wrote stdout: {export.stdout!r}")
+    if "过境窗口日历已写入：" not in export.stderr:
+        raise AssertionError(f"ICS export omitted its success notice: {export.stderr!r}")
+    if not rows and "无匹配过境窗口" not in export.stderr:
+        raise AssertionError("empty ICS export omitted its no-match notice")
+    return rows, verify_export(calendar, rows, captured_at, require_directions)
 
 
 def main():
-    parser = argparse.ArgumentParser(
-        description="验证离线过境日历导出和空日历行为"
-    )
-    parser.add_argument(
-        "--binary",
-        type=Path,
-        help="指定 Spacehound 可执行文件；默认使用 Cargo 调试构建产物",
-    )
+    parser = argparse.ArgumentParser(description="验证离线过境窗口查询与 iCalendar 导出")
+    parser.add_argument("--binary", type=Path, help="指定已构建的 Spacehound 可执行文件")
     args = parser.parse_args()
-
-    target_dir = Path(os.environ.get("CARGO_TARGET_DIR", "target"))
-    if not target_dir.is_absolute():
-        target_dir = REPOSITORY_ROOT / target_dir
-    binary = (args.binary or target_dir / "debug" / "spacehound").resolve()
-    if not binary.is_file():
-        parser.error(f"未找到 Spacehound 可执行文件：{binary}")
-    if not FIXTURE.is_file():
-        parser.error(f"未找到离线过境日历样例：{FIXTURE}")
-
-    cross_day_range = (
-        "2026-12-23T23:50:00Z",
-        "2026-12-24T00:10:00Z",
-    )
-    empty_range = (
-        "2026-12-24T13:00:00Z",
-        "2026-12-24T13:10:00Z",
-    )
-    changed_bounds_range = (
-        "2026-12-23T23:56:00Z",
-        "2026-12-24T00:00:00Z",
-    )
-
-    query = run_pass_windows(binary, cross_day_range)
-    ensure_contains(
-        query.stdout,
-        (
-            "查询时间：2026-12-23T23:50:00Z 至 2026-12-24T00:10:00Z",
-            "demo-alpha\t示例阿尔法\t2026-12-23T23:55:00Z"
-            "\t2026-12-24T00:05:00Z",
-        ),
-        "跨日过境查询",
-    )
-
+    fixture = json.loads(FIXTURE.read_text(encoding="utf-8"))
+    binary = resolve_binary(args.binary)
     with TemporaryDirectory(prefix="spacehound pass calendar ") as directory:
         scratch = Path(directory)
-        first_path = scratch / "first.ics"
-        second_path = scratch / "second.ics"
-        changed_bounds_path = scratch / "changed-bounds.ics"
-        empty_path = scratch / "empty.ics"
-
-        first_export = run_pass_windows(binary, cross_day_range, first_path)
-        ensure_file_export_output(
-            first_export,
-            "跨日日历导出",
-            ("过境窗口日历已写入：",),
-        )
-        first_calendar = read_calendar(first_path, 1, "跨日日历导出")
-        ensure_contains(
-            first_calendar,
-            (
-                "DTSTART:20261223T235500Z",
-                "DTEND:20261224T000500Z",
-                "SUMMARY:过境：示例阿尔法",
-                "DESCRIPTION:示例阿尔法\\n观测35，139\\n最大仰角25°",
-                "\\n目标ID：",
-            ),
-            "跨日日历导出",
-        )
-
-        second_export = run_pass_windows(binary, cross_day_range, second_path)
-        ensure_file_export_output(
-            second_export,
-            "重复日历导出",
-            ("过境窗口日历已写入：",),
-        )
-        second_calendar = read_calendar(second_path, 1, "重复日历导出")
-        first_uids = calendar_uids(first_calendar)
-        second_uids = calendar_uids(second_calendar)
-        if len(first_uids) != 1 or first_uids != second_uids:
-            raise AssertionError(
-                f"重复导出的 UID 不稳定：first={first_uids!r}, second={second_uids!r}"
-            )
-
-        changed_bounds_export = run_pass_windows(
-            binary, changed_bounds_range, changed_bounds_path
-        )
-        ensure_file_export_output(
-            changed_bounds_export,
-            "变更查询范围后的日历导出",
-            ("过境窗口日历已写入：",),
-        )
-        changed_bounds_calendar = read_calendar(
-            changed_bounds_path, 1, "变更查询范围后的日历导出"
-        )
-        changed_bounds_uids = calendar_uids(changed_bounds_calendar)
-        if first_uids != changed_bounds_uids:
-            raise AssertionError(
-                "查询范围变化后 UID 不稳定："
-                f"first={first_uids!r}, changed_bounds={changed_bounds_uids!r}"
-            )
-
-        empty = run_pass_windows(binary, empty_range, empty_path)
-        ensure_file_export_output(
-            empty,
-            "无匹配查询",
-            ("无匹配过境窗口", "过境窗口日历已写入："),
-        )
-        empty_calendar = read_calendar(empty_path, 0, "空日历导出")
-        if calendar_uids(empty_calendar):
-            raise AssertionError("空日历导出包含事件 UID")
-
-    print("PASS: cross-day pass calendar, Chinese summary, stable UIDs, and empty calendar")
+        first = scratch / "first export.ics"
+        repeated = scratch / "repeated export.ics"
+        empty = scratch / "empty export.ics"
+        rows, first_uids = exercise(binary, CROSS_DAY_RANGE, first, fixture["captured_at"], True)
+        if len(rows) != 1 or rows[0][2:4] != (
+            "2026-12-23T23:55:00Z", "2026-12-24T00:05:00Z"
+        ):
+            raise AssertionError(f"跨日样例未生成预期过境窗口：{rows!r}")
+        _, repeated_uids = exercise(binary, CROSS_DAY_RANGE, repeated, fixture["captured_at"], True)
+        if first_uids != repeated_uids:
+            raise AssertionError("重复导出后日历事件 UID 不稳定")
+        empty_rows, empty_uids = exercise(binary, EMPTY_RANGE, empty, fixture["captured_at"])
+        if empty_rows or empty_uids or parse_ics(empty):
+            raise AssertionError("无匹配查询意外导出了日历事件")
+    print("通过：查询与日历逐项对应、UTC 跨日时间、三点方位、UID 稳定性及空日历")
 
 
 if __name__ == "__main__":

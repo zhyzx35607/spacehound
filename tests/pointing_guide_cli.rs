@@ -209,8 +209,24 @@ fn ordinary_query_preserves_the_existing_table_and_calendar_outputs() {
         calendar.contains("DTEND:20261223T100200Z\r\n"),
         "{calendar}"
     );
-    assert!(!calendar.contains("方位"), "{calendar}");
-    assert!(!calendar.contains("最高点"), "{calendar}");
+    let unfolded_calendar = calendar.replace("\r\n ", "");
+    assert!(
+        unfolded_calendar
+            .contains("方向指引：窗口未提供轨迹，无法计算起点、最高点与终点的方位角和仰角。"),
+        "{unfolded_calendar}"
+    );
+    assert!(
+        !unfolded_calendar.contains("起点（UTC）："),
+        "{unfolded_calendar}"
+    );
+    assert!(
+        !unfolded_calendar.contains("最高点（UTC）："),
+        "{unfolded_calendar}"
+    );
+    assert!(
+        !unfolded_calendar.contains("终点（UTC）："),
+        "{unfolded_calendar}"
+    );
 }
 
 #[test]
